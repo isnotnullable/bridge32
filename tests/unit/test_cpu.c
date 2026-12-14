@@ -178,16 +178,6 @@ static void int_and_ud(void)
     env_free(&e);
 }
 
-static void x87_not_yet(void)
-{
-    env e; b32_exit_info i; b32_exit r;
-    CHECK(env_init(&e));
-    r = RUN(&e, prog_x87, &i);
-    CHECK_EQ(r, B32_EXIT_UD);
-    CHECK_EQ(i.eip, PROG_ORG + 1);
-    env_free(&e);
-}
-
 static void step_mode(void)
 {
     env e; b32_exit_info i; b32_exit r;
@@ -217,7 +207,6 @@ B32T_SUITE(b32t_cpu) = {
     { "cpu.budget_and_cache", budget_and_cache },
     { "cpu.sentinel_call", sentinel_call },
     { "cpu.int_and_ud", int_and_ud },
-    { "cpu.x87_not_yet", x87_not_yet },
     { "cpu.step_mode", step_mode },
     B32T_END
 };

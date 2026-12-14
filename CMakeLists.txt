@@ -41,6 +41,8 @@ add_library(bridge32
   src/cpu/decode.c
   src/cpu/flags.c
   src/cpu/ops_int.c
+  src/cpu/ops_fpu.c
+  src/cpu/f80.c
   src/loader/process.c
   src/loader/pe.c
 )
@@ -48,6 +50,9 @@ target_include_directories(bridge32
   PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   PRIVATE src)
 target_compile_options(bridge32 PRIVATE ${B32_WARN})
+if(NOT WIN32)
+  target_link_libraries(bridge32 PUBLIC m)   # libm for the x87 transcendentals
+endif()
 if(BUILD_SHARED_LIBS)
   target_compile_definitions(bridge32 PUBLIC BRIDGE32_SHARED PRIVATE BRIDGE32_BUILDING)
   set_target_properties(bridge32 PROPERTIES C_VISIBILITY_PRESET hidden)

@@ -1,4 +1,4 @@
-add_executable(b32_insntest insn/insntest.c)
+add_executable(b32_insntest insn/insntest.c insn/spec.c)
 target_include_directories(b32_insntest PRIVATE insn)
 target_link_libraries(b32_insntest PRIVATE bridge32)
 target_compile_options(b32_insntest PRIVATE ${B32_WARN})
@@ -11,6 +11,7 @@ add_executable(b32_unit
   unit/test_cpu.c
   unit/test_hle.c
   unit/test_loader.c
+  unit/test_fpu.c
 )
 target_include_directories(b32_unit PRIVATE harness ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(b32_unit PRIVATE bridge32)
@@ -30,4 +31,14 @@ set(BRIDGE32_TEST_DLL_DIR "" CACHE PATH "Directory with the test DLLs built from
 if(BRIDGE32_TEST_DLL_DIR)
   add_test(NAME dll_loader COMMAND b32_dlltest ${BRIDGE32_TEST_DLL_DIR})
   set_tests_properties(dll_loader PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# The software 80-bit arithmetic against the host's own x87 unit (x86
+# hosts with GCC or Clang only: it uses inline assembly).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  add_executable(b32_f80test f80/f80test.c ${PROJECT_SOURCE_DIR}/src/cpu/f80.c)
+  target_include_directories(b32_f80test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_link_libraries(b32_f80test PRIVATE m)
+  target_compile_options(b32_f80test PRIVATE ${B32_WARN})
+  add_test(NAME f80_vs_x87 COMMAND b32_f80test -n 50000)
 endif()

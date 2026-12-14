@@ -143,7 +143,8 @@ typedef enum b32_exit {
     B32_EXIT_GP,          /* general protection (privileged instruction, ...)  */
     B32_EXIT_SENTINEL,    /* eip reached the sentinel address                  */
     B32_EXIT_UNIMPLEMENTED, /* the guest called an import nobody implements     */
-    B32_EXIT_HOST         /* an HLE callback asked to stop with this reason    */
+    B32_EXIT_HOST,        /* an HLE callback asked to stop with this reason    */
+    B32_EXIT_FPU          /* x87 error (#MF): an unmasked exception is pending */
 } b32_exit;
 
 typedef struct b32_exit_info {
@@ -182,6 +183,13 @@ B32_API uint16_t b32_cpu_get_seg_sel(const b32_cpu *cpu, b32_seg s);
 /* When eip reaches `addr` before executing it, run returns B32_EXIT_SENTINEL.
  * 0 disables it. Used by host-to-guest calls for the return address. */
 B32_API void b32_cpu_set_sentinel(b32_cpu *cpu, uint32_t addr);
+
+/* x87 and SSE state in the 512-byte FXSAVE layout (Intel SDM vol. 2,
+ * FXSAVE): control and status words, the abridged tag byte, ST0-ST7 and
+ * XMM0-XMM7, MXCSR. Setting fails with B32_ERR_INVAL on reserved MXCSR
+ * bits. */
+B32_API void       b32_cpu_get_fxstate(const b32_cpu *cpu, uint8_t out[512]);
+B32_API b32_status b32_cpu_set_fxstate(b32_cpu *cpu, const uint8_t in[512]);
 
 /* Runs until an exit. `budget` caps the instructions executed (0 means no
  * cap); the cap is checked between translated blocks, so a run may retire a
