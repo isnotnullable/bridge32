@@ -63,7 +63,10 @@ typedef enum b32_status {
     B32_ERR_INVAL      = -2, /* bad argument (unaligned, zero size, ...)   */
     B32_ERR_FAULT      = -3, /* guest address not mapped or not permitted  */
     B32_ERR_EXISTS     = -4, /* range already mapped                       */
-    B32_ERR_UNSUPPORTED = -5
+    B32_ERR_UNSUPPORTED = -5,
+    B32_ERR_BADIMAGE   = -6, /* not a valid PE32 x86 image, or a corrupt one */
+    B32_ERR_NOTFOUND   = -7, /* no such module, export or import            */
+    B32_ERR_INIT       = -8  /* DllMain or a TLS callback failed or faulted  */
 } b32_status;
 
 /* Reserves the 4 GiB guest address space. Nothing is committed yet. */
@@ -138,7 +141,9 @@ typedef enum b32_exit {
     B32_EXIT_DE,          /* divide error                                      */
     B32_EXIT_PAGE_FAULT,  /* see exit_info.fault_addr and exit_info.write      */
     B32_EXIT_GP,          /* general protection (privileged instruction, ...)  */
-    B32_EXIT_SENTINEL     /* eip reached the sentinel address                  */
+    B32_EXIT_SENTINEL,    /* eip reached the sentinel address                  */
+    B32_EXIT_UNIMPLEMENTED, /* the guest called an import nobody implements     */
+    B32_EXIT_HOST         /* an HLE callback asked to stop with this reason    */
 } b32_exit;
 
 typedef struct b32_exit_info {
@@ -150,6 +155,7 @@ typedef struct b32_exit_info {
     int      exec;         /* PAGE_FAULT: 1 when fetching instructions         */
     uint8_t  vector;       /* INT: the interrupt number                        */
     uint64_t executed;     /* instructions retired during this run call        */
+    int      hle_index;    /* UNIMPLEMENTED / HOST: the HLE function, else -1  */
 } b32_exit_info;
 
 B32_API b32_cpu *b32_cpu_create(b32_mem *mem);
@@ -202,6 +208,109 @@ typedef struct b32_cpu_stats {
 } b32_cpu_stats;
 
 B32_API void b32_cpu_get_stats(const b32_cpu *cpu, b32_cpu_stats *out);
+
+/* ------------------------------------------------------------------------ */
+/* HLE: host functions the guest can call                                   */
+/* ------------------------------------------------------------------------ */
+
+/* A host function called from guest code. On entry esp points at the guest
+ * return address, so argument i is at esp + 4 + 4*i (see b32_hle_arg). Set
+ * the result in eax (and edx, or st(0) later). The thunk performs the
+ * return itself, popping the bytes it was built with. */
+typedef void (*b32_hle_fn)(b32_cpu *cpu, void *user);
+
+/* Registers a host function and returns its index, or -1 on failure. */
+B32_API int b32_cpu_add_hle(b32_cpu *cpu, b32_hle_fn fn, void *user);
+
+/* Guest bytes of a thunk that calls HLE function `index` and then returns,
+ * popping `pop_bytes` of arguments (stdcall) or none (cdecl). The thunk
+ * starts with 0F 3F, an opcode no x86 CPU defines, followed by the index.
+ * Returns the number of bytes written to out (at most B32_HLE_THUNK_SIZE). */
+#define B32_HLE_THUNK_SIZE 9
+B32_API unsigned b32_hle_thunk(uint8_t *out, int index, uint16_t pop_bytes);
+
+/* Inside an HLE callback: argument i of the guest call (0 if unreadable). */
+B32_API uint32_t b32_hle_arg(b32_cpu *cpu, unsigned i);
+
+/* Inside an HLE callback: end the current b32_cpu_run once this call
+ * returns, with the given reason (normally B32_EXIT_HOST). */
+B32_API void b32_cpu_request_exit(b32_cpu *cpu, b32_exit reason);
+
+/* ------------------------------------------------------------------------ */
+/* Process: guest memory, a CPU, loaded modules and imports                 */
+/* ------------------------------------------------------------------------ */
+
+typedef struct b32_process b32_process;
+typedef struct b32_module b32_module;
+
+typedef enum b32_log_level {
+    B32_LOG_DEBUG = 0, B32_LOG_INFO, B32_LOG_WARN, B32_LOG_ERROR
+} b32_log_level;
+
+typedef struct b32_process_config {
+    uint32_t stack_size;    /* guest stack size; 0 means 1 MiB */
+    /* Receives loader and import messages. NULL discards them. */
+    void (*log)(void *user, b32_log_level level, const char *msg);
+    /* Called for a DLL the guest imports that is neither loaded nor
+     * provided through b32_process_add_import. Return 1 and set *data and
+     * *size to load it from those bytes, or 0 to leave it unresolved. The
+     * bytes are passed back to release_dll (if set) once loaded. */
+    int  (*find_dll)(void *user, const char *name, const void **data, size_t *size);
+    void (*release_dll)(void *user, const void *data);
+    void *user;
+} b32_process_config;
+
+/* Creates a process: reserves guest memory, creates the CPU, and sets up a
+ * guest stack, TEB and PEB (fs points at the TEB). cfg may be NULL. */
+B32_API b32_process *b32_process_create(const b32_process_config *cfg);
+B32_API void         b32_process_destroy(b32_process *p);
+B32_API b32_cpu     *b32_process_cpu(b32_process *p);
+B32_API b32_mem     *b32_process_mem(b32_process *p);
+
+/* Text describing the most recent failure (a bad image, an unresolved
+ * import the guest called, ...). Never NULL. */
+B32_API const char *b32_process_last_error(const b32_process *p);
+
+/* Provides a host function for an import. dll is matched without regard
+ * to case or a ".dll" suffix. pop_bytes is the stdcall argument size (0
+ * for cdecl). An import nobody provides becomes a stub that logs its name
+ * and ends the run with B32_EXIT_UNIMPLEMENTED when the guest calls it. */
+B32_API b32_status b32_process_add_import(b32_process *p, const char *dll, const char *name,
+                                          b32_hle_fn fn, void *user, uint16_t pop_bytes);
+B32_API b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, uint16_t ordinal,
+                                                  b32_hle_fn fn, void *user, uint16_t pop_bytes);
+
+/* Loads a PE32 x86 DLL from memory: maps its sections (at its preferred
+ * base when free, otherwise relocated), resolves imports (including
+ * delay-load imports) against loaded modules, host imports and find_dll,
+ * sets section protections, then runs TLS callbacks and DllMain with
+ * DLL_PROCESS_ATTACH unless flags has B32_LOAD_NO_INIT. name is the module
+ * name other images import it by; NULL uses the name in its export table. */
+enum { B32_LOAD_NO_INIT = 1 };
+B32_API b32_status b32_process_load(b32_process *p, const char *name, const void *data, size_t size,
+                                    unsigned flags, b32_module **out);
+/* Runs TLS callbacks and DllMain for a module loaded with B32_LOAD_NO_INIT. */
+B32_API b32_status b32_module_init(b32_module *m);
+
+B32_API b32_module *b32_process_find_module(b32_process *p, const char *name);
+B32_API const char *b32_module_name(const b32_module *m);
+B32_API uint32_t    b32_module_base(const b32_module *m);
+B32_API uint32_t    b32_module_size(const b32_module *m);
+B32_API uint32_t    b32_module_entry(const b32_module *m);   /* 0 if none */
+
+/* Guest address of an export, following forwarders, or 0. */
+B32_API uint32_t b32_module_export(b32_module *m, const char *name);
+B32_API uint32_t b32_module_export_ordinal(b32_module *m, uint16_t ordinal);
+
+/* Calls guest code from the host with 32-bit integer arguments. Arguments
+ * are pushed right to left and the return address is the process sentinel.
+ * All registers, eip and esp are restored afterwards, so it is safe to call
+ * from inside an HLE callback. Returns B32_EXIT_NONE when the function
+ * returned normally (eax in *ret), otherwise the exit that stopped it. */
+typedef enum b32_callconv { B32_CDECL = 0, B32_STDCALL = 1 } b32_callconv;
+B32_API b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
+                                  const uint32_t *args, unsigned nargs,
+                                  uint32_t *ret, b32_exit_info *info);
 
 #ifdef __cplusplus
 }

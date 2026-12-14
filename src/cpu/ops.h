@@ -84,6 +84,7 @@ typedef struct b32_ops {
     b32_handler daa, das, aaa, aas, aam, aad;
     b32_handler nop, cpuid, rdtsc;
     b32_handler int_n, into, hlt, gp, bound[3];
+    b32_handler hle;                 /* 0F 3F id: call host function in->imm */
 } b32_ops;
 
 extern const b32_ops b32_ops_tab;
