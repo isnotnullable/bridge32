@@ -126,13 +126,46 @@ static LONG CALLBACK veh(PEXCEPTION_POINTERS ep)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+static LONG WINAPI unhandled(PEXCEPTION_POINTERS ep)
+{
+    fprintf(stderr, "b32_refgen: unhandled exception %08lx at eip %08lx esp %08lx\n",
+            (unsigned long)ep->ExceptionRecord->ExceptionCode,
+            (unsigned long)ep->ContextRecord->Eip, (unsigned long)ep->ContextRecord->Esp);
+    fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+/* The exception dispatcher checks that esp lies inside the thread's stack
+ * as the TEB records it. While a case runs, esp is in the scratch region,
+ * so the TEB limits are widened to cover it for the duration. */
+static void *saved_stack_base, *saved_stack_limit;
+static void stack_limits_enter(void)
+{
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    saved_stack_base = tib->StackBase;
+    saved_stack_limit = tib->StackLimit;
+    tib->StackLimit = (void *)(uintptr_t)SPEC_REGION;
+    tib->StackBase = (void *)(uintptr_t)(SPEC_REGION + SPEC_REGION_SIZE);
+}
+static void stack_limits_leave(void)
+{
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    tib->StackBase = saved_stack_base;
+    tib->StackLimit = saved_stack_limit;
+}
+
 static int platform_init(void)
 {
+    SetUnhandledExceptionFilter(unhandled);
     region = (uint8_t *)VirtualAlloc((void *)(uintptr_t)SPEC_REGION, SPEC_REGION_SIZE,
                                      MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     code_page = (uint8_t *)VirtualAlloc((void *)(uintptr_t)SPEC_CODE, SPEC_CODE_SIZE,
                                         MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
-    if ((uintptr_t)region != SPEC_REGION || (uintptr_t)code_page != SPEC_CODE) return 0;
+    if ((uintptr_t)region != SPEC_REGION || (uintptr_t)code_page != SPEC_CODE) {
+        fprintf(stderr, "b32_refgen: VirtualAlloc at fixed addresses failed (error %lu)\n",
+                (unsigned long)GetLastError());
+        return 0;
+    }
     AddVectoredExceptionHandler(1, veh);
     return 1;
 }
@@ -149,6 +182,9 @@ static void cpu_brand(char *out, size_t n)
 }
 
 #else /* Linux i386 */
+
+static void stack_limits_enter(void) { }
+static void stack_limits_leave(void) { }
 
 static void on_signal(int sig, siginfo_t *si, void *ctx)
 {
@@ -249,14 +285,16 @@ static void run_case(const spec_case *cin, FILE *out)
     memcpy(code_page + (SPEC_INSN_ADDR - SPEC_CODE), c->insn, (size_t)c->len);
     g_fault = F_OTHER;
 
+    stack_limits_enter();
     stub_entry()();
+    stack_limits_leave();
 
     memcpy(out_data, data, SPEC_DATA_WIN);
     memcpy(out_stack, stack, SPEC_STACK_WIN);
     if (c->fix & SPEC_FIX_PUSHF) {
         uint32_t sp = g_out_regs[4];
         if (sp >= SPEC_STACK_LO && sp + 2 <= SPEC_STACK_LO + SPEC_STACK_WIN)
-            out_stack[sp - SPEC_STACK_LO + 1] &= (uint8_t)~1u;      /* TF is bit 8 */
+            out_stack[sp - SPEC_STACK_LO + 1] &= 0xFEu;             /* TF is bit 8 */
     }
 
     /* name|insn|in regs + eflags|in data|in stack|out regs + eflags + eip|out data|out stack|flagmask|regmask|fault */
