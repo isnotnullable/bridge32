@@ -1,5 +1,8 @@
 # bridge32
 
+> [!WARNING]
+> **Work in progress.** bridge32 can't load a DLL yet. Only the CPU core (integer instructions) and guest memory exist so far. The API will change without notice, and nothing here is ready for production use.
+
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
