@@ -551,7 +551,9 @@ void spec_make(int t, uint64_t *rng, spec_case *c)
         break;
     case K_POPF: {
         uint32_t v = (rnd(rng) & (F_ALL | 0x400u)) | 0x302u;   /* TF stays set */
-        if (tp->osz == 4) v |= rnd(rng) & 0x00204000u;         /* ID, NT */
+        /* ID can be toggled freely. NT is left clear: with NT set, the
+         * return from the trap handler faults on Windows. */
+        if (tp->osz == 4) v |= rnd(rng) & 0x00200000u;
         memcpy(&c->stack[64], &v, 4);
         break;
     }
