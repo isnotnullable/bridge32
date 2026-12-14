@@ -17,10 +17,11 @@ extern const b32t_case b32t_int[];
 extern const b32t_case b32t_cpu[];
 extern const b32t_case b32t_hle[];
 extern const b32t_case b32t_loader[];
+extern const b32t_case b32t_fpu[];
 
 int main(int argc, char **argv)
 {
-    const b32t_case *suites[] = { b32t_mem, b32t_flags, b32t_int, b32t_cpu, b32t_hle, b32t_loader };
+    const b32t_case *suites[] = { b32t_mem, b32t_flags, b32t_int, b32t_cpu, b32t_hle, b32t_loader, b32t_fpu };
     const char *filter = argc > 1 ? argv[1] : NULL;
     int run = 0, failed = 0;
     unsigned s;

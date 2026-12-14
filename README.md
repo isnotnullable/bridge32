@@ -7,7 +7,7 @@ bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs insi
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. x87/SSE and the kernel32/CRT import layer are next. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. The x87 FPU is done too. MMX/SSE/SSE2 and the kernel32/CRT import layer are next. See [ROADMAP.md](ROADMAP.md).
 
 ## Feature status
 
@@ -20,7 +20,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Host functions called from the guest (HLE traps) | ready | M3 | `b32_cpu_add_hle`, `b32_process_add_import`. Arguments are read by hand with `b32_hle_arg`. |
 | Host-to-guest calls | partial | M3 | `b32_process_call`: cdecl and stdcall with 32-bit integer or pointer arguments, result in eax. No float, double, 64-bit or struct arguments or results yet (M5). |
 | PE32 DLL loading | ready | M3 | Relocations, imports, delay-load imports, exports by name, ordinal and forwarder, static TLS, DllMain, dependencies via a callback. Missing imports stop the run with their name. No unloading (`DLL_PROCESS_DETACH`). Forwarders are tested with MinGW-built DLLs only. |
-| x87 floating point | planned | M4 | Any x87 instruction stops the run with `B32_EXIT_UD` until then. |
+| x87 floating point | ready | M4 | Every x87 instruction, including `fsave`/`fxsave`, precision and rounding control, and exceptions (an unmasked one stops the run with `B32_EXIT_FPU` at the next x87 instruction, like `#MF`). Arithmetic is bit-exact with real CPUs; `fsin`, `fcos`, `fptan`, `fpatan`, `f2xm1`, `fyl2x` and `fyl2xp1` agree to about 50 bits. |
 | MMX | planned | M4 | |
 | SSE and SSE2 | planned | M4 | Code from modern MSVC (`/arch:SSE2`, the default for x86) needs this. |
 | msvcrt / kernel32 imports | planned | M5 | Until then the host must provide every import itself. |
@@ -69,7 +69,7 @@ On Linux or macOS, leave out `-A x64` and `--config` / `-C`.
 
 ## Testing against real hardware
 
-`tests/insn` holds a differential test harness. `b32_refgen` is a 32-bit program that generates random single-instruction cases and runs each one on the real CPU. It sets the trap flag right in front of the instruction and records the full register, flag and memory state the trap handler sees. `b32_insntest` replays the recorded cases through the emulator and compares the results. Flags that the Intel and AMD manuals leave undefined are excluded case by case.
+`tests/insn` holds a differential test harness. `b32_refgen` is a 32-bit program that generates random single-instruction cases and runs each one on the real CPU. It sets the trap flag right in front of the instruction and records the full register, flag and memory state the trap handler sees, and for x87 and SSE cases the whole `fxsave` image as well. `b32_insntest` replays the recorded cases through the emulator and compares the results. Flags and x87 condition codes that the Intel and AMD manuals leave undefined are excluded case by case, and the transcendental x87 results are compared to about 50 bits.
 
 ```powershell
 # 32-bit reference generator (runs on any x64 Windows)

@@ -8,6 +8,7 @@
 #define B32_INTERNAL_H
 
 #include "bridge32/bridge32.h"
+#include "cpu/f80.h"
 
 #include <setjmp.h>
 #include <stdint.h>
@@ -129,6 +130,19 @@ struct b32_cpu {
     struct b32_cache *cache;
     b32_cpu_stats stats;
 
+    /* x87: physical registers; st(i) is st[(top + i) & 7] */
+    struct b32_fpu {
+        b32_f80  st[8];
+        uint16_t cw, sw;     /* sw without the TOP field              */
+        uint8_t  top;
+        uint8_t  empty;      /* bit per physical register: tag empty  */
+        uint16_t fop;        /* last non-control instruction: opcode   */
+        uint32_t fip, fdp;   /* its eip and memory operand address     */
+    } fpu;
+    /* SSE */
+    uint32_t mxcsr;
+    union { uint8_t b[16]; uint32_t d[4]; uint64_t q[2]; } xmm[8];
+
     struct b32_hle_entry { b32_hle_fn fn; void *user; } *hle;
     int hle_count, hle_cap;
     int hle_cur;              /* HLE function running now, or -1          */
@@ -236,6 +250,13 @@ extern const uint8_t b32_parity_table[256];  /* PF bit (0x04) for each byte */
  * Returns 1 when the instruction ends a block (any control transfer or exit).
  * Undecodable bytes produce an instruction whose handler raises #UD. */
 int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *out);
+
+/* x87 decoding (ops_fpu.c): picks the handler for opcode D8-DF with the
+ * ModRM already in `o`; modrm_byte is the raw byte. */
+void b32_x87_select(b32_insn *o, unsigned opcode, unsigned modrm_byte);
+void b32_fpu_reset(b32_cpu *c);
+/* 0F AE /0../3: fxsave fxrstor ldmxcsr stmxcsr; 9B: fwait */
+extern const b32_handler b32_h_fxsave, b32_h_fxrstor, b32_h_ldmxcsr, b32_h_stmxcsr, b32_h_fwait;
 
 /* Handlers the run loop and decoder share. */
 void b32_h_ud(b32_cpu *c, const b32_insn *in);
