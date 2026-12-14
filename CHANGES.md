@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Roadmap: plan a cleanup and coding-style pass |
+| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| ba9c6b5 | 2026-12-14 23:16 | isnotnullable (Opus 5.5) | Roadmap: plan a cleanup and coding-style pass |
 
 ### PR #3: README: other projects and the gap bridge32 fills (branch `readme-prior-art`)
 
