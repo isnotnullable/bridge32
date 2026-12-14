@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | x87 FPU on a software 80-bit float core, checked against real CPUs |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| e910cc0 | 2026-12-14 23:58 | isnotnullable (Opus 5.5) | x87 FPU on a software 80-bit float core, checked against real CPUs |
 
 ### PR #5: README: feature status table (branch `readme-feature-status`)
 
