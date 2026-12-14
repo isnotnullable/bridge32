@@ -128,6 +128,10 @@ struct b32_cpu {
 
     struct b32_cache *cache;
     b32_cpu_stats stats;
+
+    struct b32_hle_entry { b32_hle_fn fn; void *user; } *hle;
+    int hle_count, hle_cap;
+    int hle_cur;              /* HLE function running now, or -1          */
 };
 
 /* Exits. These record the reason and unwind to b32_cpu_run. */

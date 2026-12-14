@@ -137,6 +137,7 @@ static int decode_two(fetch_t *f, b32_insn *o, const pfx_t *p)
 
     switch (op) {
     case 0x0B: o->fn = b32_h_ud; return 1;                       /* ud2 */
+    case 0x3F: o->imm = fd(f); o->fn = T->hle; return 1;         /* bridge32 HLE trap */
     case 0x31: o->fn = T->rdtsc; return 0;
     case 0xA2: o->fn = T->cpuid; return 0;
     case 0xA0: o->reg = B32_FS; o->fn = T->push_seg[v]; return 0;
