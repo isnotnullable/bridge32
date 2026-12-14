@@ -41,6 +41,8 @@ add_library(bridge32
   src/cpu/decode.c
   src/cpu/flags.c
   src/cpu/ops_int.c
+  src/loader/process.c
+  src/loader/pe.c
 )
 target_include_directories(bridge32
   PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
