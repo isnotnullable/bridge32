@@ -9,6 +9,26 @@ The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loadi
 
 > **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. x87/SSE and the kernel32/CRT import layer are next. See [ROADMAP.md](ROADMAP.md).
 
+## Feature status
+
+What is ready to use today. Every pull request keeps this table current. Status is one of **ready** (implemented and tested), **partial** (usable, with the limits listed) or **planned** (not started).
+
+| Feature | Status | Since | Notes |
+|---|---|---|---|
+| Guest memory (4 GiB space, page protections, precise faults) | ready | M2 | |
+| Integer CPU (user-mode IA-32 integer ISA, 16-bit operand/address sizes, FS/GS bases) | ready | M2 | Checked against real Intel and AMD CPUs. No `lock` semantics across threads; segment descriptor tables not modelled. |
+| Host functions called from the guest (HLE traps) | ready | M3 | `b32_cpu_add_hle`, `b32_process_add_import`. Arguments are read by hand with `b32_hle_arg`. |
+| Host-to-guest calls | partial | M3 | `b32_process_call`: cdecl and stdcall with 32-bit integer or pointer arguments, result in eax. No float, double, 64-bit or struct arguments or results yet (M5). |
+| PE32 DLL loading | ready | M3 | Relocations, imports, delay-load imports, exports by name, ordinal and forwarder, static TLS, DllMain, dependencies via a callback. Missing imports stop the run with their name. No unloading (`DLL_PROCESS_DETACH`). Forwarders are tested with MinGW-built DLLs only. |
+| x87 floating point | planned | M4 | Any x87 instruction stops the run with `B32_EXIT_UD` until then. |
+| MMX | planned | M4 | |
+| SSE and SSE2 | planned | M4 | Code from modern MSVC (`/arch:SSE2`, the default for x86) needs this. |
+| msvcrt / kernel32 imports | planned | M5 | Until then the host must provide every import itself. |
+| Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | planned | M5 | |
+| Threads in the guest | planned | | Guests are single-threaded. |
+| JIT | planned | M8+ | Interpreter only: about 345 million guest instructions per second on a 2.3 GHz Xeon. |
+| Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Other 64-bit hosts are untested. |
+
 ## Why bridge32: other projects and the gap
 
 Several open-source projects run Windows or x86 code somewhere it doesn't run natively. None of them is a small, permissively licensed library that a 64-bit program can embed to load and call a 32-bit Windows DLL. That gap is what bridge32 fills.
