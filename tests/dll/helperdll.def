@@ -1,4 +1,4 @@
-LIBRARY testdll2.dll
+LIBRARY helperdll.dll
 EXPORTS
     t2_plain
     t2_add
