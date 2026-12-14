@@ -9,6 +9,23 @@ The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loadi
 
 > **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. x87/SSE and the kernel32/CRT import layer are next. See [ROADMAP.md](ROADMAP.md).
 
+## Why bridge32: other projects and the gap
+
+Several open-source projects run Windows or x86 code somewhere it doesn't run natively. None of them is a small, permissively licensed library that a 64-bit program can embed to load and call a 32-bit Windows DLL. That gap is what bridge32 fills.
+
+| Project | What it does | Licence | Why it doesn't fit |
+|---|---|---|---|
+| [Wine](https://www.winehq.org/) (WoW64 mode) | A full Windows compatibility layer for Unix, which can run 32-bit Windows programs on 64-bit hosts | LGPL-2.1 | It's a whole OS layer for running programs, not a library to embed in a 64-bit Windows program. The LGPL is also a burden for closed-source hosts. |
+| [Hangover](https://github.com/AndreRH/hangover) | Wine plus an x86 emulator (FEX, Box64 and others), so x86 Windows apps run on ARM64 Linux | LGPL-2.1 | Runs whole applications on top of Wine; not embeddable. |
+| [loadlibrary](https://github.com/taviso/loadlibrary) | Loads a Windows DLL into a Linux process and calls it natively | GPL-2.0 | No emulation: the host must have the DLL's architecture, so a 32-bit DLL needs a 32-bit process. Linux only, and GPL. |
+| [box86](https://github.com/ptitSeb/box86) / [Box64](https://github.com/ptitSeb/box64) | Run x86 Linux programs on ARM and other hosts, calling native host libraries through wrappers | MIT | Built for Linux ELF programs, not Windows DLLs. Its wrapped-library idea is the model for bridge32's host imports. |
+| [FEX](https://github.com/FEX-Emu/FEX) | Runs x86 and x86-64 Linux programs on ARM64 Linux | MIT | Linux programs on ARM64 hosts, not Windows DLLs in a 64-bit x86 process. |
+| [Blink](https://github.com/jart/blink) | A small x86-64 Linux emulator | ISC | Linux user-mode programs only. |
+| [Speakeasy](https://github.com/mandiant/speakeasy) | Emulates Windows binaries and shellcode in a modelled Windows runtime, for malware analysis | MIT | A Python framework built on Unicorn (GPL-2.0), made for analysis rather than speed or embedding. |
+| [Qiling](https://github.com/qilingframework/qiling) | A Python binary emulation framework for many OSes and CPUs, also built on Unicorn | GPL-2.0 | Analysis-oriented, Python and GPL. |
+
+bridge32 aims at the space between these: a C11 library with no dependencies, MIT-licensed, which a 64-bit host (Windows first) links in to load a 32-bit DLL and call it through declared signatures. It's fast enough for game code, because the interpreter is cached and a JIT can be added later, and the hardware-differential tests check it against real CPUs. None of the projects above contributed code. THIRD_PARTY.md lists which ones may be studied.
+
 ## How it works
 
 * **Guest memory** is a 4 GiB host reservation. A guest address `a` lives at `base + a`, so guest pointers stay plain 32-bit values. Pages are committed on demand, and guest permissions are checked in software, one flag byte per 4 KiB page. That makes faults precise and portable, with no host signal handlers. Page 0 is never mapped.
