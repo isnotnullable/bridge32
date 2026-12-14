@@ -14,7 +14,8 @@
  * routine that returns to C. Control flow, faults and stack effects are all
  * captured the same way.
  *
- * Usage: b32_refgen [-seed N] [-per N] [-only SUBSTRING] [-o FILE]
+ * Usage: b32_refgen [-seed N] [-per N] [-only SUBSTRING] [-o FILE] [-v]
+ * -v prints each case to stderr before it runs, to find one that crashes.
  */
 #if !defined(_WIN32)
 #  define _GNU_SOURCE 1
@@ -318,7 +319,7 @@ static void run_case(const spec_case *cin, FILE *out)
 int main(int argc, char **argv)
 {
     uint64_t seed = 1;
-    int per = 32, t, i, n;
+    int per = 32, t, i, n, verbose = 0;
     const char *only = NULL, *path = NULL;
     FILE *out = stdout;
     char brand[64];
@@ -328,7 +329,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-per") && i + 1 < argc) per = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-only") && i + 1 < argc) only = argv[++i];
         else if (!strcmp(argv[i], "-o") && i + 1 < argc) path = argv[++i];
-        else { fprintf(stderr, "usage: b32_refgen [-seed N] [-per N] [-only SUBSTRING] [-o FILE]\n"); return 2; }
+        else if (!strcmp(argv[i], "-v")) verbose = 1;
+        else { fprintf(stderr, "usage: b32_refgen [-seed N] [-per N] [-only SUBSTRING] [-o FILE] [-v]\n"); return 2; }
     }
     if (seed == 0) seed = 1;
     if (!platform_init()) { fprintf(stderr, "b32_refgen: cannot map the fixed test addresses\n"); return 1; }
@@ -346,6 +348,13 @@ int main(int argc, char **argv)
         for (i = 0; i < per; i++) {
             spec_case c;
             spec_make(t, &rng, &c);
+            if (verbose) {
+                int k;
+                fprintf(stderr, "%s #%d:", c.name, i);
+                for (k = 0; k < c.len; k++) fprintf(stderr, " %02x", c.insn[k]);
+                fprintf(stderr, "\n");
+                fflush(stderr);
+            }
             run_case(&c, out);
         }
     }
