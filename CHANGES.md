@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #2: Milestone 3: PE loader, process layer and HLE imports (branch `m3-pe-loader`)
+### PR #3: README: other projects and the gap bridge32 fills (branch `readme-prior-art`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| dfaa1db | 2026-12-14 23:00 | isnotnullable (Opus 5.5) | README: compare bridge32 with related open-source projects |
+
+### PR #2: Milestone 3: PE loader, process layer and HLE imports (branch `m3-pe-loader`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 73f2a37 | 2026-12-14 23:00 | isnotnullable (Opus 5.5) | Merge PR #2 into main |
+| c4af4b0 | 2026-12-14 23:00 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 45bd7da | 2026-12-14 22:57 | isnotnullable (Opus 5.5) | Leave the forwarder out of MSVC test DLL builds |
 | 534ac02 | 2026-12-14 22:56 | isnotnullable (Opus 5.5) | Give MSVC the test forwarder as /EXPORT (still failed); plan a real-world DLL suite |
 | 5fef752 | 2026-12-14 22:54 | isnotnullable (Opus 5.5) | Rename the second test DLL (did not fix the MSVC forwarder link) |
