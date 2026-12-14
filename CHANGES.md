@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Add README, ROADMAP, CHANGES and THIRD_PARTY |
+| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Add a work-in-progress notice to the README |
+| e727b26 | 2026-12-14 21:38 | isnotnullable (Opus 5.5) | Add README, ROADMAP, CHANGES and THIRD_PARTY |
 | a1fc10b | 2026-12-14 21:38 | isnotnullable (Opus 5.5) | Add CI for Linux x64 and Windows x64 |
 | 0d49dcb | 2026-12-14 21:38 | isnotnullable (Opus 5.5) | Add the hardware-differential instruction harness and unit tests |
 | cafab97 | 2026-12-14 21:38 | isnotnullable (Opus 5.5) | Add the build, public API, guest memory and integer interpreter |
