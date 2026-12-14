@@ -17,6 +17,7 @@ Nothing yet.
 * **Real-world DLL suite.** Beyond Quake 2 mods: unmodified 32-bit DLLs built from open-source libraries (zlib, Lua, SQLite and similar, with MSVC and MinGW), plus other plugin-style DLLs, run through bridge32 and compared against the same calls made natively in a 32-bit process. The open-source ones are built from source in CI; anything copyrighted is read from a local path and never committed. Most of these need the CRT and kernel32 layer, so the suite grows alongside M5.
 * **M6 and M7: Quake 2 bring-up and full support, in the GPL consumer repository.** The library side only provides what those need.
 * **M8: mods smoke suite, profiling, and a JIT decision.**
+* **Cleanup pass, once feature complete.** Remove code that nothing needs (dead paths, unused helpers, API that no consumer uses) and make the coding style consistent across the tree, then write the style down so later changes follow it.
 
 ## Backlog
 
