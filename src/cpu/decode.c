@@ -190,6 +190,22 @@ static int decode_two(fetch_t *f, b32_insn *o, const pfx_t *p)
         if (o->reg != 1 || !o->mem) { o->fn = b32_h_ud; return 1; }
         o->fn = T->cmpxchg8b;
         return 0;
+    case 0xAE:
+        modrm(f, o, p);
+        if (!o->mem) {
+            /* lfence mfence sfence (E8, F0, F8): nothing to order here */
+            if (o->reg >= 5) { o->fn = T->nop; return 0; }
+            o->fn = b32_h_ud;
+            return 1;
+        }
+        switch (o->reg) {
+        case 0: o->fn = b32_h_fxsave; return 0;
+        case 1: o->fn = b32_h_fxrstor; return 0;
+        case 2: o->fn = b32_h_ldmxcsr; return 0;
+        case 3: o->fn = b32_h_stmxcsr; return 0;
+        case 7: o->fn = T->nop; return 0;           /* clflush */
+        default: o->fn = b32_h_ud; return 1;
+        }
     default:
         o->fn = b32_h_ud;
         return 1;
@@ -286,9 +302,11 @@ int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *o)
         else { o->imm = fiz(&f, p.osz); o->fn = T->mov_r_i[v]; }
         goto done;
     }
-    if (op >= 0xD8 && op <= 0xDF) {          /* x87: milestone 4 */
-        o->fn = b32_h_ud;
-        end = 1;
+    if (op >= 0xD8 && op <= 0xDF) {
+        uint32_t at = f.pos;
+        modrm(&f, o, &p);
+        if (f.fault) goto fault;
+        b32_x87_select(o, op, c->mbase[at]);
         goto done;
     }
 
@@ -367,7 +385,7 @@ int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *o)
     case 0x90: o->fn = T->nop; break;        /* nop, and pause with F3 */
     case 0x98: o->fn = T->cbw[v]; break;
     case 0x99: o->fn = T->cwd[v]; break;
-    case 0x9B: o->fn = T->nop; break;        /* fwait */
+    case 0x9B: o->fn = b32_h_fwait; break;
     case 0x9C: o->fn = T->pushf[v]; break;
     case 0x9D: o->fn = T->popf[v]; break;
     case 0x9E: o->fn = T->sahf; break;

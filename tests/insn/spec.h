@@ -32,6 +32,15 @@
 /* Special handling refgen applies to the observed output. */
 enum { SPEC_FIX_NONE = 0, SPEC_FIX_PUSHF = 1, SPEC_FIX_REP = 2 };
 
+/* x87/SSE state: the first 288 bytes of an FXSAVE image (control and
+ * status words, abridged tags, MXCSR, ST0-ST7, XMM0-XMM7). */
+#define SPEC_FX_SIZE 288
+
+/* How x87/SSE results are compared (spec_case.fpcmp). */
+enum {
+    SPEC_FP_TOL = 1      /* ST0 and ST1 within a relative 2^-50 (transcendentals) */
+};
+
 typedef struct spec_case {
     char     name[40];
     uint8_t  insn[16];
@@ -43,7 +52,15 @@ typedef struct spec_case {
     uint32_t flagmask;           /* status flags to compare          */
     uint32_t regmask;            /* registers to compare (bit per reg) */
     int      fix;
+    int      fp;                 /* 1: fx holds the x87/SSE input state */
+    uint8_t  fx[SPEC_FX_SIZE];
+    uint16_t fswmask;            /* x87 status word bits to compare  */
+    int      fpcmp;              /* SPEC_FP_* */
 } spec_case;
+
+/* The x87/SSE state every case starts from unless it sets its own: what
+ * FNINIT and a default MXCSR leave. */
+void spec_fx_default(uint8_t fx[SPEC_FX_SIZE]);
 
 int         spec_template_count(void);
 const char *spec_template_name(int t);

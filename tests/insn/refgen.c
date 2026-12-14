@@ -55,6 +55,19 @@ static volatile uint32_t g_out_regs[8];     /* eax..edi */
 static volatile uint32_t g_out_eip, g_out_eflags;
 static volatile int g_fault;                /* 0 none, else a code below */
 static volatile int g_rep;                  /* keep stepping while eip stays on the insn */
+static volatile uint16_t g_host_cw;
+static volatile uint32_t g_host_mxcsr;
+static volatile int g_have_fx;
+
+/* x87/SSE state: loaded with fxrstor right before the case, captured
+ * from the trap context afterwards. */
+#if defined(_MSC_VER)
+static __declspec(align(16)) uint8_t g_fx_in[512];
+#else
+static uint8_t g_fx_in[512] __attribute__((aligned(16)));
+#endif
+static uint8_t g_fx_out[SPEC_FX_SIZE];
+static uint32_t g_entry;
 
 enum { F_NONE = 0, F_DE, F_UD, F_GP, F_TRAP, F_OTHER };
 static const char *fault_name[] = { "-", "DE", "UD", "GP", "TRAP", "OTHER" };
@@ -68,11 +81,15 @@ static void build_stub(void)
 {
     /* Prologue ends exactly at SPEC_INSN_ADDR so popfd is immediately
      * followed by the test instruction. */
-    uint8_t s[32];
+    uint8_t s[64];
     int n = 0;
     uint32_t start;
+    uint8_t *r = code_page + (STUB_RESTORE - SPEC_CODE);
     s[n++] = 0x60;                                              /* pushad            */
     s[n++] = 0x9C;                                              /* pushfd            */
+    s[n++] = 0xD9; s[n++] = 0x3D; put32(s + n, (uint32_t)(uintptr_t)&g_host_cw); n += 4;          /* fnstcw [host_cw]  */
+    s[n++] = 0x0F; s[n++] = 0xAE; s[n++] = 0x1D; put32(s + n, (uint32_t)(uintptr_t)&g_host_mxcsr); n += 4; /* stmxcsr */
+    s[n++] = 0x0F; s[n++] = 0xAE; s[n++] = 0x0D; put32(s + n, (uint32_t)(uintptr_t)g_fx_in); n += 4;     /* fxrstor */
     s[n++] = 0x89; s[n++] = 0x25; put32(s + n, (uint32_t)(uintptr_t)&g_host_esp); n += 4;   /* mov [host_esp], esp */
     s[n++] = 0xBC; put32(s + n, (uint32_t)(uintptr_t)g_in_regs); n += 4;                  /* mov esp, in_regs    */
     s[n++] = 0x61;                                              /* popad             */
@@ -80,16 +97,20 @@ static void build_stub(void)
     s[n++] = 0x9D;                                              /* popfd (TF set)    */
     start = SPEC_INSN_ADDR - SPEC_CODE - (uint32_t)n;
     memcpy(code_page + start, s, (size_t)n);
-    /* restore: popfd; popad; ret */
-    code_page[STUB_RESTORE - SPEC_CODE + 0] = 0x9D;
-    code_page[STUB_RESTORE - SPEC_CODE + 1] = 0x61;
-    code_page[STUB_RESTORE - SPEC_CODE + 2] = 0xC3;
+    g_entry = SPEC_CODE + start;
+    /* restore: fninit; fldcw [host_cw]; ldmxcsr [host_mxcsr]; popfd; popad; ret */
+    n = 0;
+    r[n++] = 0xDB; r[n++] = 0xE3;
+    r[n++] = 0xD9; r[n++] = 0x2D; put32(r + n, (uint32_t)(uintptr_t)&g_host_cw); n += 4;
+    r[n++] = 0x0F; r[n++] = 0xAE; r[n++] = 0x15; put32(r + n, (uint32_t)(uintptr_t)&g_host_mxcsr); n += 4;
+    r[n++] = 0x9D;
+    r[n++] = 0x61;
+    r[n++] = 0xC3;
 }
 
 static void (*stub_entry(void))(void)
 {
-    /* the prologue is 21 bytes */
-    return (void (*)(void))(uintptr_t)(SPEC_INSN_ADDR - 21);
+    return (void (*)(void))(uintptr_t)g_entry;
 }
 
 #ifdef _WIN32
@@ -121,6 +142,10 @@ static LONG CALLBACK veh(PEXCEPTION_POINTERS ep)
     g_out_regs[4] = x->Esp; g_out_regs[5] = x->Ebp; g_out_regs[6] = x->Esi; g_out_regs[7] = x->Edi;
     g_out_eip = x->Eip;
     g_out_eflags = x->EFlags;
+    if ((x->ContextFlags & CONTEXT_EXTENDED_REGISTERS) == CONTEXT_EXTENDED_REGISTERS) {
+        memcpy(g_fx_out, x->ExtendedRegisters, SPEC_FX_SIZE);
+        g_have_fx = 1;
+    }
     x->Eip = STUB_RESTORE;
     x->Esp = g_host_esp;
     x->EFlags &= ~0x100u;
@@ -207,6 +232,15 @@ static void on_signal(int sig, siginfo_t *si, void *ctx)
     g_out_regs[6] = (uint32_t)gr[REG_ESI]; g_out_regs[7] = (uint32_t)gr[REG_EDI];
     g_out_eip = (uint32_t)gr[REG_EIP];
     g_out_eflags = (uint32_t)gr[REG_EFL];
+    if (uc->uc_mcontext.fpregs) {
+        /* the kernel's 32-bit frame: the legacy FSAVE image, then status
+         * and magic (0 when FXSAVE data follows), then the FXSAVE image */
+        const uint8_t *fp = (const uint8_t *)uc->uc_mcontext.fpregs;
+        if (fp[110] == 0 && fp[111] == 0) {
+            memcpy(g_fx_out, fp + 112, SPEC_FX_SIZE);
+            g_have_fx = 1;
+        }
+    }
     gr[REG_EIP] = (greg_t)STUB_RESTORE;
     gr[REG_UESP] = (greg_t)g_host_esp;
     gr[REG_ESP] = (greg_t)g_host_esp;
@@ -285,6 +319,10 @@ static void run_case(const spec_case *cin, FILE *out)
     memset(code_page + (SPEC_INSN_ADDR - SPEC_CODE), 0xCC, 32);
     memcpy(code_page + (SPEC_INSN_ADDR - SPEC_CODE), c->insn, (size_t)c->len);
     g_fault = F_OTHER;
+    memset(g_fx_in, 0, sizeof g_fx_in);
+    memcpy(g_fx_in, c->fx, SPEC_FX_SIZE);
+    memset(g_fx_out, 0, sizeof g_fx_out);
+    g_have_fx = 0;
 
     stack_limits_enter();
     stub_entry()();
@@ -313,7 +351,16 @@ static void run_case(const spec_case *cin, FILE *out)
     if (memcmp(out_data, c->data, SPEC_DATA_WIN) == 0) fputc('=', out); else hex(out, out_data, SPEC_DATA_WIN);
     fputc('|', out);
     if (memcmp(out_stack, c->stack, SPEC_STACK_WIN) == 0) fputc('=', out); else hex(out, out_stack, SPEC_STACK_WIN);
-    fprintf(out, "|%03x|%02x|%s\n", (unsigned)c->flagmask, (unsigned)c->regmask, fault_name[g_fault]);
+    fprintf(out, "|%03x|%02x|%s", (unsigned)c->flagmask, (unsigned)c->regmask, fault_name[g_fault]);
+    if (c->fp) {
+        /* |fx in|fx out|fsw mask|compare mode */
+        fputc('|', out);
+        hex(out, c->fx, SPEC_FX_SIZE);
+        fputc('|', out);
+        if (g_have_fx) hex(out, g_fx_out, SPEC_FX_SIZE); else fputc('?', out);
+        fprintf(out, "|%04x|%d", (unsigned)c->fswmask, c->fpcmp);
+    }
+    fputc('\n', out);
 }
 
 int main(int argc, char **argv)
@@ -338,7 +385,7 @@ int main(int argc, char **argv)
     if (path && !(out = fopen(path, "w"))) { perror(path); return 1; }
 
     cpu_brand(brand, sizeof brand);
-    fprintf(out, "# bridge32 instruction vectors v1\n# cpu: %s\n# seed: %llu per: %d\n",
+    fprintf(out, "# bridge32 instruction vectors v2\n# cpu: %s\n# seed: %llu per: %d\n",
             brand, (unsigned long long)seed, per);
     n = spec_template_count();
     for (t = 0; t < n; t++) {

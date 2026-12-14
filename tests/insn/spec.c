@@ -26,8 +26,14 @@
 enum {
     K_PLAIN, K_SHIFT, K_SHIFT_CL, K_SHLD, K_SHLD_CL, K_BTR, K_BSF, K_DIV,
     K_STR, K_PUSHF, K_POPF, K_ENTER, K_LEAVE, K_CMPX, K_CMPX8B, K_XLAT,
-    K_LOOP, K_AAM
+    K_LOOP, K_AAM, K_FPU
 };
+
+/* K_FPU details in tmpl.sub: the memory operand type (low 4 bits), the
+ * operand domain (bits 4-7) and comparison options (bits 8 up). */
+enum { FM_NONE, FM_F32, FM_F64, FM_F80, FM_I16, FM_I32, FM_I64, FM_BCD };
+enum { FD_ANY = 0x00, FD_TRIG = 0x10, FD_POS = 0x20, FD_UNIT = 0x30, FD_SMALL = 0x40, FD_PREM = 0x50, FD_FULL = 0x60 };
+enum { FO_CC = 0x100, FO_NOC1 = 0x200, FO_TOL = 0x400 };
 
 typedef struct {
     char name[40];
@@ -72,6 +78,8 @@ static void add_wd(const char *name, const char *enc, int kind, int sub, uint32_
     snprintf(n, sizeof n, "%s.d", name); snprintf(e, sizeof e, enc, "");
     add(n, e, 4, kind, sub, flags);
 }
+
+static void build_x87(void);
 
 static void build(void)
 {
@@ -260,6 +268,100 @@ static void build(void)
             }
         }
     }
+    build_x87();
+}
+
+static void build_x87(void)
+{
+    static const char *ar[8] = { "fadd", "fmul", "fcom", "fcomp", "fsub", "fsubr", "fdiv", "fdivr" };
+    static const char *fi[8] = { "fiadd", "fimul", "ficom", "ficomp", "fisub", "fisubr", "fidiv", "fidivr" };
+    char n[64], e[64];
+    int i;
+    for (i = 0; i < 8; i++) {
+        int cmp = i == 2 || i == 3 ? FO_CC : 0;
+        snprintf(n, sizeof n, "%s m32", ar[i]); snprintf(e, sizeof e, "D8 /%dM", i); add(n, e, 4, K_FPU, FM_F32 | cmp, F_ALL);
+        snprintf(n, sizeof n, "%s m64", ar[i]); snprintf(e, sizeof e, "DC /%dM", i); add(n, e, 4, K_FPU, FM_F64 | cmp, F_ALL);
+        snprintf(n, sizeof n, "%s m32int", fi[i]); snprintf(e, sizeof e, "DA /%dM", i); add(n, e, 4, K_FPU, FM_I32 | cmp, F_ALL);
+        snprintf(n, sizeof n, "%s m16int", fi[i]); snprintf(e, sizeof e, "DE /%dM", i); add(n, e, 4, K_FPU, FM_I16 | cmp, F_ALL);
+        snprintf(n, sizeof n, "%s st,st(i)", ar[i]); snprintf(e, sizeof e, "D8 %02X +f", 0xC0 + 8 * i); add(n, e, 4, K_FPU, cmp, F_ALL);
+        snprintf(n, sizeof n, "dc %s st(i)", ar[i]); snprintf(e, sizeof e, "DC %02X +f", 0xC0 + 8 * i); add(n, e, 4, K_FPU, cmp, F_ALL);
+        snprintf(n, sizeof n, "de %sp st(i)", ar[i]); snprintf(e, sizeof e, "DE %02X +f", 0xC0 + 8 * i); add(n, e, 4, K_FPU, cmp, F_ALL);
+    }
+    add("fld m32", "D9 /0M", 4, K_FPU, FM_F32, F_ALL);
+    add("fst m32", "D9 /2M", 4, K_FPU, FM_F32, F_ALL);
+    add("fstp m32", "D9 /3M", 4, K_FPU, FM_F32, F_ALL);
+    add("fld m64", "DD /0M", 4, K_FPU, FM_F64, F_ALL);
+    add("fst m64", "DD /2M", 4, K_FPU, FM_F64, F_ALL);
+    add("fstp m64", "DD /3M", 4, K_FPU, FM_F64, F_ALL);
+    add("fld m80", "DB /5M", 4, K_FPU, FM_F80, F_ALL);
+    add("fstp m80", "DB /7M", 4, K_FPU, FM_F80, F_ALL);
+    add("fild m16", "DF /0M", 4, K_FPU, FM_I16, F_ALL);
+    add("fist m16", "DF /2M", 4, K_FPU, FM_I16 | FD_FULL, F_ALL);
+    add("fistp m16", "DF /3M", 4, K_FPU, FM_I16 | FD_FULL, F_ALL);
+    add("fisttp m16", "DF /1M", 4, K_FPU, FM_I16 | FD_FULL, F_ALL);
+    add("fild m32", "DB /0M", 4, K_FPU, FM_I32, F_ALL);
+    add("fist m32", "DB /2M", 4, K_FPU, FM_I32 | FD_FULL, F_ALL);
+    add("fistp m32", "DB /3M", 4, K_FPU, FM_I32 | FD_FULL, F_ALL);
+    add("fisttp m32", "DB /1M", 4, K_FPU, FM_I32 | FD_FULL, F_ALL);
+    add("fild m64", "DF /5M", 4, K_FPU, FM_I64, F_ALL);
+    add("fistp m64", "DF /7M", 4, K_FPU, FM_I64 | FD_FULL, F_ALL);
+    add("fisttp m64", "DD /1M", 4, K_FPU, FM_I64 | FD_FULL, F_ALL);
+    add("fbld", "DF /4M", 4, K_FPU, FM_BCD, F_ALL);
+    add("fbstp", "DF /6M", 4, K_FPU, FM_BCD | FD_FULL, F_ALL);
+    add("fldcw", "D9 /5M", 4, K_FPU, FM_I16, F_ALL);
+    add("fnstcw", "D9 /7M", 4, K_FPU, FM_I16, F_ALL);
+    add("fnstsw m16", "DD /7M", 4, K_FPU, FM_I16, F_ALL);
+    add("fnstsw ax", "DF E0", 4, K_FPU, FO_CC, F_ALL);
+
+    add("fld st(i)", "D9 C0 +f", 4, K_FPU, 0, F_ALL);
+    add("fxch st(i)", "D9 C8 +f", 4, K_FPU, 0, F_ALL);
+    add("fst st(i)", "DD D0 +f", 4, K_FPU, 0, F_ALL);
+    add("fstp st(i)", "DD D8 +f", 4, K_FPU, 0, F_ALL);
+    add("ffree st(i)", "DD C0 +f", 4, K_FPU, 0, F_ALL);
+    add("fucom st(i)", "DD E0 +f", 4, K_FPU, FO_CC, F_ALL);
+    add("fucomp st(i)", "DD E8 +f", 4, K_FPU, FO_CC, F_ALL);
+    add("fcompp", "DE D9", 4, K_FPU, FO_CC, F_ALL);
+    add("fucompp", "DA E9", 4, K_FPU, FO_CC, F_ALL);
+    add("fcomi st(i)", "DB F0 +f", 4, K_FPU, FO_CC, F_ALL);
+    add("fucomi st(i)", "DB E8 +f", 4, K_FPU, FO_CC, F_ALL);
+    add("fcomip st(i)", "DF F0 +f", 4, K_FPU, FO_CC, F_ALL);
+    add("fucomip st(i)", "DF E8 +f", 4, K_FPU, FO_CC, F_ALL);
+    for (i = 0; i < 4; i++) {
+        static const char *cn[8] = { "b", "e", "be", "u", "nb", "ne", "nbe", "nu" };
+        snprintf(n, sizeof n, "fcmov%s", cn[i]); snprintf(e, sizeof e, "DA %02X +f", 0xC0 + 8 * i); add(n, e, 4, K_FPU, 0, F_ALL);
+        snprintf(n, sizeof n, "fcmov%s", cn[i + 4]); snprintf(e, sizeof e, "DB %02X +f", 0xC0 + 8 * i); add(n, e, 4, K_FPU, 0, F_ALL);
+    }
+    add("fchs", "D9 E0", 4, K_FPU, 0, F_ALL);
+    add("fabs", "D9 E1", 4, K_FPU, 0, F_ALL);
+    add("ftst", "D9 E4", 4, K_FPU, FO_CC, F_ALL);
+    add("fxam", "D9 E5", 4, K_FPU, FO_CC, F_ALL);
+    add("fld1", "D9 E8", 4, K_FPU, 0, F_ALL);
+    add("fldl2t", "D9 E9", 4, K_FPU, 0, F_ALL);
+    add("fldl2e", "D9 EA", 4, K_FPU, 0, F_ALL);
+    add("fldpi", "D9 EB", 4, K_FPU, 0, F_ALL);
+    add("fldlg2", "D9 EC", 4, K_FPU, 0, F_ALL);
+    add("fldln2", "D9 ED", 4, K_FPU, 0, F_ALL);
+    add("fldz", "D9 EE", 4, K_FPU, 0, F_ALL);
+    add("f2xm1", "D9 F0", 4, K_FPU, FD_UNIT | FO_TOL, F_ALL);
+    add("fyl2x", "D9 F1", 4, K_FPU, FD_POS | FO_TOL, F_ALL);
+    add("fptan", "D9 F2", 4, K_FPU, FD_TRIG | FO_TOL, F_ALL);
+    add("fpatan", "D9 F3", 4, K_FPU, FO_TOL, F_ALL);
+    add("fxtract", "D9 F4", 4, K_FPU, 0, F_ALL);
+    add("fprem1", "D9 F5", 4, K_FPU, FD_PREM | FO_CC, F_ALL);
+    add("fdecstp", "D9 F6", 4, K_FPU, 0, F_ALL);
+    add("fincstp", "D9 F7", 4, K_FPU, 0, F_ALL);
+    add("fprem", "D9 F8", 4, K_FPU, FD_PREM | FO_CC, F_ALL);
+    add("fyl2xp1", "D9 F9", 4, K_FPU, FD_SMALL | FO_TOL, F_ALL);
+    add("fsqrt", "D9 FA", 4, K_FPU, 0, F_ALL);
+    add("fsincos", "D9 FB", 4, K_FPU, FD_TRIG | FO_TOL, F_ALL);
+    add("frndint", "D9 FC", 4, K_FPU, FD_FULL, F_ALL);
+    add("fscale", "D9 FD", 4, K_FPU, 0, F_ALL);
+    add("fsin", "D9 FE", 4, K_FPU, FD_TRIG | FO_TOL, F_ALL);
+    add("fcos", "D9 FF", 4, K_FPU, FD_TRIG | FO_TOL, F_ALL);
+    add("fnop", "D9 D0", 4, K_FPU, 0, F_ALL);
+    add("fnclex", "DB E2", 4, K_FPU, FO_CC, F_ALL);
+    add("fninit", "DB E3", 4, K_FPU, FO_CC, F_ALL);
+    add("fwait", "9B", 4, K_FPU, FO_CC, F_ALL);
 }
 
 int spec_template_count(void) { if (nT < 0) build(); return nT; }
@@ -430,6 +532,9 @@ static void encode(gen_t *g)
         if (n == 0) break;
         if (n == 2 && hexval(tok[0]) >= 0 && hexval(tok[1]) >= 0) {
             emit(g, (uint32_t)(hexval(tok[0]) << 4 | hexval(tok[1])));
+        } else if (!strcmp(tok, "+f")) {
+            g->modrm_rm = (int)(rnd(g->rng) % 8);
+            g->c->insn[g->c->len - 1] = (uint8_t)(g->c->insn[g->c->len - 1] + g->modrm_rm);
         } else if (!strcmp(tok, "+r")) {
             int r = pick_reg(g);
             g->modrm_rm = r;
@@ -498,6 +603,136 @@ static uint32_t shift_mask(int sub, int bits, int count)
     if (count == 1) m |= F_OF;
     if ((sub == 4 || sub == 5 || sub == 6) && count >= bits) m &= ~F_CF;
     return m;
+}
+
+/* ---- x87 state ----------------------------------------------------------- */
+
+void spec_fx_default(uint8_t fx[SPEC_FX_SIZE])
+{
+    memset(fx, 0, SPEC_FX_SIZE);
+    fx[0] = 0x7F; fx[1] = 0x03;          /* FCW 0x037F */
+    fx[24] = 0x80; fx[25] = 0x1F;        /* MXCSR 0x1F80 */
+}
+
+static void put_le(uint8_t *p, uint64_t v, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+/* A random extended value for an operand domain (see FD_*). */
+static void fp_value(uint64_t *rng, int dom, uint64_t *m, uint16_t *se)
+{
+    unsigned k = rnd(rng) % 100;
+    int sign = (int)(rnd(rng) & 1);
+    int32_t e;
+    uint64_t sig = ((uint64_t)rnd(rng) << 32 | rnd(rng)) | 0x8000000000000000ull;
+    if (rnd(rng) % 4 == 0) sig &= 0xFFFFFF0000000000ull;       /* short: exact in float */
+    if (k < 9) {
+        switch (k) {
+        case 0: case 1: e = 0; sig = 0; break;                       /* zero */
+        case 2: e = 0x7FFF; sig = 0x8000000000000000ull; break;      /* infinity */
+        case 3: e = 0x7FFF; sig |= 0x4000000000000000ull; break;     /* QNaN */
+        case 4: e = 0x7FFF; sig &= ~0x4000000000000000ull; if (!(sig << 1)) sig |= 1; break; /* SNaN */
+        case 5: e = 0; sig >>= 1 + rnd(rng) % 40; break;             /* denormal */
+        case 6: e = 1 + (int32_t)(rnd(rng) % 30); break;             /* tiny */
+        case 7: e = 0x7FFE - (int32_t)(rnd(rng) % 30); break;        /* huge */
+        default: e = 0x3FFF; sig = 0x8000000000000000ull; break;     /* one */
+        }
+    } else {
+        switch (dom) {
+        case FD_TRIG: e = 0x3FFF + (int32_t)(rnd(rng) % 30) - 20; if (k == 99) e = 0x3FFF + 64; break;
+        case FD_POS: sign = 0; e = 0x3FFF + (int32_t)(rnd(rng) % 80) - 40; break;
+        case FD_UNIT: e = 0x3FFF - 1 - (int32_t)(rnd(rng) % 40); break;
+        case FD_SMALL: e = 0x3FFF - 3 - (int32_t)(rnd(rng) % 40); break;
+        case FD_FULL: e = 0x3FFF + (int32_t)(rnd(rng) % 72) - 6; break;
+        default: e = 0x3FFF + (int32_t)(rnd(rng) % 128) - 64; break;
+        }
+    }
+    *m = sig;
+    *se = (uint16_t)((sign << 15) | (e & 0x7FFF));
+}
+
+/* A memory operand value of the given type. */
+static void fp_mem(uint64_t *rng, int type, uint8_t *p)
+{
+    unsigned k = rnd(rng) % 100;
+    uint64_t r = (uint64_t)rnd(rng) << 32 | rnd(rng);
+    switch (type) {
+    case FM_F32: {
+        uint32_t v = (uint32_t)r & 0x807FFFFFu;
+        uint32_t ex = k < 5 ? 0 : k < 8 ? 0xFF : 127 + rnd(rng) % 60 - 30;
+        if (k < 2) v &= 0x80000000u;
+        if (k >= 5 && k < 6) v &= 0x80000000u;
+        put_le(p, v | ex << 23, 4);
+        break;
+    }
+    case FM_F64: {
+        uint64_t v = r & 0x800FFFFFFFFFFFFFull;
+        uint64_t ex = k < 5 ? 0 : k < 8 ? 0x7FF : 1023 + rnd(rng) % 120 - 60;
+        if (k < 2) v &= 0x8000000000000000ull;
+        if (k >= 5 && k < 6) v &= 0x8000000000000000ull;
+        put_le(p, v | ex << 52, 8);
+        break;
+    }
+    case FM_F80: {
+        uint64_t m; uint16_t se;
+        fp_value(rng, FD_ANY, &m, &se);
+        put_le(p, m, 8); put_le(p + 8, se, 2);
+        break;
+    }
+    case FM_I16: put_le(p, rval(rng), 2); break;
+    case FM_I32: put_le(p, rval(rng), 4); break;
+    case FM_I64: put_le(p, (uint64_t)rval(rng) << 32 | rval(rng), 8); break;
+    default: {
+        int i;
+        for (i = 0; i < 9; i++) p[i] = (uint8_t)((rnd(rng) % 10) << 4 | (rnd(rng) % 10));
+        p[9] = (uint8_t)(rnd(rng) & 0x80);
+        break;
+    }
+    }
+}
+
+static void make_fpu(gen_t *g, const tmpl *tp)
+{
+    spec_case *c = g->c;
+    uint64_t *rng = g->rng;
+    int dom = tp->sub & 0xF0, mtype = tp->sub & 0x0F;
+    unsigned top = rnd(rng) % 8, depth, i, abridged = 0;
+    uint64_t m[8];
+    uint16_t se[8], fsw;
+    static const unsigned pcs[3] = { 0, 2, 3 };
+    depth = rnd(rng) % 10 < 8 ? 2 + rnd(rng) % 7 : rnd(rng) % 3;
+    for (i = 0; i < 8; i++) fp_value(rng, i < 2 ? dom : FD_ANY, &m[i], &se[i]);
+    if (dom == FD_PREM && (se[0] & 0x7FFF) > 70 && (se[0] & 0x7FFF) < 0x7FFF && rnd(rng) % 8) {
+        se[1] = (uint16_t)((se[1] & 0x8000) | ((se[0] & 0x7FFF) - rnd(rng) % 64));
+        m[1] |= 0x8000000000000000ull;
+    }
+    if ((tp->sub & FO_CC) && g->modrm_rm > 0 && rnd(rng) % 4 == 0) {
+        m[g->modrm_rm] = m[0]; se[g->modrm_rm] = se[0];
+    }
+    for (i = 0; i < depth; i++) abridged |= 1u << ((top + i) & 7);
+    fsw = (uint16_t)((rnd(rng) & 0x007F) | (rnd(rng) & 0x4700) | top << 11);
+    spec_fx_default(c->fx);
+    put_le(c->fx + 0, 0x007Fu | pcs[rnd(rng) % 3] << 8 | (rnd(rng) % 4) << 10, 2);
+    put_le(c->fx + 2, fsw, 2);
+    c->fx[4] = (uint8_t)abridged;
+    for (i = 0; i < 8; i++) {
+        put_le(c->fx + 32 + 16 * i, m[i], 8);
+        put_le(c->fx + 40 + 16 * i, se[i], 2);
+    }
+    for (i = 160; i < SPEC_FX_SIZE; i++) c->fx[i] = (uint8_t)rnd(rng);
+    if (g->mem && mtype != FM_NONE) {
+        uint32_t off = g->target - SPEC_DATA_LO;
+        if (!strcmp(tp->name, "fldcw"))
+            put_le(&c->data[off], 0x007Fu | pcs[rnd(rng) % 3] << 8 | (rnd(rng) % 4) << 10 | (rnd(rng) & 0x1000), 2);
+        else fp_mem(rng, mtype, &c->data[off]);
+    }
+    c->fp = 1;
+    c->fswmask = 0xFFFF;
+    if (!(tp->sub & FO_CC)) c->fswmask &= (uint16_t)~0x4500u;
+    if (tp->sub & FO_TOL) { c->fswmask = (uint16_t)~0x4300u; c->fpcmp = SPEC_FP_TOL; }
+    if (tp->sub & FO_NOC1) c->fswmask &= (uint16_t)~0x0200u;
 }
 
 void spec_make(int t, uint64_t *rng, spec_case *c)
@@ -636,7 +871,11 @@ void spec_make(int t, uint64_t *rng, spec_case *c)
     case K_STR:
         if (c->insn[0] == 0xF2 || c->insn[0] == 0xF3) c->fix = SPEC_FIX_REP;
         break;
+    case K_FPU:
+        make_fpu(&g, tp);
+        break;
     default:
         break;
     }
+    if (!c->fp) spec_fx_default(c->fx);
 }

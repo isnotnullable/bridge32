@@ -189,9 +189,9 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
     c->mbase = mem->base;
     c->pflags = mem->pflags;
     c->code_gen = mem->code_gen;
-    /* CPUID.1:EDX: TSC (4), CX8 (8), CMOV (15). FPU, MMX, SSE and SSE2 are
-     * added as those units land. */
-    c->cpuid_features = (1u << 4) | (1u << 8) | (1u << 15);
+    /* CPUID.1:EDX: FPU (0), TSC (4), CX8 (8), CMOV (15), FXSR (24). MMX,
+     * SSE and SSE2 are added as those units land. */
+    c->cpuid_features = (1u << 0) | (1u << 4) | (1u << 8) | (1u << 15) | (1u << 24);
     c->hle_cur = -1;
     b32_cpu_reset(c);
     return c;
@@ -221,6 +221,9 @@ void b32_cpu_reset(b32_cpu *c)
     c->seg_sel[B32_DS] = 0x23; c->seg_sel[B32_FS] = 0x3B; c->seg_sel[B32_GS] = 0;
     c->sentinel = 0;
     c->stop_req = 0;
+    b32_fpu_reset(c);
+    c->mxcsr = 0x1F80;
+    memset(c->xmm, 0, sizeof c->xmm);
 }
 
 uint32_t b32_cpu_get_reg(const b32_cpu *c, b32_reg r) { return (unsigned)r < 8 ? c->r[r] : 0; }

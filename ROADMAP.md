@@ -8,7 +8,7 @@
 
 ## In progress
 
-* **M4: x87, MMX, SSE and SSE2.** An 80-bit x87 stack with precision and rounding control, plus FPU conformance tests (`fsin`/`fcos` ranges and precision modes). Started; the README's feature status table shows what is ready.
+* **M4: x87, MMX, SSE and SSE2.** The x87 part is done. It runs on a software 80-bit float core (`src/cpu/f80.c`) with precision and rounding control and the x87's exception rules, checked bit for bit against the host x87 for the basic operations. The hardware harness now records and compares the whole x87/SSE state (`fxsave` image), and every x87 instruction matches a real Intel CPU over 2.4 million random cases, including the behaviour the SDM leaves open: the partial-remainder step of `fprem`, the 66-bit pi used to reduce `fsin`/`fcos`/`fptan` arguments, and `fyl2xp1` outside its domain. Transcendentals use the host's libm and agree to about 50 bits. Next: MMX, SSE and SSE2.
 
 ## Planned
 
@@ -20,6 +20,10 @@
 
 ## Backlog
 
+* Spin the software 80-bit float core (`src/cpu/f80.c`) out as a small
+  standalone C library, so that 64-bit programs can get x87-exact results
+  without an x87 unit. Future CPUs may drop x87, so the x87 tests must not
+  depend on a host x87 either: keep recorded golden vectors for them.
 * x86-64 and ARM64 JIT backends that consume the decoded `b32_insn` records.
 * ARM64 hosts in CI (Linux and Windows on ARM).
 * `lock` semantics for guests that share memory between threads (not needed while guests are single-threaded), and `#UD` for `lock` on forms that don't allow it.
