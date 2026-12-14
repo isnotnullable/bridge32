@@ -6,11 +6,25 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #2: Milestone 3: PE loader, process layer and HLE imports (branch `m3-pe-loader`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 45bd7da | 2026-12-14 22:57 | isnotnullable (Opus 5.5) | Leave the forwarder out of MSVC test DLL builds |
+| 534ac02 | 2026-12-14 22:56 | isnotnullable (Opus 5.5) | Give MSVC the test forwarder as /EXPORT (still failed); plan a real-world DLL suite |
+| 5fef752 | 2026-12-14 22:54 | isnotnullable (Opus 5.5) | Rename the second test DLL (did not fix the MSVC forwarder link) |
+| 453739c | 2026-12-14 22:53 | isnotnullable (Opus 5.5) | Update README, ROADMAP, CHANGES and THIRD_PARTY for M3 |
+| 6f18a2f | 2026-12-14 22:53 | isnotnullable (Opus 5.5) | Test the loader on DLLs built from source, in CI |
+| 1d8b98e | 2026-12-14 22:53 | isnotnullable (Opus 5.5) | Add the process layer and the PE32 loader |
+| 337df9f | 2026-12-14 22:53 | isnotnullable (Opus 5.5) | CPU: HLE traps for host functions, and nestable runs |
+
 ### PR #1: Milestones 1 and 2: build, CI, hardware test harness, integer interpreter (branch `m1-m2-integer-core`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES and ROADMAP for the merge |
+| ca8efe8 | 2026-12-14 22:12 | isnotnullable (Opus 5.5) | Merge PR #1 into main |
+| 2ba0a42 | 2026-12-14 22:12 | isnotnullable (Opus 5.5) | Update CHANGES and ROADMAP for the merge |
 | e2ceaa4 | 2026-12-14 22:10 | isnotnullable (Opus 5.5) | refgen: don't set NT in popf cases |
 | 8c39f9f | 2026-12-14 22:07 | isnotnullable (Opus 5.5) | refgen: add -v to name each case before it runs |
 | d65f066 | 2026-12-14 22:04 | isnotnullable (Opus 5.5) | refgen on Windows: widen the TEB stack limits while a case runs |

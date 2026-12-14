@@ -12,6 +12,8 @@ Nothing. The library depends only on the C standard library and the host OS (`Vi
 |---|---|---|
 | CMake | build system | BSD-3-Clause |
 | NASM | assembling the unit-test guest programs into `tests/unit/progs.h` (only when they change) | BSD-2-Clause |
+| MinGW-w64 (GCC, binutils) | building the test DLLs in `tests/dll` on Linux. Only the `kernel32` import library is linked in, no runtime; the built DLLs are not committed | GCC: GPL-3.0 with the runtime library exception; binutils: GPL-3.0; mingw-w64 import libraries: ZPL-2.1 and public domain |
+| MSVC | building the test DLLs on Windows; no Microsoft runtime is linked into them | Microsoft licence |
 | GitHub Actions `actions/checkout` | CI | MIT |
 
 ## Documentation consulted
@@ -20,6 +22,8 @@ The instruction semantics are written from vendor documentation:
 
 * Intel 64 and IA-32 Architectures Software Developer's Manual, volumes 1-3
 * AMD64 Architecture Programmer's Manual, volumes 1-3
+
+The PE loader is written from Microsoft's PE/COFF specification (the "PE Format" page of the Windows documentation). The few TEB and PEB fields it fills in (the `NT_TIB` header, the TLS array pointer and the image base) follow Microsoft's published documentation.
 
 `tests/insn/vectors/golden.b32v` was recorded by running this project's own generated test cases on a real x86 CPU. It contains no third-party data.
 
