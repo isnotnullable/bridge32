@@ -1,0 +1,68 @@
+# bridge32
+
+bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
+
+The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
+
+> **Status:** milestones 1 and 2 are done: the integer interpreter, guest memory and the hardware-checked test harness. The PE loader, x87/SSE and the import layer are next. See [ROADMAP.md](ROADMAP.md).
+
+## How it works
+
+* **Guest memory** is a 4 GiB host reservation. A guest address `a` lives at `base + a`, so guest pointers stay plain 32-bit values. Pages are committed on demand, and guest permissions are checked in software, one flag byte per 4 KiB page. That makes faults precise and portable, with no host signal handlers. Page 0 is never mapped.
+* **The CPU** is a cached threaded interpreter. Guest code is decoded once into blocks of `b32_insn` records, each pointing at a specialised handler. Blocks are cached by address and chained to their successors. A write to a page that holds translated code invalidates the cache, so code the guest patches is decoded again. The decoded records are meant to feed a JIT later.
+* **Flags** are evaluated lazily. Arithmetic records its operands and the six status flags are worked out only when something reads them.
+* **Faults** (page faults, divide errors, invalid opcodes) stop the run with the guest state as it was before the faulting instruction, so the host can fix the cause and resume.
+
+## Building
+
+You need CMake 3.16 or newer and a C11 compiler: MSVC 2019 or newer, GCC or Clang. The host must be 64-bit.
+
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+On Linux or macOS, leave out `-A x64` and `--config` / `-C`.
+
+## Testing against real hardware
+
+`tests/insn` holds a differential test harness. `b32_refgen` is a 32-bit program that generates random single-instruction cases and runs each one on the real CPU. It sets the trap flag right in front of the instruction and records the full register, flag and memory state the trap handler sees. `b32_insntest` replays the recorded cases through the emulator and compares the results. Flags that the Intel and AMD manuals leave undefined are excluded case by case.
+
+```powershell
+# 32-bit reference generator (runs on any x64 Windows)
+cmake -S . -B build32 -A Win32 -DBRIDGE32_REFGEN_ONLY=ON
+cmake --build build32 --config Release
+.\build32\Release\b32_refgen.exe -per 128 -o live.b32v
+.\build\tests\Release\b32_insntest.exe live.b32v
+```
+
+On Linux, build the generator with `CFLAGS=-m32` (this needs `gcc-multilib`). `tests/insn/vectors/golden.b32v` is a checked-in set recorded on real hardware, so hosts that can't run 32-bit code still get checked. CI records a fresh set on each runner's own CPU on every push.
+
+The unit tests (`b32_unit`) cover what single instructions can't: loops, recursion, long `rep` runs, segment bases, faults and restarts, self-modifying code and the run loop's exits. Their guest programs are NASM sources in `tests/unit/progs`, assembled into the committed `tests/unit/progs.h` by `tools/mkprogs.py`.
+
+## Embedding (so far)
+
+```c
+#include <bridge32/bridge32.h>
+
+b32_mem *mem = b32_mem_create();
+b32_mem_map(mem, 0x401000, 0x1000, B32_PROT_RX);
+b32_mem_write(mem, 0x401000, code, code_size);
+b32_mem_map(mem, 0x100000, 0x10000, B32_PROT_RW);
+
+b32_cpu *cpu = b32_cpu_create(mem);
+b32_cpu_set_reg(cpu, B32_ESP, 0x10F000);
+b32_cpu_set_eip(cpu, 0x401000);
+
+b32_exit_info info;
+switch (b32_cpu_run(cpu, 0, &info)) {
+case B32_EXIT_INT:        /* int n: info.vector */ break;
+case B32_EXIT_PAGE_FAULT: /* info.fault_addr, info.write */ break;
+default: break;
+}
+```
+
+## Licence and support
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). The project is shared as-is: Issues are off, and outside bug reports and feature requests aren't taken.
