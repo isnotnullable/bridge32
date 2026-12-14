@@ -10,7 +10,14 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Add a work-in-progress notice to the README |
+| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES and ROADMAP for the merge |
+| e2ceaa4 | 2026-12-14 22:10 | isnotnullable (Opus 5.5) | refgen: don't set NT in popf cases |
+| 8c39f9f | 2026-12-14 22:07 | isnotnullable (Opus 5.5) | refgen: add -v to name each case before it runs |
+| d65f066 | 2026-12-14 22:04 | isnotnullable (Opus 5.5) | refgen on Windows: widen the TEB stack limits while a case runs |
+| 029deaa | 2026-12-14 22:00 | isnotnullable (Opus 5.5) | Fix the Windows hang: don't identify handlers by pointer |
+| c39e5c5 | 2026-12-14 21:52 | isnotnullable (Opus 5.5) | Unit runner: print the start line on its own line |
+| bd462e0 | 2026-12-14 21:52 | isnotnullable (Opus 5.5) | CI: show which unit test is running and time-box the Windows test steps |
+| 556522b | 2026-12-14 21:48 | isnotnullable (Opus 5.5) | Add a work-in-progress notice to the README |
 | e727b26 | 2026-12-14 21:38 | isnotnullable (Opus 5.5) | Add README, ROADMAP, CHANGES and THIRD_PARTY |
 | a1fc10b | 2026-12-14 21:38 | isnotnullable (Opus 5.5) | Add CI for Linux x64 and Windows x64 |
 | 0d49dcb | 2026-12-14 21:38 | isnotnullable (Opus 5.5) | Add the hardware-differential instruction harness and unit tests |

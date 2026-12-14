@@ -2,7 +2,7 @@
 
 ## Done
 
-* **M1: repository, licence, CI and the instruction test harness.** MIT licence, CMake/C11 build, CI on Linux x64 (GCC, Clang, ASan+UBSan) and Windows x64 (MSVC). The hardware-differential harness: `b32_refgen` records single-instruction cases on the real CPU with the trap flag; `b32_insntest` replays them through the emulator. A golden vector set is checked in, and every CI run also records a fresh set on the runner's own CPU.
+* **M1: repository, licence, CI and the instruction test harness.** MIT licence, CMake/C11 build, CI on Linux x64 (GCC, Clang, ASan+UBSan) and Windows x64 (MSVC). The hardware-differential harness: `b32_refgen` records single-instruction cases on the real CPU with the trap flag; `b32_insntest` replays them through the emulator. A golden vector set is checked in, and every CI run also records a fresh set on the runner's own CPU. So far that has covered an Intel Xeon (Linux) and an AMD EPYC 7763 (Windows).
 * **M2: integer interpreter with flags.** A cached threaded interpreter covering the user-mode integer ISA: ALU, shifts and rotates (including through carry and double-precision), multiply and divide, bit tests and scans, string instructions with `rep`, the stack instructions (including `pusha`, `enter` and `leave`), BCD adjusts, `cmpxchg`/`cmpxchg8b`, `cpuid` and `rdtsc`. It also handles 16-bit operand and address sizes and FS/GS segment bases. Flags are lazy, faults are precise and restartable, and translated code is invalidated when guest pages are written. A cmp/jcc-heavy loop runs at about 345 million guest instructions per second on a 2.3 GHz Xeon.
 
 ## In progress
