@@ -1,0 +1,57 @@
+cmake_minimum_required(VERSION 3.16)
+project(bridge32 VERSION 0.1.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+option(BRIDGE32_BUILD_TESTS "Build the test programs" ON)
+option(BRIDGE32_REFGEN_ONLY "Build only the 32-bit hardware reference generator" OFF)
+option(BRIDGE32_WERROR "Treat warnings as errors" OFF)
+
+if(MSVC)
+  set(B32_WARN /W4 /wd4127 /wd4146 /wd4324)
+  if(BRIDGE32_WERROR)
+    list(APPEND B32_WARN /WX)
+  endif()
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+else()
+  set(B32_WARN -Wall -Wextra -Wshadow -Wstrict-prototypes -Wno-unused-parameter)
+  if(BRIDGE32_WERROR)
+    list(APPEND B32_WARN -Werror)
+  endif()
+endif()
+
+# The reference generator runs instructions natively, so it must be a
+# 32-bit x86 program. It is built in its own configure (see README).
+if(BRIDGE32_REFGEN_ONLY)
+  add_executable(b32_refgen tests/insn/refgen.c tests/insn/spec.c)
+  target_include_directories(b32_refgen PRIVATE tests/insn)
+  target_compile_options(b32_refgen PRIVATE ${B32_WARN})
+  return()
+endif()
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "bridge32 needs a 64-bit host (the guest address space is 4 GiB).")
+endif()
+
+add_library(bridge32
+  src/mem.c
+  src/cpu/cpu.c
+  src/cpu/decode.c
+  src/cpu/flags.c
+  src/cpu/ops_int.c
+)
+target_include_directories(bridge32
+  PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  PRIVATE src)
+target_compile_options(bridge32 PRIVATE ${B32_WARN})
+if(BUILD_SHARED_LIBS)
+  target_compile_definitions(bridge32 PUBLIC BRIDGE32_SHARED PRIVATE BRIDGE32_BUILDING)
+  set_target_properties(bridge32 PROPERTIES C_VISIBILITY_PRESET hidden)
+endif()
+
+if(BRIDGE32_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
