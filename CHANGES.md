@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | README: add a feature status table |
+| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 7ac2cd9 | 2026-12-14 23:24 | isnotnullable (Opus 5.5) | README: add a feature status table |
 
 ### PR #4: Roadmap: a cleanup pass once feature complete (branch `roadmap-cleanup-pass`)
 
