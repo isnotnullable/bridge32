@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #4: Roadmap: a cleanup pass once feature complete (branch `roadmap-cleanup-pass`)
+### PR #5: README: feature status table (branch `readme-feature-status`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 7ac2cd9 | 2026-12-14 23:24 | isnotnullable (Opus 5.5) | README: add a feature status table |
+
+### PR #4: Roadmap: a cleanup pass once feature complete (branch `roadmap-cleanup-pass`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 990eb44 | 2026-12-14 23:18 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 73cf1b1 | 2026-12-14 23:18 | isnotnullable (Opus 5.5) | Merge PR #4 into main |
 | ba9c6b5 | 2026-12-14 23:16 | isnotnullable (Opus 5.5) | Roadmap: plan a cleanup and coding-style pass |
 
 ### PR #3: README: other projects and the gap bridge32 fills (branch `readme-prior-art`)
