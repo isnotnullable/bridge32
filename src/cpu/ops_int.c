@@ -1151,6 +1151,18 @@ static void bound_##SZ(b32_cpu *c, const b32_insn *in)                          
 }
 H_BOUND(1) H_BOUND(2)
 
+/* 0F 3F <index>: call a host function. eip is set past the trap first, so
+ * the callback sees where the guest will continue and may change it. */
+static void hle(b32_cpu *c, const b32_insn *in)
+{
+    int idx = (int)in->imm, prev = c->hle_cur;
+    if (idx < 0 || idx >= c->hle_count || !c->hle[idx].fn) b32_raise(c, B32_EXIT_UD);
+    c->eip = in->addr + in->len;
+    c->hle_cur = idx;
+    c->hle[idx].fn(c, c->hle[idx].user);
+    c->hle_cur = prev;
+}
+
 void b32_h_ud(b32_cpu *c, const b32_insn *in) { (void)in; b32_raise(c, B32_EXIT_UD); }
 void b32_h_goto(b32_cpu *c, const b32_insn *in) { c->eip = in->imm; }
 
@@ -1229,5 +1241,6 @@ const b32_ops b32_ops_tab = {
     lahf, sahf, cmc, clc, stc, cld, std_, salc, xlat,
     daa, das, aaa, aas, aam, aad,
     nop, cpuid, rdtsc,
-    int_n, into, hlt, gp, SZ12(bound)
+    int_n, into, hlt, gp, SZ12(bound),
+    hle
 };

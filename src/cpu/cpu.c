@@ -192,6 +192,7 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
     /* CPUID.1:EDX: TSC (4), CX8 (8), CMOV (15). FPU, MMX, SSE and SSE2 are
      * added as those units land. */
     c->cpuid_features = (1u << 4) | (1u << 8) | (1u << 15);
+    c->hle_cur = -1;
     b32_cpu_reset(c);
     return c;
 }
@@ -201,6 +202,7 @@ void b32_cpu_destroy(b32_cpu *c)
     if (!c) return;
     free(c->cache->arena);
     free(c->cache);
+    free(c->hle);
     free(c);
 }
 
@@ -243,17 +245,63 @@ void b32_cpu_stop(b32_cpu *c) { c->stop_req = 1; }
 
 void b32_cpu_get_stats(const b32_cpu *c, b32_cpu_stats *out) { *out = c->stats; }
 
+/* ---- HLE ----------------------------------------------------------------- */
+
+int b32_cpu_add_hle(b32_cpu *c, b32_hle_fn fn, void *user)
+{
+    if (!c || !fn) return -1;
+    if (c->hle_count == c->hle_cap) {
+        int cap = c->hle_cap ? c->hle_cap * 2 : 64;
+        struct b32_hle_entry *n = (struct b32_hle_entry *)realloc(c->hle, (size_t)cap * sizeof *n);
+        if (!n) return -1;
+        c->hle = n;
+        c->hle_cap = cap;
+    }
+    c->hle[c->hle_count].fn = fn;
+    c->hle[c->hle_count].user = user;
+    return c->hle_count++;
+}
+
+unsigned b32_hle_thunk(uint8_t *out, int index, uint16_t pop_bytes)
+{
+    uint32_t i = (uint32_t)index;
+    out[0] = 0x0F; out[1] = 0x3F;
+    out[2] = (uint8_t)i; out[3] = (uint8_t)(i >> 8); out[4] = (uint8_t)(i >> 16); out[5] = (uint8_t)(i >> 24);
+    if (pop_bytes == 0) { out[6] = 0xC3; return 7; }
+    out[6] = 0xC2; out[7] = (uint8_t)pop_bytes; out[8] = (uint8_t)(pop_bytes >> 8);
+    return 9;
+}
+
+uint32_t b32_hle_arg(b32_cpu *c, unsigned i)
+{
+    uint32_t v = 0;
+    b32_mem_read(c->mem, c->r[B32_ESP] + c->seg_base[B32_SS] + 4 + 4 * i, &v, 4);
+    return v;
+}
+
+void b32_cpu_request_exit(b32_cpu *c, b32_exit reason)
+{
+    c->exit.reason = reason;
+    c->exit.eip = c->eip;
+    c->exit.hle_index = c->hle_cur;
+}
+
 /* ---- run loop ------------------------------------------------------------ */
 
 b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
 {
     jmp_buf jb;
     jmp_buf *volatile saved = c->jb;
+    const b32_insn *volatile saved_cur = c->cur;
+    b32_exit_info saved_exit = c->exit;
     volatile uint64_t start = c->stats.instructions;
     b32_block *volatile prev = NULL;
     b32_block *volatile cur_b = NULL;
 
+    /* Runs nest: an HLE callback may call back into the guest. The outer
+     * run's state is saved here and put back on the way out. */
     memset(&c->exit, 0, sizeof c->exit);
+    c->exit.hle_index = -1;
     c->jb = &jb;
     c->cur = NULL;
 
@@ -287,13 +335,21 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
 
             cur_b = b;
             n = b->n;
-            for (i = 0; i < n; i++) {
-                c->cur = &b->insn[i];
-                b->insn[i].fn(c, &b->insn[i]);
+            {
+                /* A nested run inside an HLE call can flush the cache and
+                 * reuse this block's memory, so take what is needed now. An
+                 * HLE trap always ends its block, so nothing after it runs. */
+                uint32_t real = b->real;
+                uint64_t flushes = c->stats.flushes;
+                for (i = 0; i < n; i++) {
+                    c->cur = &b->insn[i];
+                    b->insn[i].fn(c, &b->insn[i]);
+                }
+                c->cur = NULL;
+                c->stats.instructions += real;
+                prev = flushes == c->stats.flushes ? b : NULL;
+                if (!prev) cur_b = NULL;
             }
-            c->cur = NULL;
-            c->stats.instructions += b->real;
-            prev = b;
             if (c->exit.reason != B32_EXIT_NONE) break;
         }
     } else {
@@ -303,9 +359,14 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     }
 
     c->jb = saved;
+    c->cur = saved_cur;
     c->exit.executed = c->stats.instructions - start;
     if (info) *info = c->exit;
-    return c->exit.reason;
+    {
+        b32_exit reason = c->exit.reason;
+        c->exit = saved_exit;
+        return reason;
+    }
 }
 
 b32_exit b32_cpu_step(b32_cpu *c, b32_exit_info *info)
@@ -315,6 +376,7 @@ b32_exit b32_cpu_step(b32_cpu *c, b32_exit_info *info)
     b32_insn in;
 
     memset(&c->exit, 0, sizeof c->exit);
+    c->exit.hle_index = -1;
     c->jb = &jb;
     c->cur = NULL;
     if (setjmp(jb) == 0) {
