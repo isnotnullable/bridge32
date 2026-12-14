@@ -26,4 +26,5 @@ Nothing yet.
 * Segment descriptor tables. For now, loading a segment register only changes its selector.
 * Page-fault and `#GP` cases in the hardware harness. Divide errors are already compared against hardware.
 * Unloading modules (`FreeLibrary`, `DLL_PROCESS_DETACH`) and dynamic TLS for modules loaded after start-up by `LoadLibrary`; both arrive with the kernel32 layer in M5.
+* An MSVC-linked forwarded export in the test DLLs. LINK fails on it with LNK2001, so for now only the MinGW builds cover forwarders with a real linker.
 * Running the test DLLs natively on Windows in CI as a cross-check of the loader's results.

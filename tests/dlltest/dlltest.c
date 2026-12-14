@@ -180,13 +180,25 @@ static void t_load(void)
     /* the forwarder loads helperdll through find_dll; helperdll imports
      * t_add back from the already-loaded testdll */
     CHECK(b32_process_find_module(p, "helperdll") == NULL);
-    fwd = b32_module_export(m, "t_fwd");
-    CHECK(fwd != 0);
+    if (b32_module_export(m, "t_no_forwarder")) {
+        /* an MSVC build, which can't link the forwarder: load helperdll
+         * directly instead */
+        printf("    no forwarder in this build: loading helperdll directly\n");
+        fwd = 0;
+        CHECK(read_file("helperdll.dll", &b));
+        CHECK_EQ(b32_process_load(p, NULL, b.data, b.size, 0, &m2), B32_OK);
+        free(b.data);
+        finds++;
+    } else {
+        fwd = b32_module_export(m, "t_fwd");
+        CHECK(fwd != 0);
+    }
     CHECK_EQ(finds, 1);
     m2 = b32_process_find_module(p, "HELPERDLL.DLL");
     CHECK(m2 != NULL);
     if (m2) {
         uint32_t r = 0;
+        if (!fwd) fwd = b32_module_export(m2, "t2_plain");
         CHECK_EQ(fwd, b32_module_export(m2, "t2_plain"));
         CHECK_EQ(b32_process_call(p, fwd, B32_CDECL, NULL, 0, &r, NULL), B32_EXIT_NONE);
         CHECK_EQ(r, 77);

@@ -50,6 +50,9 @@ T_TLS_DIR_SECTION const struct {
 /* ---- exports ------------------------------------------------------------- */
 
 int t_counter = 0;
+#ifdef _MSC_VER
+int t_no_forwarder = 1;   /* exported in place of t_fwd: see CMakeLists.txt */
+#endif
 int t_attach_count = 0;
 static const char hello[] = "hello from testdll";
 const char *t_hello = hello;

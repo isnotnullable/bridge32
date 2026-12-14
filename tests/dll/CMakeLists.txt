@@ -45,14 +45,14 @@ function(test_dll name)
 endfunction()
 
 if(MSVC)
-  # LINK rejects the forwarder line in a .def file (LNK2001 on the target
-  # name), so MSVC gets it as an /EXPORT option instead.
+  # LINK fails on this forwarder with LNK2001 for the target name (in a .def
+  # line and as /EXPORT alike), so MSVC builds leave it out, export
+  # t_no_forwarder to say so, and the loader test skips the forwarder checks. The MinGW builds in CI cover them.
   file(STRINGS testdll.def def_lines)
   list(FILTER def_lines EXCLUDE REGEX "^ *t_fwd *=")
   string(REPLACE ";" "\n" def_text "${def_lines}")
-  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/testdll_msvc.def "${def_text}\n")
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/testdll_msvc.def "${def_text}\n    t_no_forwarder DATA\n")
   test_dll(testdll testdll.c ${CMAKE_CURRENT_BINARY_DIR}/testdll_msvc.def)
-  target_link_options(testdll PRIVATE /EXPORT:t_fwd=helperdll.t2_plain)
 else()
   test_dll(testdll testdll.c testdll.def)
 endif()
