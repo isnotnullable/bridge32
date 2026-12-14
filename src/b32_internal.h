@@ -1,0 +1,265 @@
+/*
+ * bridge32 internal definitions shared by the memory, decoder and CPU code.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 isnotnullable
+ */
+#ifndef B32_INTERNAL_H
+#define B32_INTERNAL_H
+
+#include "bridge32/bridge32.h"
+
+#include <setjmp.h>
+#include <stdint.h>
+#include <string.h>
+
+#if defined(_MSC_VER)
+#  define B32_INLINE static __forceinline
+#  define B32_NORETURN __declspec(noreturn)
+#  define B32_LIKELY(x) (x)
+#  define B32_UNLIKELY(x) (x)
+#else
+#  define B32_INLINE static inline __attribute__((always_inline))
+#  define B32_NORETURN __attribute__((noreturn))
+#  define B32_LIKELY(x) __builtin_expect(!!(x), 1)
+#  define B32_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#endif
+
+/* ------------------------------------------------------------------------ */
+/* Guest memory                                                             */
+/* ------------------------------------------------------------------------ */
+
+/* Per-page flag bits. One byte per 4 KiB guest page. */
+enum {
+    B32_PF_R      = 1,   /* guest may read                                   */
+    B32_PF_W      = 2,   /* guest may write                                  */
+    B32_PF_X      = 4,   /* guest may execute                                */
+    B32_PF_MAPPED = 8,   /* committed on the host                            */
+    B32_PF_CODE   = 16   /* translated code was built from this page         */
+};
+
+#define B32_NUM_PAGES (1u << 20)
+/* Bytes reserved past 4 GiB, so an access that starts just below 4 GiB and
+ * runs over the end stays inside the reservation. Never committed. */
+#define B32_GUARD_SIZE (64u * 1024u)
+
+struct b32_mem {
+    uint8_t  *base;       /* host address of guest address 0                */
+    uint8_t  *pflags;     /* B32_NUM_PAGES entries                          */
+    uint32_t  code_gen;   /* bumped whenever translated code may be stale   */
+    size_t    host_page;  /* host commit granularity                        */
+};
+
+/* Called when a write hits a page with translated code on it. */
+void b32_mem_code_written(b32_mem *mem, uint32_t page);
+
+B32_INLINE uint8_t *b32_host(const b32_mem *m, uint32_t a) { return m->base + a; }
+
+/* ------------------------------------------------------------------------ */
+/* CPU                                                                      */
+/* ------------------------------------------------------------------------ */
+
+/* Lazy flag state. cc_op names the last flag-setting operation; the status
+ * flags are recomputed from cc_res/cc_a/cc_b on demand. CC_EAGER means the
+ * status bits in eflags are current. The low two bits are the size:
+ * 0 = 8-bit, 1 = 16-bit, 2 = 32-bit. */
+enum {
+    B32_CC_EAGER = 0,
+    B32_CC_ADD   = 1 << 2,
+    B32_CC_ADC   = 2 << 2,
+    B32_CC_SUB   = 3 << 2,
+    B32_CC_SBB   = 4 << 2,
+    B32_CC_LOGIC = 5 << 2,
+    B32_CC_INC   = 6 << 2,
+    B32_CC_DEC   = 7 << 2
+};
+
+#define B32_NOREG 8   /* index of the always-zero pseudo register */
+
+typedef struct b32_insn b32_insn;
+typedef struct b32_block b32_block;
+typedef void (*b32_handler)(b32_cpu *cpu, const b32_insn *in);
+
+/* One decoded instruction. The decoder fills this in once; the handler runs
+ * it each time. A future JIT reads the same records. */
+struct b32_insn {
+    b32_handler fn;
+    uint32_t addr;     /* guest eip of the instruction                        */
+    uint32_t disp;     /* memory operand displacement                         */
+    uint32_t imm;      /* first immediate (or branch target for jumps/calls)  */
+    uint32_t imm2;     /* second immediate (enter's nesting level, ...)       */
+    uint8_t  len;      /* encoded length in bytes                             */
+    uint8_t  op;       /* sub-operation: ALU kind, condition code, ...        */
+    uint8_t  osz;      /* operand size in bytes: 1, 2 or 4                    */
+    uint8_t  mem;      /* 1 when the r/m operand is memory                    */
+    uint8_t  reg;      /* modrm.reg, or the register encoded in the opcode    */
+    uint8_t  rm;       /* modrm.rm register when mem == 0                     */
+    uint8_t  base;     /* base register, or B32_NOREG                         */
+    uint8_t  index;    /* index register, or B32_NOREG                        */
+    uint8_t  scale;    /* index shift, 0..3                                   */
+    uint8_t  seg;      /* segment for the memory operand (B32_DS by default)  */
+    uint8_t  rep;      /* 0, 1 = F3 (rep/repe), 2 = F2 (repne)                */
+    uint8_t  asz16;    /* 16-bit addressing (0x67 prefix)                     */
+    uint8_t  opcode;   /* primary opcode byte (after 0F if two-byte)          */
+    uint8_t  two_byte; /* 1 for 0F xx opcodes                                 */
+};
+
+struct b32_cpu {
+    uint32_t r[9];        /* eax ecx edx ebx esp ebp esi edi, then a zero    */
+    uint32_t eip;
+    uint32_t eflags;      /* non-status bits always; status bits if EAGER    */
+    uint32_t cc_op;
+    uint32_t cc_res, cc_a, cc_b;
+    uint32_t cc_cf;       /* carry in (ADC/SBB) or preserved CF (INC/DEC)    */
+    uint32_t seg_base[6];
+    uint16_t seg_sel[6];
+
+    b32_mem *mem;
+    uint8_t *mbase;       /* mem->base, cached                               */
+    uint8_t *pflags;      /* mem->pflags, cached                             */
+
+    const b32_insn *cur;  /* instruction being executed, for fault eip       */
+    jmp_buf *jb;          /* where faults unwind to                          */
+    b32_exit_info exit;   /* filled in by whatever ends the run              */
+    volatile int stop_req;
+    uint32_t sentinel;
+    uint32_t code_gen;    /* mem->code_gen as of the last cache check         */
+    uint32_t cpuid_features;  /* CPUID.1:EDX reported to the guest           */
+
+    struct b32_cache *cache;
+    b32_cpu_stats stats;
+};
+
+/* Exits. These record the reason and unwind to b32_cpu_run. */
+B32_NORETURN void b32_raise_page_fault(b32_cpu *c, uint32_t addr, int write, int exec);
+B32_NORETURN void b32_raise(b32_cpu *c, b32_exit reason);
+
+/* Sets the exit for an instruction that ends the block normally (int n,
+ * hlt, ...). eip is the address to report; the run loop stops after the
+ * current block. */
+void b32_set_exit(b32_cpu *c, b32_exit reason, uint32_t eip);
+
+/* ------------------------------------------------------------------------ */
+/* Guest memory access from instructions                                    */
+/* ------------------------------------------------------------------------ */
+
+uint32_t b32_rd_slow(b32_cpu *c, uint32_t a, unsigned size);
+void     b32_wr_slow(b32_cpu *c, uint32_t a, uint32_t v, unsigned size);
+uint64_t b32_rd64_slow(b32_cpu *c, uint32_t a);
+void     b32_wr64_slow(b32_cpu *c, uint32_t a, uint64_t v);
+
+#define B32_FAST_RD(c, a, sz) \
+    (((a) & 0xFFFu) <= 0x1000u - (sz) && ((c)->pflags[(a) >> 12] & B32_PF_R))
+#define B32_FAST_WR(c, a, sz) \
+    (((a) & 0xFFFu) <= 0x1000u - (sz) && \
+     ((c)->pflags[(a) >> 12] & (B32_PF_W | B32_PF_CODE)) == B32_PF_W)
+
+B32_INLINE uint32_t b32_rd8(b32_cpu *c, uint32_t a)
+{
+    if (B32_LIKELY(c->pflags[a >> 12] & B32_PF_R)) return c->mbase[a];
+    return b32_rd_slow(c, a, 1);
+}
+B32_INLINE uint32_t b32_rd16(b32_cpu *c, uint32_t a)
+{
+    if (B32_LIKELY(B32_FAST_RD(c, a, 2))) { uint16_t v; memcpy(&v, c->mbase + a, 2); return v; }
+    return b32_rd_slow(c, a, 2);
+}
+B32_INLINE uint32_t b32_rd32(b32_cpu *c, uint32_t a)
+{
+    if (B32_LIKELY(B32_FAST_RD(c, a, 4))) { uint32_t v; memcpy(&v, c->mbase + a, 4); return v; }
+    return b32_rd_slow(c, a, 4);
+}
+B32_INLINE uint64_t b32_rd64(b32_cpu *c, uint32_t a)
+{
+    if (B32_LIKELY(B32_FAST_RD(c, a, 8))) { uint64_t v; memcpy(&v, c->mbase + a, 8); return v; }
+    return b32_rd64_slow(c, a);
+}
+B32_INLINE void b32_wr8(b32_cpu *c, uint32_t a, uint32_t v)
+{
+    if (B32_LIKELY((c->pflags[a >> 12] & (B32_PF_W | B32_PF_CODE)) == B32_PF_W)) { c->mbase[a] = (uint8_t)v; return; }
+    b32_wr_slow(c, a, v, 1);
+}
+B32_INLINE void b32_wr16(b32_cpu *c, uint32_t a, uint32_t v)
+{
+    if (B32_LIKELY(B32_FAST_WR(c, a, 2))) { uint16_t t = (uint16_t)v; memcpy(c->mbase + a, &t, 2); return; }
+    b32_wr_slow(c, a, v, 2);
+}
+B32_INLINE void b32_wr32(b32_cpu *c, uint32_t a, uint32_t v)
+{
+    if (B32_LIKELY(B32_FAST_WR(c, a, 4))) { memcpy(c->mbase + a, &v, 4); return; }
+    b32_wr_slow(c, a, v, 4);
+}
+B32_INLINE void b32_wr64(b32_cpu *c, uint32_t a, uint64_t v)
+{
+    if (B32_LIKELY(B32_FAST_WR(c, a, 8))) { memcpy(c->mbase + a, &v, 8); return; }
+    b32_wr64_slow(c, a, v);
+}
+
+/* Checks that [a, a+size) is writable without writing, so instructions that
+ * store several values can fault before changing anything. */
+void b32_probe_write(b32_cpu *c, uint32_t a, uint32_t size);
+void b32_probe_read(b32_cpu *c, uint32_t a, uint32_t size);
+
+/* ------------------------------------------------------------------------ */
+/* Flags                                                                    */
+/* ------------------------------------------------------------------------ */
+
+uint32_t b32_flags_status(const b32_cpu *c);   /* the six status flags     */
+int      b32_cond(const b32_cpu *c, unsigned cc);
+uint32_t b32_get_cf(const b32_cpu *c);
+
+B32_INLINE uint32_t b32_get_eflags_full(const b32_cpu *c)
+{
+    return (c->eflags & ~(uint32_t)B32_FLAGS_STATUS) | b32_flags_status(c) | 2u;
+}
+/* Sets the status bits from `st` (other bits untouched) and goes eager. */
+B32_INLINE void b32_set_status(b32_cpu *c, uint32_t st)
+{
+    c->eflags = (c->eflags & ~(uint32_t)B32_FLAGS_STATUS) | (st & B32_FLAGS_STATUS);
+    c->cc_op = B32_CC_EAGER;
+}
+B32_INLINE void b32_set_cc(b32_cpu *c, uint32_t op, uint32_t res, uint32_t a, uint32_t b)
+{
+    c->cc_op = op; c->cc_res = res; c->cc_a = a; c->cc_b = b;
+}
+extern const uint8_t b32_parity_table[256];  /* PF bit (0x04) for each byte */
+
+/* ------------------------------------------------------------------------ */
+/* Decoder                                                                  */
+/* ------------------------------------------------------------------------ */
+
+/* Decodes the instruction at `eip`. Fetch faults unwind like any fault.
+ * Returns 1 when the instruction ends a block (any control transfer or exit).
+ * Undecodable bytes produce an instruction whose handler raises #UD. */
+int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *out);
+
+/* Handlers the run loop and decoder share. */
+void b32_h_ud(b32_cpu *c, const b32_insn *in);
+void b32_h_goto(b32_cpu *c, const b32_insn *in);   /* eip = in->imm      */
+
+/* ------------------------------------------------------------------------ */
+/* Register helpers                                                         */
+/* ------------------------------------------------------------------------ */
+
+B32_INLINE uint32_t b32_greg8(const b32_cpu *c, unsigned i)
+{
+    return (c->r[i & 3] >> ((i & 4) << 1)) & 0xFFu;
+}
+B32_INLINE void b32_sreg8(b32_cpu *c, unsigned i, uint32_t v)
+{
+    unsigned sh = (i & 4) << 1;
+    c->r[i & 3] = (c->r[i & 3] & ~(0xFFu << sh)) | ((v & 0xFFu) << sh);
+}
+B32_INLINE void b32_sreg16(b32_cpu *c, unsigned i, uint32_t v)
+{
+    c->r[i] = (c->r[i] & 0xFFFF0000u) | (v & 0xFFFFu);
+}
+
+B32_INLINE uint32_t b32_ea(const b32_cpu *c, const b32_insn *in)
+{
+    uint32_t a = in->disp + c->r[in->base] + (c->r[in->index] << in->scale);
+    if (B32_UNLIKELY(in->asz16)) a &= 0xFFFFu;
+    return a + c->seg_base[in->seg];
+}
+
+#endif /* B32_INTERNAL_H */
