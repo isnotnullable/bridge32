@@ -177,13 +177,13 @@ static void t_load(void)
     CHECK_EQ(call(p, m, "t_call_ordinal", B32_CDECL, 0, 0), 7);
     CHECK_EQ(call(p, m, "t_tick", B32_CDECL, 0, 0), 4242);
 
-    /* the forwarder loads testdll2 through find_dll; testdll2 imports
+    /* the forwarder loads helperdll through find_dll; helperdll imports
      * t_add back from the already-loaded testdll */
-    CHECK(b32_process_find_module(p, "testdll2") == NULL);
+    CHECK(b32_process_find_module(p, "helperdll") == NULL);
     fwd = b32_module_export(m, "t_fwd");
     CHECK(fwd != 0);
     CHECK_EQ(finds, 1);
-    m2 = b32_process_find_module(p, "TESTDLL2.DLL");
+    m2 = b32_process_find_module(p, "HELPERDLL.DLL");
     CHECK(m2 != NULL);
     if (m2) {
         uint32_t r = 0;

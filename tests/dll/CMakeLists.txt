@@ -48,11 +48,11 @@ test_dll(testdll testdll.c testdll.def)
 add_dependencies(testdll hostapi_implib)
 target_link_libraries(testdll PRIVATE ${HOSTAPI_LIB} kernel32)
 
-test_dll(testdll2 testdll2.c testdll2.def)
-target_link_libraries(testdll2 PRIVATE testdll)
+test_dll(helperdll helperdll.c helperdll.def)
+target_link_libraries(helperdll PRIVATE testdll)
 
 # Put both DLLs in one directory for the loader test.
-set_target_properties(testdll testdll2 PROPERTIES
+set_target_properties(testdll helperdll PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/out
   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/out
   RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/out

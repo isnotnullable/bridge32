@@ -11,4 +11,4 @@ EXPORTS
     t_call_ordinal
     t_tick
     t_by_ordinal @42 NONAME
-    t_fwd = testdll2.t2_plain
+    t_fwd = helperdll.t2_plain
