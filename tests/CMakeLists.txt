@@ -20,3 +20,14 @@ add_test(NAME unit COMMAND b32_unit)
 add_test(NAME insn_golden
   COMMAND b32_insntest ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
 
+# Loader test on real DLLs. They need a 32-bit Windows compiler, so they are
+# built separately from tests/dll; point BRIDGE32_TEST_DLL_DIR at the result.
+add_executable(b32_dlltest dlltest/dlltest.c)
+target_include_directories(b32_dlltest PRIVATE harness)
+target_link_libraries(b32_dlltest PRIVATE bridge32)
+target_compile_options(b32_dlltest PRIVATE ${B32_WARN})
+set(BRIDGE32_TEST_DLL_DIR "" CACHE PATH "Directory with the test DLLs built from tests/dll")
+if(BRIDGE32_TEST_DLL_DIR)
+  add_test(NAME dll_loader COMMAND b32_dlltest ${BRIDGE32_TEST_DLL_DIR})
+  set_tests_properties(dll_loader PROPERTIES SKIP_RETURN_CODE 77)
+endif()

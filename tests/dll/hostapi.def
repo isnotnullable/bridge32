@@ -1,0 +1,4 @@
+LIBRARY hostapi.dll
+EXPORTS
+    host_twice
+    host_seven @7 NONAME

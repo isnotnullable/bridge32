@@ -18,13 +18,19 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
-      - name: Install 32-bit toolchain for the reference generator
-        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib ninja-build
+      - name: Install 32-bit toolchains (reference generator, test DLLs)
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib gcc-mingw-w64-i686 ninja-build
+      - name: Build the test DLLs (MinGW i686)
+        run: |
+          cmake -S tests/dll -B build-dll -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=$PWD/tests/dll/toolchain-mingw32.cmake
+          cmake --build build-dll
       - name: Build
         env:
           CC: ${{ matrix.cc }}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_WERROR=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_WERROR=ON \
+            -DBRIDGE32_TEST_DLL_DIR=$PWD/build-dll/out
           cmake --build build
       - name: Unit tests and golden vectors
         run: ctest --test-dir build --output-on-failure
@@ -43,9 +49,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Build the test DLLs (MinGW i686)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-i686
+          cmake -S tests/dll -B build-dll -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=$PWD/tests/dll/toolchain-mingw32.cmake
+          cmake --build build-dll
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug \
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBRIDGE32_TEST_DLL_DIR=$PWD/build-dll/out \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
           cmake --build build -j
       - name: Test
@@ -56,9 +68,13 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - name: Build the test DLLs (MSVC Win32)
+        run: |
+          cmake -S tests/dll -B build-dll -A Win32
+          cmake --build build-dll --config Release
       - name: Build
         run: |
-          cmake -S . -B build -A x64
+          cmake -S . -B build -A x64 "-DBRIDGE32_TEST_DLL_DIR=${{ github.workspace }}/build-dll/out"
           cmake --build build --config Release
       - name: Unit tests
         timeout-minutes: 5

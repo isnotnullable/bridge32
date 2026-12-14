@@ -1,0 +1,14 @@
+LIBRARY testdll.dll
+EXPORTS
+    t_add
+    t_mul
+    t_counter DATA
+    t_hello DATA
+    t_attach_count DATA
+    t_tls_value
+    t_tls_callbacks DATA
+    t_call_host
+    t_call_ordinal
+    t_tick
+    t_by_ordinal @42 NONAME
+    t_fwd = testdll2.t2_plain

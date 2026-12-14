@@ -1,0 +1,4 @@
+LIBRARY testdll2.dll
+EXPORTS
+    t2_plain
+    t2_add
