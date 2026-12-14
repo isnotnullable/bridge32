@@ -1,13 +1,13 @@
 # bridge32
 
 > [!WARNING]
-> **Work in progress.** bridge32 can't load a DLL yet. Only the CPU core (integer instructions) and guest memory exist so far. The API will change without notice, and nothing here is ready for production use.
+> **Work in progress.** bridge32 can load a DLL and run its integer code, but there is no floating point and no Windows API layer yet, so almost no real DLL will run. The API will change without notice, and nothing here is ready for production use.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 and 2 are done: the integer interpreter, guest memory and the hardware-checked test harness. The PE loader, x87/SSE and the import layer are next. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. x87/SSE and the kernel32/CRT import layer are next. See [ROADMAP.md](ROADMAP.md).
 
 ## How it works
 
@@ -15,6 +15,8 @@ The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loadi
 * **The CPU** is a cached threaded interpreter. Guest code is decoded once into blocks of `b32_insn` records, each pointing at a specialised handler. Blocks are cached by address and chained to their successors. A write to a page that holds translated code invalidates the cache, so code the guest patches is decoded again. The decoded records are meant to feed a JIT later.
 * **Flags** are evaluated lazily. Arithmetic records its operands and the six status flags are worked out only when something reads them.
 * **Faults** (page faults, divide errors, invalid opcodes) stop the run with the guest state as it was before the faulting instruction, so the host can fix the cause and resume.
+* **Host functions** are reached through a trap: `0F 3F` and a 32-bit index, an opcode no x86 CPU defines, followed by `ret` or `ret n`. The loader points each import the host provides at such a thunk. A host function can call back into the guest, to any depth.
+* **The loader** maps a PE32 DLL from memory: sections and protections, base relocations, imports and delay-load imports (bound at load time), forwarded exports, static TLS and `DllMain`. Dependencies the host doesn't provide are asked for through a callback. An import nobody provides becomes a stub that stops the run with its name, so a missing API shows up as a clear error instead of a crash.
 
 ## Building
 
@@ -42,12 +44,51 @@ cmake --build build32 --config Release
 
 On Linux, build the generator with `CFLAGS=-m32` (this needs `gcc-multilib`). `tests/insn/vectors/golden.b32v` is a checked-in set recorded on real hardware, so hosts that can't run 32-bit code still get checked. CI records a fresh set on each runner's own CPU on every push.
 
-The unit tests (`b32_unit`) cover what single instructions can't: loops, recursion, long `rep` runs, segment bases, faults and restarts, self-modifying code and the run loop's exits. Their guest programs are NASM sources in `tests/unit/progs`, assembled into the committed `tests/unit/progs.h` by `tools/mkprogs.py`.
+The unit tests (`b32_unit`) cover what single instructions can't: loops, recursion, long `rep` runs, segment bases, faults and restarts, self-modifying code, the run loop's exits, HLE calls and the loader (on images built byte by byte). Their guest programs are NASM sources in `tests/unit/progs`, assembled into the committed `tests/unit/progs.h` by `tools/mkprogs.py`.
+
+## Testing the loader on real DLLs
+
+`tests/dll` builds two small test DLLs from source, with no C runtime. It needs a 32-bit Windows compiler, so it's a separate CMake project. `b32_dlltest` then loads them.
+
+```powershell
+cmake -S tests/dll -B build-dll -A Win32
+cmake --build build-dll --config Release
+cmake -S . -B build -A x64 "-DBRIDGE32_TEST_DLL_DIR=$PWD/build-dll/out"
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+On Linux, install `gcc-mingw-w64-i686` and configure `tests/dll` with `-DCMAKE_TOOLCHAIN_FILE=tests/dll/toolchain-mingw32.cmake` instead of `-A Win32`.
 
 ## Embedding (so far)
 
+Loading a DLL and calling one of its exports:
+
 ```c
 #include <bridge32/bridge32.h>
+
+static void my_get_tick_count(b32_cpu *cpu, void *user)
+{
+    b32_cpu_set_reg(cpu, B32_EAX, 12345);   /* the return value */
+}
+
+b32_process *p = b32_process_create(NULL);
+/* stdcall with no arguments: the thunk pops 0 bytes */
+b32_process_add_import(p, "kernel32.dll", "GetTickCount", my_get_tick_count, NULL, 0);
+
+b32_module *mod;
+if (b32_process_load(p, "mod.dll", dll_bytes, dll_size, 0, &mod) != B32_OK)
+    puts(b32_process_last_error(p));
+
+uint32_t args[2] = { 2, 3 }, ret;
+if (b32_process_call(p, b32_module_export(mod, "add"), B32_CDECL, args, 2, &ret, NULL) != B32_EXIT_NONE)
+    puts(b32_process_last_error(p));
+b32_process_destroy(p);
+```
+
+Running raw code on the CPU without the loader:
+
+```c
 
 b32_mem *mem = b32_mem_create();
 b32_mem_map(mem, 0x401000, 0x1000, B32_PROT_RX);
