@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | README: compare bridge32 with related open-source projects |
+| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| dfaa1db | 2026-12-14 23:00 | isnotnullable (Opus 5.5) | README: compare bridge32 with related open-source projects |
 
 ### PR #2: Milestone 3: PE loader, process layer and HLE imports (branch `m3-pe-loader`)
 
