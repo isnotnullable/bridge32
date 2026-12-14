@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Rename the second test DLL so MSVC links the forwarder |
+| (this) | 2026-12-14 | isnotnullable (Opus 5.5) | Give MSVC the test forwarder as /EXPORT; plan a real-world DLL suite |
+| 5fef752 | 2026-12-14 22:54 | isnotnullable (Opus 5.5) | Rename the second test DLL (did not fix the MSVC forwarder link) |
 | 453739c | 2026-12-14 22:53 | isnotnullable (Opus 5.5) | Update README, ROADMAP, CHANGES and THIRD_PARTY for M3 |
 | 6f18a2f | 2026-12-14 22:53 | isnotnullable (Opus 5.5) | Test the loader on DLLs built from source, in CI |
 | 1d8b98e | 2026-12-14 22:53 | isnotnullable (Opus 5.5) | Add the process layer and the PE32 loader |

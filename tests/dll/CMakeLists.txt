@@ -44,7 +44,18 @@ function(test_dll name)
   endif()
 endfunction()
 
-test_dll(testdll testdll.c testdll.def)
+if(MSVC)
+  # LINK rejects the forwarder line in a .def file (LNK2001 on the target
+  # name), so MSVC gets it as an /EXPORT option instead.
+  file(STRINGS testdll.def def_lines)
+  list(FILTER def_lines EXCLUDE REGEX "^ *t_fwd *=")
+  string(REPLACE ";" "\n" def_text "${def_lines}")
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/testdll_msvc.def "${def_text}\n")
+  test_dll(testdll testdll.c ${CMAKE_CURRENT_BINARY_DIR}/testdll_msvc.def)
+  target_link_options(testdll PRIVATE /EXPORT:t_fwd=helperdll.t2_plain)
+else()
+  test_dll(testdll testdll.c testdll.def)
+endif()
 add_dependencies(testdll hostapi_implib)
 target_link_libraries(testdll PRIVATE ${HOSTAPI_LIB} kernel32)
 

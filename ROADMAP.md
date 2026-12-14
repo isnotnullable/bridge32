@@ -14,6 +14,7 @@ Nothing yet.
 
 * **M4: x87, MMX, SSE and SSE2.** An 80-bit x87 stack with precision and rounding control, plus FPU conformance tests (`fsin`/`fcos` ranges and precision modes).
 * **M5: CRT/kernel32 HLE and the call bridge.** The msvcrt and kernel32 subset that mods import, with logging stubs for anything else. Signature descriptors for host-to-guest and guest-to-host calls (cdecl and stdcall, ints, floats, doubles, pointers, structs), callbacks both ways, and varargs (`printf`-style) formatting.
+* **Real-world DLL suite.** Beyond Quake 2 mods: unmodified 32-bit DLLs built from open-source libraries (zlib, Lua, SQLite and similar, with MSVC and MinGW), plus other plugin-style DLLs, run through bridge32 and compared against the same calls made natively in a 32-bit process. The open-source ones are built from source in CI; anything copyrighted is read from a local path and never committed. Most of these need the CRT and kernel32 layer, so the suite grows alongside M5.
 * **M6 and M7: Quake 2 bring-up and full support, in the GPL consumer repository.** The library side only provides what those need.
 * **M8: mods smoke suite, profiling, and a JIT decision.**
 
