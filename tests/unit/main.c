@@ -29,7 +29,7 @@ int main(int argc, char **argv)
         for (t = suites[s]; t->name; t++) {
             if (filter && !strstr(t->name, filter)) continue;
             b32t_failed = 0;
-            printf("...  %s\r", t->name);
+            printf("run  %s\n", t->name);
             t->fn();
             run++;
             if (b32t_failed) { failed++; printf("FAIL %s\n", t->name); }
