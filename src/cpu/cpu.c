@@ -25,7 +25,8 @@ struct b32_block {
     b32_block *hnext;        /* hash chain                                  */
     b32_block *succ[2];      /* cached successors                           */
     uint32_t   succ_eip[2];
-    uint32_t   n;
+    uint32_t   n;            /* records, including a trailing goto        */
+    uint32_t   real;         /* guest instructions (n without the goto)   */
     b32_insn   insn[1];      /* n entries                                   */
 };
 
@@ -109,9 +110,11 @@ static b32_block *build_block(b32_cpu *c, uint32_t eip)
 {
     b32_cache *k = c->cache;
     b32_insn tmp[B32_BLOCK_MAX + 1];
-    uint32_t n = 0, pc = eip, i;
+    uint32_t n = 0, pc = eip;
     b32_block *b;
     size_t need;
+    int ended = 0;
+    uint32_t real;
 
     for (;;) {
         int r = b32_decode(c, pc, &tmp[n]);
@@ -125,32 +128,20 @@ static b32_block *build_block(b32_cpu *c, uint32_t eip)
         }
         pc += tmp[n].len;
         n++;
-        if (r > 0 || n == B32_BLOCK_MAX) break;
+        if (r > 0) { ended = 1; break; }
+        if (n == B32_BLOCK_MAX) break;
     }
+    real = n;
     /* Blocks that do not end in a control transfer get a jump to the next
-     * address, so every block leaves eip set. */
-    if (tmp[n - 1].fn == NULL) tmp[n - 1].fn = b32_h_ud;
-    {
-        const b32_insn *last = &tmp[n - 1];
-        int ends = 0;
-        if (last->fn == b32_ops_tab.jcc || last->fn == b32_ops_tab.jmp ||
-            last->fn == b32_ops_tab.loop || last->fn == b32_h_ud ||
-            last->fn == b32_ops_tab.int_n || last->fn == b32_ops_tab.into ||
-            last->fn == b32_ops_tab.hlt || last->fn == b32_ops_tab.gp)
-            ends = 1;
-        for (i = 0; !ends && i < 3; i++)
-            if (last->fn == b32_ops_tab.ret[i] || last->fn == b32_ops_tab.call[i] ||
-                last->fn == b32_ops_tab.bound[i] ||
-                last->fn == b32_ops_tab.jmp_rm[i][0] || last->fn == b32_ops_tab.jmp_rm[i][1] ||
-                last->fn == b32_ops_tab.call_rm[i][0] || last->fn == b32_ops_tab.call_rm[i][1])
-                ends = 1;
-        if (!ends) {
-            memset(&tmp[n], 0, sizeof tmp[n]);
-            tmp[n].fn = b32_h_goto;
-            tmp[n].addr = pc;
-            tmp[n].imm = pc;
-            n++;
-        }
+     * address, so every block leaves eip set. Block properties are tracked
+     * here rather than by comparing handler pointers, because a linker may
+     * fold identical handlers into one address. */
+    if (!ended) {
+        memset(&tmp[n], 0, sizeof tmp[n]);
+        tmp[n].fn = b32_h_goto;
+        tmp[n].addr = pc;
+        tmp[n].imm = pc;
+        n++;
     }
 
     need = block_bytes(n);
@@ -160,6 +151,7 @@ static b32_block *build_block(b32_cpu *c, uint32_t eip)
     b->eip = eip;
     b->end = pc;
     b->n = n;
+    b->real = real;
     b->succ[0] = b->succ[1] = NULL;
     b->succ_eip[0] = b->succ_eip[1] = 0;
     memcpy(b->insn, tmp, n * sizeof(b32_insn));
@@ -300,7 +292,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
                 b->insn[i].fn(c, &b->insn[i]);
             }
             c->cur = NULL;
-            c->stats.instructions += n - (b->insn[n - 1].fn == b32_h_goto ? 1 : 0);
+            c->stats.instructions += b->real;
             prev = b;
             if (c->exit.reason != B32_EXIT_NONE) break;
         }
