@@ -1,0 +1,30 @@
+# Third-party material
+
+bridge32 contains no third-party source code. This file lists every outside piece the project uses or has consulted, with its licence. Check a licence again before adding anything from it.
+
+## Shipped in the library
+
+Nothing. The library depends only on the C standard library and the host OS (`VirtualAlloc` on Windows, `mmap` elsewhere).
+
+## Used to build or test (not shipped)
+
+| What | Used for | Licence |
+|---|---|---|
+| CMake | build system | BSD-3-Clause |
+| NASM | assembling the unit-test guest programs into `tests/unit/progs.h` (only when they change) | BSD-2-Clause |
+| GitHub Actions `actions/checkout` | CI | MIT |
+
+## Documentation consulted
+
+The instruction semantics are written from vendor documentation:
+
+* Intel 64 and IA-32 Architectures Software Developer's Manual, volumes 1-3
+* AMD64 Architecture Programmer's Manual, volumes 1-3
+
+`tests/insn/vectors/golden.b32v` was recorded by running this project's own generated test cases on a real x86 CPU. It contains no third-party data.
+
+## Policy
+
+* Studying and borrowing from these is fine (MIT, ISC or similar, checked per use): box86/box64 (MIT), FEX-Emu (MIT), Blink (ISC), Zydis (MIT), iced-x86 (MIT), Agner Fog's tables.
+* Never copy, translate or port code from GPL or LGPL projects: Unicorn, QEMU, Wine, Bochs, DOSBox, or Quake 2 itself. Reading them for general understanding is fine; transcribing them is not.
+* No game data, third-party binaries or copyrighted test DLLs go into the repository. Tests that need a real DLL read it from a path on the developer's machine.

@@ -1,0 +1,6 @@
+/build*/
+/out/
+/.vs/
+/.vscode/
+*.b32v.tmp
+CMakeUserPresets.json
