@@ -18,7 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LINE_MAX_LEN 4096
+#define LINE_MAX_LEN 8192
+#include <math.h>
 
 typedef struct {
     char name[64];
@@ -30,6 +31,10 @@ typedef struct {
     uint8_t out_data[SPEC_DATA_WIN], out_stack[SPEC_STACK_WIN];
     uint32_t flagmask, regmask;
     char fault[8];
+    int fp, have_fx_out;
+    uint8_t fx_in[SPEC_FX_SIZE], fx_out[SPEC_FX_SIZE];
+    uint16_t fswmask;
+    int fpcmp;
 } vec;
 
 static int unhex(const char *s, uint8_t *out, size_t n)
@@ -58,14 +63,14 @@ static int split(char *line, char **f, int max)
 
 static int parse(char *line, vec *v)
 {
-    char *f[12];
+    char *f[16];
     int n, i;
     char *p;
     size_t L = strlen(line);
     while (L && (line[L - 1] == '\n' || line[L - 1] == '\r')) line[--L] = 0;
     if (L == 0 || line[0] == '#') return 0;
-    n = split(line, f, 12);
-    if (n != 11) return -1;
+    n = split(line, f, 16);
+    if (n != 11 && n != 15) return -1;
     memset(v, 0, sizeof *v);
     snprintf(v->name, sizeof v->name, "%s", f[0]);
     v->len = (int)(strlen(f[1]) / 2);
@@ -85,7 +90,105 @@ static int parse(char *line, vec *v)
     v->flagmask = (uint32_t)strtoul(f[8], NULL, 16);
     v->regmask = (uint32_t)strtoul(f[9], NULL, 16);
     snprintf(v->fault, sizeof v->fault, "%s", f[10]);
+    if (n == 15) {
+        v->fp = 1;
+        if (!unhex(f[11], v->fx_in, SPEC_FX_SIZE)) return -1;
+        v->have_fx_out = f[12][0] != '?';
+        if (v->have_fx_out && !unhex(f[12], v->fx_out, SPEC_FX_SIZE)) return -1;
+        v->fswmask = (uint16_t)strtoul(f[13], NULL, 16);
+        v->fpcmp = atoi(f[14]);
+    } else {
+        spec_fx_default(v->fx_in);
+    }
     return 1;
+}
+
+static unsigned le16(const uint8_t *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
+
+/* An x87 register as a double (precision beyond 53 bits is dropped). */
+static double x80_to_double(const uint8_t *p)
+{
+    uint64_t m = 0;
+    unsigned se = le16(p + 8), e = se & 0x7FFF;
+    int i;
+    double d;
+    for (i = 7; i >= 0; i--) m = m << 8 | p[i];
+    if (e == 0x7FFF) return (m << 1) ? NAN : (se & 0x8000 ? -INFINITY : INFINITY);
+    d = ldexp((double)m, (int)e - 16383 - 63 + (e == 0));
+    return se & 0x8000 ? -d : d;
+}
+
+static int close_enough(const uint8_t *a, const uint8_t *b)
+{
+    double x = x80_to_double(a), y = x80_to_double(b);
+    if (memcmp(a, b, 10) == 0) return 1;
+    if (x != x || y != y) return 0;
+    if (x == y) return 1;
+    return fabs(x - y) <= fabs(x) * ldexp(1.0, -50);
+}
+
+/* Compares the x87/SSE state. Returns 1 on match. */
+static int compare_fx(const vec *v, const uint8_t *got, int report)
+{
+    const uint8_t *want = v->fx_out;
+    int ok = 1, i;
+    unsigned top, tags;
+    if (!v->have_fx_out) return 1;
+    if (report) {
+        const uint8_t *in = v->fx_in;
+        unsigned itop = (le16(in + 2) >> 11) & 7;
+        printf("    fx in: fcw %04x fsw %04x tags %02x\n", le16(in), le16(in + 2), in[4]);
+        for (i = 0; i < 8; i++) {
+            const uint8_t *r = in + 32 + 16 * i;
+            int k;
+            if (!((in[4] >> ((itop + (unsigned)i) & 7)) & 1)) continue;
+            printf("      st%d ", i);
+            for (k = 9; k >= 0; k--) printf("%02x%s", r[k], k == 8 ? ":" : "");
+            printf("\n");
+        }
+    }
+    if (le16(got) != le16(want)) {
+        ok = 0;
+        if (report) printf("    fcw: want %04x got %04x\n", le16(want), le16(got));
+    }
+    if ((le16(got + 2) ^ le16(want + 2)) & v->fswmask) {
+        ok = 0;
+        if (report) printf("    fsw (mask %04x): want %04x got %04x\n", v->fswmask,
+                           le16(want + 2) & v->fswmask, le16(got + 2) & v->fswmask);
+    }
+    if (got[4] != want[4]) {
+        ok = 0;
+        if (report) printf("    tags: want %02x got %02x\n", want[4], got[4]);
+    }
+    if (memcmp(got + 24, want + 24, 4) != 0) {
+        ok = 0;
+        if (report) printf("    mxcsr: want %08x got %08x\n", le16(want + 24) | le16(want + 26) << 16,
+                           le16(got + 24) | le16(got + 26) << 16);
+    }
+    top = (le16(want + 2) >> 11) & 7;
+    tags = want[4];
+    for (i = 0; i < 8; i++) {
+        const uint8_t *w = want + 32 + 16 * i, *g = got + 32 + 16 * i;
+        int same;
+        if (!((tags >> ((top + (unsigned)i) & 7)) & 1)) continue;     /* empty: contents don't matter */
+        same = (v->fpcmp & SPEC_FP_TOL) && i < 2 ? close_enough(w, g) : memcmp(w, g, 10) == 0;
+        if (!same) {
+            int k;
+            ok = 0;
+            if (report) {
+                printf("    st%d: want ", i);
+                for (k = 9; k >= 0; k--) printf("%02x%s", w[k], k == 8 ? ":" : "");
+                printf(" got ");
+                for (k = 9; k >= 0; k--) printf("%02x%s", g[k], k == 8 ? ":" : "");
+                printf("\n");
+            }
+        }
+    }
+    if (memcmp(got + 160, want + 160, 128) != 0) {
+        ok = 0;
+        if (report) printf("    xmm registers differ\n");
+    }
+    return ok;
 }
 
 static const char *exit_fault(b32_exit e)
@@ -96,6 +199,7 @@ static const char *exit_fault(b32_exit e)
     case B32_EXIT_UD: return "UD";
     case B32_EXIT_GP: case B32_EXIT_PAGE_FAULT: return "GP";
     case B32_EXIT_INT: return "TRAP";
+    case B32_EXIT_FPU: return "MF";
     default: return "OTHER";
     }
 }
@@ -123,6 +227,12 @@ static int run_vec(emu *e, const vec *v, int report)
     for (i = 0; i < 8; i++) b32_cpu_set_reg(c, (b32_reg)i, v->in_regs[i]);
     b32_cpu_set_eflags(c, v->in_flags);
     b32_cpu_set_eip(c, SPEC_INSN_ADDR);
+    {
+        uint8_t fx[512];
+        memset(fx, 0, sizeof fx);
+        memcpy(fx, v->fx_in, SPEC_FX_SIZE);
+        b32_cpu_set_fxstate(c, fx);
+    }
 
     b32_cpu_step(c, &info);
 
@@ -133,6 +243,11 @@ static int run_vec(emu *e, const vec *v, int report)
     b32_mem_read(e->mem, SPEC_DATA_LO, data, SPEC_DATA_WIN);
     b32_mem_read(e->mem, SPEC_STACK_LO, stack, SPEC_STACK_WIN);
 
+    if (v->fp) {
+        uint8_t fx[512];
+        b32_cpu_get_fxstate(c, fx);
+        if (!compare_fx(v, fx, report)) ok = 0;
+    }
     if (strcmp(got_fault, v->fault) != 0) {
         ok = 0;
         if (report) printf("    fault: want %s got %s\n", v->fault, got_fault);
