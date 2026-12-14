@@ -22,11 +22,14 @@ int main(int argc, char **argv)
     const char *filter = argc > 1 ? argv[1] : NULL;
     int run = 0, failed = 0;
     unsigned s;
+    /* unbuffered, so a hang or crash still shows which test was running */
+    setvbuf(stdout, NULL, _IONBF, 0);
     for (s = 0; s < sizeof suites / sizeof suites[0]; s++) {
         const b32t_case *t;
         for (t = suites[s]; t->name; t++) {
             if (filter && !strstr(t->name, filter)) continue;
             b32t_failed = 0;
+            printf("...  %s\r", t->name);
             t->fn();
             run++;
             if (b32t_failed) { failed++; printf("FAIL %s\n", t->name); }
