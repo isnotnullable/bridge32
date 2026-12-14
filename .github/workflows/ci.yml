@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux x64 (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 32-bit toolchain for the reference generator
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib ninja-build
+      - name: Build
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_WERROR=ON
+          cmake --build build
+      - name: Unit tests and golden vectors
+        run: ctest --test-dir build --output-on-failure
+      - name: Build the 32-bit hardware reference generator
+        run: |
+          CC=gcc CFLAGS=-m32 cmake -S . -B build32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_REFGEN_ONLY=ON
+          cmake --build build32
+      - name: Compare against this runner's CPU
+        run: |
+          ./build32/b32_refgen -seed ${{ github.run_id }} -per 96 -o live.b32v
+          head -3 live.b32v
+          ./build/tests/b32_insntest -max-fail 40 live.b32v
+
+  sanitizers:
+    name: Linux x64 (ASan + UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  windows:
+    name: Windows x64 (MSVC)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+      - name: Unit tests
+        timeout-minutes: 5
+        run: ./build/tests/Release/b32_unit.exe
+      - name: Unit tests and golden vectors
+        timeout-minutes: 5
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 120
+      - name: Build the 32-bit hardware reference generator
+        run: |
+          cmake -S . -B build32 -A Win32 -DBRIDGE32_REFGEN_ONLY=ON
+          cmake --build build32 --config Release
+      - name: Compare against this runner's CPU
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          ./build32/Release/b32_refgen.exe -seed ${{ github.run_id }} -per 96 -o live.b32v
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host ("b32_refgen exit code 0x{0:X8}; rerunning verbosely" -f $LASTEXITCODE)
+            ./build32/Release/b32_refgen.exe -seed ${{ github.run_id }} -per 96 -o live.b32v -v 2>&1 | Select-Object -Last 15
+            exit 1
+          }
+          Get-Content live.b32v -TotalCount 3
+          ./build/tests/Release/b32_insntest.exe -max-fail 40 live.b32v
