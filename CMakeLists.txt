@@ -50,6 +50,12 @@ add_library(bridge32
   src/loader/heap.c
   src/loader/bridge.c
   src/loader/format.c
+  src/win32/win32.c
+  src/win32/kernel32.c
+  src/win32/msvcrt.c
+  src/win32/msvcrt_stdio.c
+  src/win32/msvcrt_math.c
+  src/win32/misc.c
 )
 target_include_directories(bridge32
   PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

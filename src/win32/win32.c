@@ -1,0 +1,505 @@
+/*
+ * The built-in Windows imports: setup, checked guest memory access,
+ * registration, the path sandbox, host files, handles and module handles.
+ * The functions themselves are in kernel32.c, msvcrt*.c and misc.c.
+ *
+ * Written from Microsoft's public API documentation; no code comes from
+ * other Windows reimplementations.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 isnotnullable
+ */
+#include "win32.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#ifdef _WIN32
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#else
+#  include <dirent.h>
+#  include <sys/time.h>
+#endif
+
+/* ---- checked guest memory ----------------------------------------------------- */
+
+void w32_fault(b32_win32 *w, uint32_t a, int write)
+{
+    b32_cpu *c = w->p->cpu;
+    if (c->exit.reason != B32_EXIT_NONE) return;   /* keep the first one */
+    c->exit.reason = B32_EXIT_PAGE_FAULT;
+    c->exit.fault_addr = a;
+    c->exit.write = write;
+    c->exit.exec = 0;
+    c->exit.eip = c->eip;
+    c->exit.hle_index = c->hle_cur;
+    b32_proc_error(w->p, "%s of %08x in %s", write ? "write" : "read", (unsigned)a,
+                   c->hle_cur >= 0 ? "a built-in import" : "a host call");
+}
+
+static uint8_t *check(b32_win32 *w, uint32_t a, uint32_t n, int write)
+{
+    b32_mem *m = w->p->mem;
+    uint32_t pg, last;
+    uint8_t need = write ? B32_PF_W : B32_PF_R;
+    if (!n) return m->base + a;
+    if ((uint64_t)a + n > 0x100000000ull) { w32_fault(w, a, write); return NULL; }
+    last = (a + n - 1) >> 12;
+    for (pg = a >> 12; pg <= last; pg++) {
+        uint8_t f = m->pflags[pg];
+        if (!(f & B32_PF_MAPPED) || !(f & need)) {
+            w32_fault(w, pg == a >> 12 ? a : pg << 12, write);
+            return NULL;
+        }
+        if (write && (f & B32_PF_CODE)) b32_mem_code_written(m, pg);
+    }
+    return m->base + a;
+}
+
+uint8_t *w32_rd(b32_win32 *w, uint32_t a, uint32_t n) { return check(w, a, n, 0); }
+uint8_t *w32_wr(b32_win32 *w, uint32_t a, uint32_t n) { return check(w, a, n, 1); }
+
+long w32_strlen(b32_win32 *w, uint32_t a, int wide)
+{
+    b32_mem *m = w->p->mem;
+    uint32_t at = a, ok_page = 0xFFFFFFFFu, step = wide ? 2u : 1u;
+    long n = 0;
+    for (;;) {
+        uint32_t pg0 = at >> 12, pg1 = (uint32_t)((uint64_t)at + step - 1) >> 12, pg;
+        const uint8_t *q;
+        for (pg = pg0;; pg++) {
+            if (pg != ok_page) {
+                uint8_t f = m->pflags[pg & 0xFFFFFu];
+                if (!(f & B32_PF_MAPPED) || !(f & B32_PF_R) || pg > 0xFFFFFu) {
+                    w32_fault(w, pg == pg0 ? at : pg << 12, 0);
+                    return -1;
+                }
+                ok_page = pg;
+            }
+            if (pg == pg1) break;
+        }
+        q = m->base + at;
+        if (wide ? (q[0] | q[1]) == 0 : q[0] == 0) return n;
+        n++;
+        at += step;
+        if (at < step) { w32_fault(w, 0, 0); return -1; }
+    }
+}
+
+const char *w32_str(b32_win32 *w, uint32_t a)
+{
+    if (w32_strlen(w, a, 0) < 0) return NULL;
+    return (const char *)w->p->mem->base + a;
+}
+
+int w32_wstr(b32_win32 *w, uint32_t a, char *out, size_t size)
+{
+    long n = w32_strlen(w, a, 1), i;
+    const uint8_t *q;
+    if (n < 0) return 0;
+    q = w->p->mem->base + a;
+    for (i = 0; i < n && (size_t)i + 1 < size; i++) {
+        unsigned ch = q[2 * i] | q[2 * i + 1] << 8;
+        out[i] = (char)(ch < 0x100 ? ch : '?');
+    }
+    if (size) out[(size_t)i < size ? (size_t)i : size - 1] = 0;
+    return 1;
+}
+
+int w32_put_wstr(b32_win32 *w, uint32_t a, uint32_t n, const char *s)
+{
+    size_t len = strlen(s), i;
+    uint8_t *q;
+    if (!n) return 1;
+    if (len + 1 > n) len = n - 1;
+    q = w32_wr(w, a, (uint32_t)(2 * (len + 1)));
+    if (!q) return 0;
+    for (i = 0; i <= len; i++) {
+        unsigned ch = i < len ? (uint8_t)s[i] : 0;
+        q[2 * i] = (uint8_t)ch;
+        q[2 * i + 1] = 0;
+    }
+    return 1;
+}
+
+uint32_t w32_rd32(b32_win32 *w, uint32_t a)
+{
+    uint8_t *q = w32_rd(w, a, 4);
+    uint32_t v = 0;
+    if (q) memcpy(&v, q, 4);
+    return v;
+}
+
+void w32_wr32(b32_win32 *w, uint32_t a, uint32_t v)
+{
+    uint8_t *q = w32_wr(w, a, 4);
+    if (q) memcpy(q, &v, 4);
+}
+
+void w32_set_last_error(b32_win32 *w, uint32_t e)
+{
+    b32_mem_write(w->p->mem, B32_TEB_ADDR + TEB_LAST_ERROR, &e, 4);
+}
+
+void w32_set_errno(b32_win32 *w, int e)
+{
+    uint32_t v = (uint32_t)e;
+    b32_mem_write(w->p->mem, w->errno_addr, &v, 4);
+}
+
+/* ---- registration ------------------------------------------------------------------ */
+
+void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) {
+        b32_status s = b32_process_add_import_sig(w->p, dll, t[i].name, t[i].cc, t[i].sig, t[i].fn, w);
+        if (s != B32_OK) b32_proc_log(w->p, B32_LOG_ERROR, "built-in %s!%s: bad table entry", dll, t[i].name);
+    }
+}
+
+void w32_register_raw(b32_win32 *w, const char *dll, const w32_raw *t, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) b32_proc_add_import(w->p, dll, t[i].name, 0, t[i].fn, w, 0);
+}
+
+void w32_register_data(b32_win32 *w, const char *dll, const char *name, uint32_t addr)
+{
+    b32_proc_add_import_data(w->p, dll, name, addr);
+}
+
+/* ---- clocks ------------------------------------------------------------------------- */
+
+uint64_t w32_now_us(b32_win32 *w)
+{
+    if (w->cfg.now_us) return w->cfg.now_us(w->cfg.user);
+#ifdef _WIN32
+    {
+        FILETIME ft;
+        uint64_t t;
+        GetSystemTimeAsFileTime(&ft);
+        t = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        return t / 10 - 11644473600000000ull;
+    }
+#else
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+    }
+#endif
+}
+
+/* ---- paths ----------------------------------------------------------------------------- */
+
+static int ieq_prefix(const char *s, const char *prefix)
+{
+    for (; *prefix; s++, prefix++) {
+        char a = *s == '/' ? '\\' : *s, b = *prefix == '/' ? '\\' : *prefix;
+        if (tolower((unsigned char)a) != tolower((unsigned char)b)) return 0;
+    }
+    return 1;
+}
+
+#ifndef _WIN32
+/* Finds `name` in host directory `dir` without regard to case. */
+static int match_case(const char *dir, char *name)
+{
+    DIR *d = opendir(*dir ? dir : ".");
+    struct dirent *e;
+    int found = 0;
+    if (!d) return 0;
+    while ((e = readdir(d)) != NULL) {
+        const char *a = e->d_name, *b = name;
+        while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; }
+        if (!*a && !*b) {
+            strcpy(name, e->d_name);    /* same length */
+            found = 1;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+#endif
+
+int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, int write)
+{
+    const char *rel = guest;
+    size_t len, n;
+    char comp[260];
+    const char *s;
+    if (!w->root[0]) { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }
+    if (write && w->cfg.read_only) { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }
+    if (!guest[0]) { w32_set_last_error(w, W32_ERROR_PATH_NOT_FOUND); return 0; }
+    /* absolute: must be under guest_dir */
+    if ((isalpha((unsigned char)guest[0]) && guest[1] == ':') || guest[0] == '\\' || guest[0] == '/') {
+        const char *gd = w->guest_dir;
+        const char *g = guest;
+        if (g[0] == '\\' || g[0] == '/') {
+            if (g[1] == '\\' || g[1] == '/') { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }  /* UNC */
+            gd += 2;   /* "\x\y" means the current drive */
+        }
+        if (!ieq_prefix(g, gd)) { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }
+        rel = g + strlen(gd);
+        if (*rel && *rel != '\\' && *rel != '/') { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }
+    }
+    len = strlen(w->root);
+    if (len + 1 >= size) return 0;
+    memcpy(host, w->root, len + 1);
+    for (s = rel; *s;) {
+        while (*s == '\\' || *s == '/') s++;
+        if (!*s) break;
+        for (n = 0; s[n] && s[n] != '\\' && s[n] != '/'; n++) {}
+        if (n >= sizeof comp) { w32_set_last_error(w, W32_ERROR_PATH_NOT_FOUND); return 0; }
+        memcpy(comp, s, n);
+        comp[n] = 0;
+        s += n;
+        if (!strcmp(comp, ".")) continue;
+        if (!strcmp(comp, "..")) {
+            char *slash = strrchr(host, '/');
+            if (strlen(host) <= strlen(w->root) || !slash) { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }
+            *slash = 0;
+            continue;
+        }
+        if (strchr(comp, ':') || strchr(comp, '*') || strchr(comp, '?')) {
+            w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+        /* Windows ignores trailing dots and spaces */
+        while (n && (comp[n - 1] == '.' || comp[n - 1] == ' ')) comp[--n] = 0;
+        if (!n) continue;
+#ifndef _WIN32
+        {
+            struct stat st;
+            char probe[1300];
+            snprintf(probe, sizeof probe, "%s/%s", host, comp);
+            if (stat(probe, &st) != 0) match_case(host, comp);
+        }
+#endif
+        if (strlen(host) + 1 + n + 1 > size) { w32_set_last_error(w, W32_ERROR_PATH_NOT_FOUND); return 0; }
+        strcat(host, "/");
+        strcat(host, comp);
+    }
+    return 1;
+}
+
+/* ---- host files ------------------------------------------------------------------------- */
+
+w32_file *w32_file_open(b32_win32 *w, const char *host_path, const char *mode)
+{
+    w32_file *f;
+    FILE *h = fopen(host_path, mode);
+    (void)w;
+    if (!h) return NULL;
+    f = (w32_file *)calloc(1, sizeof *f);
+    if (!f) { fclose(h); return NULL; }
+    f->f = h;
+    f->refs = 1;
+    f->append = mode[0] == 'a';
+    return f;
+}
+
+void w32_file_release(w32_file *f)
+{
+    if (!f || f->std) return;
+    if (--f->refs > 0) return;
+    if (f->f) fclose(f->f);
+    free(f);
+}
+
+size_t w32_file_write(b32_win32 *w, w32_file *f, const void *buf, size_t n)
+{
+    if (f->std == 2 || f->std == 3) {
+        /* the host gets its own line ends: \r\n, as text mode writes it,
+         * arrives as \n */
+        const char *s = (const char *)buf;
+        size_t i = 0, start = 0;
+        for (;;) {
+            int cut = i + 1 < n && s[i] == '\r' && s[i + 1] == '\n';
+            if (i == n || cut) {
+                if (i > start) {
+                    if (w->cfg.output) w->cfg.output(w->cfg.user, f->std - 1, s + start, i - start);
+                    else fwrite(s + start, 1, i - start, f->std == 2 ? stdout : stderr);
+                }
+                if (i == n) break;
+                start = ++i;
+                continue;
+            }
+            i++;
+        }
+        if (!w->cfg.output) fflush(f->std == 2 ? stdout : stderr);
+        return n;
+    }
+    if (f->std == 1 || !f->f) return 0;
+    if (f->append) fseek(f->f, 0, SEEK_END);
+    return fwrite(buf, 1, n, f->f);
+}
+
+size_t w32_file_read(w32_file *f, void *buf, size_t n)
+{
+    size_t r;
+    if (f->std || !f->f) return 0;      /* stdin is always at end of file */
+    r = fread(buf, 1, n, f->f);
+    if (r < n) clearerr(f->f);
+    return r;
+}
+
+/* ---- handles ------------------------------------------------------------------------------ */
+
+#define HANDLE_BASE 0x100u
+
+uint32_t w32_handle_new(b32_win32 *w, w32_htype t)
+{
+    unsigned i;
+    for (i = 1; i < W32_MAX_HANDLES; i++) {
+        if (w->handles[i].type == H_FREE) {
+            memset(&w->handles[i], 0, sizeof w->handles[i]);
+            w->handles[i].type = t;
+            return HANDLE_BASE + 4 * i;
+        }
+    }
+    return 0;
+}
+
+w32_handle *w32_handle_get(b32_win32 *w, uint32_t h, w32_htype t)
+{
+    uint32_t i;
+    if (h < HANDLE_BASE || (h & 3)) return NULL;
+    i = (h - HANDLE_BASE) / 4;
+    if (i >= W32_MAX_HANDLES || w->handles[i].type == H_FREE) return NULL;
+    if (t != H_FREE && w->handles[i].type != t) return NULL;
+    return &w->handles[i];
+}
+
+void w32_find_free(w32_find *f);
+
+void w32_handle_close(b32_win32 *w, uint32_t h)
+{
+    w32_handle *e = w32_handle_get(w, h, H_FREE);
+    if (!e) return;
+    if (e->type == H_FILE) w32_file_release(e->u.file);
+    else if (e->type == H_FIND) w32_find_free(e->u.find);
+    else if (e->type == H_HEAP) b32_heap_free_all(w->p, e->u.heap);
+    memset(e, 0, sizeof *e);
+}
+
+/* ---- modules ------------------------------------------------------------------------------- */
+
+/* A built-in DLL gets a small image (one page of headers, no sections), so
+ * a handle to it looks like a module to code that inspects it. */
+static uint32_t fake_module(b32_win32 *w, const char *key)
+{
+    w32_fakemod *f;
+    uint8_t page[512];
+    uint32_t base;
+    for (f = w->fakemods; f; f = f->next) if (!strcmp(f->key, key)) return f->base;
+    base = b32_mem_find_free(w->p->mem, 0x77000000u, 0x10000);
+    if (!base || b32_mem_map(w->p->mem, base, 0x1000, B32_PROT_READ) != B32_OK) return 0;
+    memset(page, 0, sizeof page);
+    page[0] = 'M'; page[1] = 'Z';
+    page[0x3C] = 0x80;
+    memcpy(page + 0x80, "PE\0\0", 4);
+    page[0x84] = 0x4C; page[0x85] = 0x01;          /* i386 */
+    page[0x94] = 0xE0;                              /* optional header size */
+    page[0x96] = 0x02; page[0x97] = 0x21;           /* executable DLL */
+    page[0x98] = 0x0B; page[0x99] = 0x01;           /* PE32 */
+    memcpy(page + 0x98 + 28, &base, 4);             /* ImageBase */
+    page[0x98 + 32 + 1] = 0x10;                     /* SectionAlignment 0x1000 */
+    page[0x98 + 36 + 1] = 0x02;                     /* FileAlignment 0x200 */
+    page[0x98 + 56 + 1] = 0x10;                     /* SizeOfImage 0x1000 */
+    page[0x98 + 60 + 1] = 0x02;                     /* SizeOfHeaders */
+    page[0x98 + 92] = 16;                           /* NumberOfRvaAndSizes */
+    b32_mem_write(w->p->mem, base, page, sizeof page);
+    f = (w32_fakemod *)calloc(1, sizeof *f);
+    if (!f) return 0;
+    f->base = base;
+    snprintf(f->key, sizeof f->key, "%s", key);
+    f->next = w->fakemods;
+    w->fakemods = f;
+    return base;
+}
+
+uint32_t w32_module_handle(b32_win32 *w, const char *name)
+{
+    char key[256];
+    b32_module *m;
+    b32_norm_dll(name, key);
+    m = b32_process_find_module(w->p, key);
+    if (m) return b32_module_base(m);
+    if (b32_proc_has_dll(w->p, key)) return fake_module(w, key);
+    return 0;
+}
+
+uint32_t w32_proc_address(b32_win32 *w, uint32_t module, const char *name, uint16_t ordinal)
+{
+    b32_module *m;
+    w32_fakemod *f;
+    for (m = w->p->modules; m; m = m->next)
+        if (b32_module_base(m) == module)
+            return name ? b32_module_export(m, name) : b32_module_export_ordinal(m, ordinal);
+    for (f = w->fakemods; f; f = f->next)
+        if (f->base == module) return b32_proc_lookup(w->p, f->key, name, ordinal);
+    return 0;
+}
+
+/* ---- setup ---------------------------------------------------------------------------------- */
+
+void b32_win32_destroy(b32_process *p)
+{
+    b32_win32 *w = p->win32;
+    unsigned i;
+    if (!w) return;
+    for (i = 0; i < W32_MAX_HANDLES; i++) if (w->handles[i].type != H_FREE) w32_handle_close(w, HANDLE_BASE + 4 * i);
+    w32_stdio_destroy(w);
+    while (w->vregions) {
+        vregion *n = w->vregions->next;
+        free(w->vregions);
+        w->vregions = n;
+    }
+    free(w->reserved);
+    while (w->fakemods) {
+        w32_fakemod *n = w->fakemods->next;
+        free(w->fakemods);
+        w->fakemods = n;
+    }
+    free(w);
+    p->win32 = NULL;
+}
+
+b32_status b32_process_add_win32(b32_process *p, const b32_win32_config *cfg)
+{
+    b32_win32 *w;
+    if (!p) return B32_ERR_INVAL;
+    if (p->win32) return B32_ERR_EXISTS;
+    w = (b32_win32 *)calloc(1, sizeof *w);
+    if (!w) return B32_ERR_NOMEM;
+    w->p = p;
+    if (cfg) w->cfg = *cfg;
+    snprintf(w->guest_dir, sizeof w->guest_dir, "%s", w->cfg.guest_dir ? w->cfg.guest_dir : "C:\\bridge32");
+    {
+        size_t n = strlen(w->guest_dir);
+        while (n > 3 && (w->guest_dir[n - 1] == '\\' || w->guest_dir[n - 1] == '/')) w->guest_dir[--n] = 0;
+    }
+    if (w->cfg.root) {
+        size_t n;
+        snprintf(w->root, sizeof w->root, "%s", w->cfg.root);
+        n = strlen(w->root);
+        while (n > 1 && (w->root[n - 1] == '/' || w->root[n - 1] == '\\')) w->root[--n] = 0;
+        if (!n) snprintf(w->root, sizeof w->root, ".");
+    }
+    w->cfg.guest_dir = NULL;     /* copied; the caller's strings need not live on */
+    w->cfg.root = NULL;
+    w->holdrand = 1;
+    w->next_heap = 1;
+    p->win32 = w;
+    w32_msvcrt_init(w);
+    w32_kernel32_init(w);
+    w32_misc_init(w);
+    return B32_OK;
+}

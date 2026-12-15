@@ -146,6 +146,8 @@ b32_process *b32_process_create(const b32_process_config *cfg)
     wr32(p, teb + TEB_PEB, peb);
 
     b32_cpu_set_seg_base(p->cpu, B32_FS, teb);
+    /* Windows starts threads with the x87 at 53-bit precision, not finit's 64 */
+    p->cpu->fpu.cw = 0x027F;
     b32_cpu_set_reg(p->cpu, B32_ESP, p->stack_base + p->stack_size - 64);
     b32_cpu_set_eip(p->cpu, B32_SENTINEL_PAGE);
     snprintf(p->last_error, sizeof p->last_error, "no error");
@@ -177,6 +179,7 @@ void b32_process_destroy(b32_process *p)
         free(p->missing);
         p->missing = n2;
     }
+    b32_win32_destroy(p);
     b32_heap_destroy(p);
     b32_bridge_destroy(p);
     if (p->cpu) b32_cpu_destroy(p->cpu);
@@ -194,7 +197,7 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
 {
     b32_import_entry *e;
     char key[256];
-    if (!p || !dll || !fn) return B32_ERR_INVAL;
+    if (!p || !dll) return B32_ERR_INVAL;
     if (p->nimports == p->cap_imports) {
         int cap = p->cap_imports ? p->cap_imports * 2 : 64;
         b32_import_entry *n = (b32_import_entry *)realloc(p->imports, (size_t)cap * sizeof *n);
@@ -219,13 +222,14 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
 b32_status b32_process_add_import(b32_process *p, const char *dll, const char *name,
                                   b32_hle_fn fn, void *user, uint16_t pop_bytes)
 {
-    if (!name) return B32_ERR_INVAL;
+    if (!name || !fn) return B32_ERR_INVAL;
     return b32_proc_add_import(p, dll, name, 0, fn, user, pop_bytes);
 }
 
 b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, uint16_t ordinal,
                                           b32_hle_fn fn, void *user, uint16_t pop_bytes)
 {
+    if (!fn) return B32_ERR_INVAL;
     return b32_proc_add_import(p, dll, NULL, ordinal, fn, user, pop_bytes);
 }
 
@@ -247,6 +251,17 @@ static b32_import_entry *find_import(b32_process *p, const char *key, const char
         if (!name && !e->name && e->ordinal == ordinal) return e;
     }
     return NULL;
+}
+
+/* The guest address of a registered import: its thunk, built on first use,
+ * or the address of a data import. */
+static uint32_t import_addr(b32_process *p, b32_import_entry *e)
+{
+    if (!e->thunk && e->fn) {
+        int idx = b32_cpu_add_hle(p->cpu, e->fn, e->user);
+        if (idx >= 0) e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
+    }
+    return e->thunk;
 }
 
 /* A stub for an import nobody provides: log it and stop the run. */
@@ -315,14 +330,32 @@ uint32_t b32_proc_resolve(b32_process *p, const char *dll, const char *name, uin
     }
 
     e = find_import(p, key, name, ordinal);
-    if (e) {
-        if (!e->thunk) {
-            int idx = b32_cpu_add_hle(p->cpu, e->fn, e->user);
-            if (idx >= 0) e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
-        }
-        if (e->thunk) return e->thunk;
-    }
+    if (e && import_addr(p, e)) return e->thunk;
     return missing_stub(p, dll, name, ordinal);
+}
+
+uint32_t b32_proc_lookup(b32_process *p, const char *dll, const char *name, uint16_t ordinal)
+{
+    char key[256];
+    b32_module *m;
+    b32_import_entry *e;
+    b32_norm_dll(dll, key);
+    m = b32_process_find_module(p, key);
+    if (m) {
+        uint32_t a = name ? b32_module_export(m, name) : b32_module_export_ordinal(m, ordinal);
+        if (a) return a;
+    }
+    e = find_import(p, key, name, ordinal);
+    return e ? import_addr(p, e) : 0;
+}
+
+int b32_proc_has_dll(const b32_process *p, const char *key) { return dll_has_imports(p, key); }
+
+b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char *name, uint32_t addr)
+{
+    b32_status s = b32_proc_add_import(p, dll, name, 0, NULL, NULL, 0);
+    if (s == B32_OK) p->imports[p->nimports - 1].thunk = addr;
+    return s;
 }
 
 /* ---- host-to-guest calls ------------------------------------------------- */

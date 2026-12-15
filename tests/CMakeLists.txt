@@ -13,6 +13,7 @@ add_executable(b32_unit
   unit/test_loader.c
   unit/test_fpu.c
   unit/test_bridge.c
+  unit/test_win32.c
 )
 target_include_directories(b32_unit PRIVATE harness ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(b32_unit PRIVATE bridge32)
@@ -50,4 +51,24 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$")
   add_executable(b32_approxdump approx/approxdump.c)
   target_compile_options(b32_approxdump PRIVATE ${B32_WARN})
   target_link_libraries(b32_approxdump PRIVATE bridge32)
+endif()
+
+# Real-world DLL check: zlib built from its own sources as a 32-bit DLL
+# (BRIDGE32_ZLIB_DLL). With BRIDGE32_ZLIB_SOURCE, the same sources are also
+# built for the host and the two runs are compared.
+set(BRIDGE32_ZLIB_DLL "" CACHE FILEPATH "A 32-bit zlib DLL built from source")
+set(BRIDGE32_ZLIB_SOURCE "" CACHE PATH "zlib sources, to build natively for comparison")
+add_executable(b32_zlibtest realworld/zlibtest.c)
+target_link_libraries(b32_zlibtest PRIVATE bridge32)
+target_compile_options(b32_zlibtest PRIVATE ${B32_WARN})
+if(BRIDGE32_ZLIB_SOURCE)
+  set(SKIP_INSTALL_ALL ON)
+  add_subdirectory(${BRIDGE32_ZLIB_SOURCE} ${CMAKE_BINARY_DIR}/zlib-native EXCLUDE_FROM_ALL)
+  target_link_libraries(b32_zlibtest PRIVATE zlibstatic)
+  target_include_directories(b32_zlibtest PRIVATE ${BRIDGE32_ZLIB_SOURCE} ${CMAKE_BINARY_DIR}/zlib-native)
+  target_compile_definitions(b32_zlibtest PRIVATE B32_HAVE_NATIVE_ZLIB)
+endif()
+if(BRIDGE32_ZLIB_DLL)
+  add_test(NAME zlib_dll COMMAND b32_zlibtest ${BRIDGE32_ZLIB_DLL})
+  set_tests_properties(zlib_dll PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "BRIDGE32_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/zlibtest-root")
 endif()
