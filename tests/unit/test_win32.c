@@ -232,6 +232,52 @@ static void t_x87_across_fault(void)
     b32_process_destroy(x->p);
 }
 
+/* A built-in that returns a double (sqrt), called from translated code with
+ * the guest's x87 state in the host's x87: once with the register stack
+ * empty and once with a value on it. The x87 state at the end must be what
+ * the interpreter leaves, the status flags from before the calls included. */
+static void t_x87_fp_leaf(void)
+{
+    uint8_t fx[2][512];
+    int pass;
+    /* fld1; fldpi; fdivp; fstp st(0)        (inexact stays set, stack empty)
+     * push 0x40000000; push 0; mov eax, sqrt; call eax; add esp, 8
+     * fld1
+     * push 0x40080000; push 0; mov eax, sqrt; call eax; add esp, 8
+     * ret */
+    uint8_t prog[] = {
+        0xD9, 0xE8, 0xD9, 0xEB, 0xDE, 0xF9, 0xDD, 0xD8,
+        0x68, 0, 0, 0, 0x40, 0x6A, 0, 0xB8, 0, 0, 0, 0, 0xFF, 0xD0, 0x83, 0xC4, 0x08,
+        0xD9, 0xE8,
+        0x68, 0, 0, 0x08, 0x40, 0x6A, 0, 0xB8, 0, 0, 0, 0, 0xFF, 0xD0, 0x83, 0xC4, 0x08,
+        0xC3
+    };
+    for (pass = 0; pass < 2; pass++) {
+        ctx x_, *x = &x_;
+        b32_mem *m;
+        b32_exit_info info;
+        uint32_t code = 0x6F000000u, fn, ret = 0;
+        CHECK(setup(x));
+        b32_cpu_set_jit(b32_process_cpu(x->p), pass);
+        m = b32_process_mem(x->p);
+        fn = b32_proc_lookup(x->p, "msvcrt.dll", "sqrt", 0);
+        CHECK(fn != 0);
+        memcpy(prog + 16, &fn, 4);
+        memcpy(prog + 35, &fn, 4);
+        CHECK_EQ(b32_mem_map(m, code, 0x1000, B32_PROT_RWX), B32_OK);
+        b32_mem_write(m, code, prog, sizeof prog);
+        memset(&info, 0, sizeof info);
+        CHECK_EQ(b32_process_call(x->p, code, B32_CDECL, NULL, 0, &ret, &info), B32_EXIT_NONE);
+        b32_cpu_get_fxstate(b32_process_cpu(x->p), fx[pass]);
+        CHECK_EQ((fx[pass][3] >> 3) & 7, 5);        /* three values on the stack */
+        CHECK(fx[pass][2] & 0x20);                  /* inexact, from the division */
+        b32_process_destroy(x->p);
+    }
+    /* control, status and tag words, and the registers; not fip/fdp */
+    CHECK(!memcmp(fx[0], fx[1], 6));
+    CHECK(!memcmp(fx[0] + 32, fx[1] + 32, 128));
+}
+
 static void t_fpcontrol(void)
 {
     ctx x_, *x = &x_;
@@ -632,6 +678,7 @@ B32T_SUITE(b32t_win32) = {
     { "win32.time", t_time },
     { "win32.fpcontrol", t_fpcontrol },
     { "win32.x87_across_fault", t_x87_across_fault },
+    { "win32.x87_fp_leaf", t_x87_fp_leaf },
     { "win32.setjmp", t_setjmp },
     { "win32.memory_modules", t_memory_modules },
     { "win32.seh", t_seh },

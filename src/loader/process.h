@@ -105,7 +105,10 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
  * so translated code may call it without leaving host code. kind 2: it
  * also has nothing to do with the x87, neither the guest's state nor
  * x87 instructions of its own, so the guest's x87 state may stay in the
- * host's x87 across the call. Otherwise kind is 1. */
+ * host's x87 across the call. kind 3: a call bridge function that does
+ * not look at the guest's x87 state and at most returns a float, which
+ * the bridge pushes; it may use the host's x87 itself. Otherwise kind
+ * is 1. */
 void b32_proc_last_import_leaf(b32_process *p, int kind);
 /* A data import: the import resolves to addr itself. */
 b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char *name, uint32_t addr);

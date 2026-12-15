@@ -212,7 +212,9 @@ static const char *const leaf_fp_names[] = {
     "_CIexp", "_CIlog", "_CIlog10", "_CIsqrt", "_CIatan2", "_CIpow", "_CIfmod"
 };
 
-/* 0: not a leaf; 1: a leaf; 2: a leaf that leaves the x87 alone */
+/* 0: not a leaf; 1: a leaf; 2: a leaf that leaves the x87 alone. A leaf
+ * of kind 1 that goes through the call bridge is registered as kind 3: all
+ * it does with the guest's x87 is push its result. */
 static int is_leaf(const char *name)
 {
     size_t i;
@@ -229,7 +231,7 @@ void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n)
     for (i = 0; i < n; i++) {
         b32_status s = b32_process_add_import_sig(w->p, dll, t[i].name, t[i].cc, t[i].sig, t[i].fn, w);
         if (s != B32_OK) b32_proc_log(w->p, B32_LOG_ERROR, "built-in %s!%s: bad table entry", dll, t[i].name);
-        else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p, is_leaf(t[i].name));
+        else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p, is_leaf(t[i].name) == 1 ? 3 : 2);
     }
 }
 
