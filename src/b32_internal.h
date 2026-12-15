@@ -191,6 +191,9 @@ struct b32_cpu {
     uint64_t jit_limit;
     void *jit_tab;            /* eip -> host code, direct mapped          */
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
+    uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */
+    uint32_t jit_mx_tmp;
+    uint8_t jit_mx_live;      /* host code runs with the guest's MXCSR    */
     uint8_t jit_off;          /* the user turned the JIT off              */
     uint8_t flush_req;        /* translated code assumed something that changed */
 

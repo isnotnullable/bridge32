@@ -97,12 +97,25 @@ It is checked the same way as the interpreter. `b32_insntest -jit` runs every ve
 
 Integer code is 4x to 7x faster than with the interpreter, and zlib is within about 3x of native. The float kernels have not moved yet, because their x87 and SSE instructions still go through the handlers. That is the next step.
 
+## Step 2, part 2: SSE inline (December 2026)
+
+SSE and SSE2 moves, `add`/`sub`/`mul`/`div`/`min`/`max`/`sqrt` in scalar and packed forms, `and`/`andn`/`or`/`xor`, `comiss`/`ucomiss` (and the `sd` forms), and the conversions between int32, float and double are now translated to the same host instructions. The guest's MXCSR is loaded into the host while translated code runs, only if the guest masks every exception. It is put back, with the flags the guest raised, before any call into C and when host code exits. Otherwise the handler runs, as before, and produces the exact fault. The vector tests in `-jit` mode cover these forms too.
+
+| Workload | Native | Before (part 1) | Now |
+|---|---:|---:|---:|
+| Game frame, 16 entities, SSE | 0.8 µs | 46 µs (59x) | 6.7 µs (**8.5x**) |
+| Game frame, 64 entities, SSE | 7 µs | 0.50 ms (70x) | 53 µs (**7.2x**) |
+| Game frame, 256 entities, SSE | 75 µs | 7.1 ms (92x) | 0.60 ms (**7.9x**) |
+
+The x87 version of the same kernel is unchanged (about 100x), because x87 instructions still go through the handlers. Quake 2-era game code is compiled for the x87, so that is the next step.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
 2. **A JIT from x86-32 to x86-64**, in steps:
    * **Integer core: done** (see above).
-   * **SSE and x87 inline.** Scalar and packed SSE moves and arithmetic map one to one onto the host's SSE. The x87 needs its register stack, tags and status word kept consistent with the handlers. This is what the game-frame kernels wait for.
+   * **SSE inline: done** (see above).
+   * **x87 inline.** The x87 needs its register stack, tags and status word kept consistent with the handlers; the plan is to load the guest's x87 state into the host's x87 while translated code runs, as is done for MXCSR.
    * **Less overhead per instruction.** Skip lazy-flag stores that a later instruction overwrites, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
    * An ARM64 backend would come later.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.
