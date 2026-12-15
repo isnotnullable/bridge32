@@ -10,7 +10,7 @@
 
 ## In progress
 
-* **Performance: the JIT.** The integer core (PR #14) and SSE (PR #15) are in: integer code runs 3x to 12x slower than native instead of 20x to 60x, and SSE float code about 8x instead of 70x. Next: the x87, then less overhead per instruction. See [PERFORMANCE.md](PERFORMANCE.md).
+* **Performance: the JIT.** The integer core (PR #14), SSE (PR #15) and the x87 (PR #16) are in: integer code runs 3x to 8x slower than a native 64-bit build instead of 20x to 60x, and x87 and SSE game-style frames 9x to 12x instead of 70x to 110x (4x to 7x against the same 32-bit code run natively). Next: less overhead per instruction. See [PERFORMANCE.md](PERFORMANCE.md).
 * M6 and M7 happen in the consumer repository; library work for them picks up when they need something, or with M8.
 
 ## Planned
