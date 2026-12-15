@@ -46,9 +46,18 @@ target_include_directories(b32_dlltest PRIVATE harness)
 target_link_libraries(b32_dlltest PRIVATE bridge32)
 target_compile_options(b32_dlltest PRIVATE ${B32_WARN})
 set(BRIDGE32_TEST_DLL_DIR "" CACHE PATH "Directory with the test DLLs built from tests/dll")
+# Guest threads, on tests/dll/threaddll.c.
+add_executable(b32_threadtest dlltest/threadtest.c)
+target_include_directories(b32_threadtest PRIVATE harness)
+target_link_libraries(b32_threadtest PRIVATE bridge32)
+target_compile_options(b32_threadtest PRIVATE ${B32_WARN})
 if(BRIDGE32_TEST_DLL_DIR)
   add_test(NAME dll_loader COMMAND b32_dlltest ${BRIDGE32_TEST_DLL_DIR})
   set_tests_properties(dll_loader PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME dll_threads COMMAND b32_threadtest ${BRIDGE32_TEST_DLL_DIR})
+  add_test(NAME dll_threads_interpreted COMMAND b32_threadtest ${BRIDGE32_TEST_DLL_DIR})
+  set_tests_properties(dll_threads dll_threads_interpreted PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+  set_tests_properties(dll_threads_interpreted PROPERTIES ENVIRONMENT "BRIDGE32_JIT=0")
 endif()
 
 # The software 80-bit arithmetic against the host's own x87 unit (x86

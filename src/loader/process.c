@@ -113,43 +113,53 @@ b32_process *b32_process_create(const b32_process_config *cfg)
     if (!p->cfg.stack_size) p->cfg.stack_size = 1u << 20;
     p->cfg.stack_size = (p->cfg.stack_size + 0xFFFFu) & ~0xFFFFu;
 
+    p->cur = &p->main_thread;
+    p->main_thread.proc = p;
+    p->main_thread.state = B32_THREAD_RUNNING;
+    p->main_thread.refs = 1;
+    p->main_thread.teb = teb;
+    p->main_thread.tid = p->next_tid = 0x1004;
+    b32_sched_create(p);
+    if (!p->sched) goto fail;
+
     p->mem = b32_mem_create();
     if (!p->mem) goto fail;
     p->cpu = b32_cpu_create(p->mem);
     if (!p->cpu) goto fail;
+    p->main_thread.cpu = p->cpu;
 
     /* The sentinel page is mapped with no access so nothing else lands
      * there; reaching it as eip ends a host call. */
     if (b32_mem_map(p->mem, B32_SENTINEL_PAGE, B32_PAGE_SIZE, B32_PROT_NONE) != B32_OK) goto fail;
     b32_cpu_set_sentinel(p->cpu, B32_SENTINEL_PAGE);
-    p->call_floor = 0xFFFFFFFFu;
+    p->main_thread.call_floor = 0xFFFFFFFFu;
 
     if (b32_mem_map(p->mem, teb, B32_PAGE_SIZE, B32_PROT_RW) != B32_OK ||
         b32_mem_map(p->mem, peb, B32_PAGE_SIZE, B32_PROT_RW) != B32_OK) goto fail;
 
-    p->stack_size = p->cfg.stack_size;
-    p->stack_base = map_anywhere(p->mem, 0x00010000u, p->stack_size, B32_PROT_RW);
+    p->main_thread.stack_size = p->cfg.stack_size;
+    p->main_thread.stack_base = map_anywhere(p->mem, 0x00010000u, p->cfg.stack_size, B32_PROT_RW);
     p->heap_size = 4u << 20;
     p->heap_base = map_anywhere(p->mem, 0x00400000u, p->heap_size, B32_PROT_RW);
     p->thunk_size = 256u * 1024u;
     p->thunk_base = map_anywhere(p->mem, 0x7F000000u, p->thunk_size, B32_PROT_RX);
-    if (!p->stack_base || !p->heap_base || !p->thunk_base) goto fail;
+    if (!p->main_thread.stack_base || !p->heap_base || !p->thunk_base) goto fail;
 
-    p->tls_array = b32_proc_alloc(p, 4 * B32_MAX_TLS_MODULES, 16);
+    p->main_thread.tls_array = b32_proc_alloc(p, 4 * B32_MAX_TLS_MODULES, 16);
 
     wr32(p, teb + TEB_EXCEPTION_LIST, 0xFFFFFFFFu);
-    wr32(p, teb + TEB_STACK_BASE, p->stack_base + p->stack_size);
-    wr32(p, teb + TEB_STACK_LIMIT, p->stack_base);
+    wr32(p, teb + TEB_STACK_BASE, p->main_thread.stack_base + p->main_thread.stack_size);
+    wr32(p, teb + TEB_STACK_LIMIT, p->main_thread.stack_base);
     wr32(p, teb + TEB_SELF, teb);
     wr32(p, teb + TEB_PID, 0x1000);
-    wr32(p, teb + TEB_TID, 0x1004);
-    wr32(p, teb + TEB_TLS_POINTER, p->tls_array);
+    wr32(p, teb + TEB_TID, p->main_thread.tid);
+    wr32(p, teb + TEB_TLS_POINTER, p->main_thread.tls_array);
     wr32(p, teb + TEB_PEB, peb);
 
     b32_cpu_set_seg_base(p->cpu, B32_FS, teb);
     /* Windows starts threads with the x87 at 53-bit precision, not finit's 64 */
     p->cpu->fpu.cw = 0x027F;
-    b32_cpu_set_reg(p->cpu, B32_ESP, p->stack_base + p->stack_size - 64);
+    b32_cpu_set_reg(p->cpu, B32_ESP, p->main_thread.stack_base + p->main_thread.stack_size - 64);
     b32_cpu_set_eip(p->cpu, B32_SENTINEL_PAGE);
     snprintf(p->last_error, sizeof p->last_error, "no error");
     return p;
@@ -164,6 +174,12 @@ void b32_process_destroy(b32_process *p)
     b32_module *m, *n;
     int i;
     if (!p) return;
+    /* the other threads end first: the calling thread holds the process
+     * from here to the end */
+    if (p->sched && p->mem && p->main_thread.cpu) {
+        b32_proc_enter(p);
+        b32_proc_threads_stop(p);
+    }
     for (m = p->modules; m; m = n) {
         n = m->next;
         free(m->name);
@@ -180,11 +196,17 @@ void b32_process_destroy(b32_process *p)
         free(p->missing);
         p->missing = n2;
     }
-    b32_win32_destroy(p);
+    b32_win32_destroy(p);      /* closes the handles of threads */
+    if (p->sched && p->mem && p->main_thread.cpu) {
+        b32_proc_threads_destroy(p);
+        p->cur = &p->main_thread;
+        p->cpu = p->main_thread.cpu;
+    }
     b32_heap_destroy(p);
     b32_bridge_destroy(p);
-    if (p->cpu) b32_cpu_destroy(p->cpu);
+    if (p->main_thread.cpu) b32_cpu_destroy(p->main_thread.cpu);
     if (p->mem) b32_mem_destroy(p->mem);
+    b32_sched_destroy(p);
     free(p);
 }
 
@@ -259,14 +281,20 @@ void b32_proc_last_import_leaf(b32_process *p, int kind)
     if (p && p->nimports > 0) p->imports[p->nimports - 1].leaf = kind;
 }
 
+void b32_proc_last_import_makes_threads(b32_process *p)
+{
+    if (p && p->nimports > 0) p->imports[p->nimports - 1].makes_threads = 1;
+}
+
 /* The guest address of a registered import: its thunk, built on first use,
  * or the address of a data import. */
 static uint32_t import_addr(b32_process *p, b32_import_entry *e)
 {
+    if (e->makes_threads) p->may_thread = 1;
     if (!e->thunk && e->fn) {
         int idx = b32_cpu_add_hle(p->cpu, e->fn, e->user);
         if (idx >= 0) {
-            p->cpu->hle[idx].leaf = e->leaf;
+            p->cpu->hle[idx].leaf = e->leaf;   /* the table all threads' CPUs share */
             e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
         }
     }
@@ -371,12 +399,15 @@ b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char 
 
 b32_exit b32_proc_run_call(b32_process *p, uint32_t ret_slot, b32_exit_info *info)
 {
-    uint32_t saved = p->call_floor, chain = 0;
+    /* other threads get their turns inside b32_cpu_run (see thread.c), but
+     * whenever this one runs, cur is t again */
+    b32_thread *t = p->cur;
+    uint32_t saved = t->call_floor, chain = 0;
     b32_exit r;
-    b32_mem_read(p->mem, B32_TEB_ADDR, &chain, 4);
-    p->call_floor = ret_slot;
+    b32_mem_read(p->mem, t->teb, &chain, 4);
+    t->call_floor = ret_slot;
     for (;;) {
-        r = b32_cpu_run(p->cpu, 0, info);
+        r = b32_cpu_run(t->cpu, 0, info);
         if (r == B32_EXIT_SENTINEL || !p->fault_hook) break;
         if (r != B32_EXIT_PAGE_FAULT && r != B32_EXIT_DE && r != B32_EXIT_UD && r != B32_EXIT_GP &&
             r != B32_EXIT_INT && r != B32_EXIT_FPU && r != B32_EXIT_SIMD)
@@ -384,8 +415,8 @@ b32_exit b32_proc_run_call(b32_process *p, uint32_t ret_slot, b32_exit_info *inf
         if (!p->fault_hook(p, info)) break;
     }
     /* a call that did not return leaves no exception handlers behind */
-    if (r != B32_EXIT_SENTINEL) b32_mem_write(p->mem, B32_TEB_ADDR, &chain, 4);
-    p->call_floor = saved;
+    if (r != B32_EXIT_SENTINEL) b32_mem_write(p->mem, t->teb, &chain, 4);
+    t->call_floor = saved;
     return r;
 }
 
@@ -393,12 +424,15 @@ b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
                           const uint32_t *args, unsigned nargs,
                           uint32_t *ret, b32_exit_info *info)
 {
-    b32_cpu *c = p->cpu;
+    b32_cpu *c;
     uint32_t saved_r[8], saved_eip, saved_flags, sp;
     b32_exit_info local;
     b32_exit r;
     unsigned i;
     (void)cc;   /* both conventions: the caller's esp is restored either way */
+
+    b32_proc_enter(p);
+    c = p->cpu;
 
     for (i = 0; i < 8; i++) saved_r[i] = b32_cpu_get_reg(c, (b32_reg)i);
     saved_eip = b32_cpu_get_eip(c);
@@ -407,12 +441,12 @@ b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
     sp = saved_r[B32_ESP];
     for (i = nargs; i > 0; i--) {
         sp -= 4;
-        if (b32_mem_write(p->mem, sp, &args[i - 1], 4) != B32_OK) return B32_EXIT_PAGE_FAULT;
+        if (b32_mem_write(p->mem, sp, &args[i - 1], 4) != B32_OK) goto bad_stack;
     }
     sp -= 4;
     {
         uint32_t ra = B32_SENTINEL_PAGE;
-        if (b32_mem_write(p->mem, sp, &ra, 4) != B32_OK) return B32_EXIT_PAGE_FAULT;
+        if (b32_mem_write(p->mem, sp, &ra, 4) != B32_OK) goto bad_stack;
     }
     b32_cpu_set_reg(c, B32_ESP, sp);
     b32_cpu_set_eip(c, fn);
@@ -422,7 +456,7 @@ b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
         if (ret) *ret = b32_cpu_get_reg(c, B32_EAX);
         r = B32_EXIT_NONE;
         local.reason = B32_EXIT_NONE;
-    } else {
+    } else if (!p->cur->exiting && !p->dying) {
         b32_proc_log(p, B32_LOG_ERROR, "call to %08x stopped: exit %d at eip %08x",
                      (unsigned)fn, (int)r, (unsigned)local.eip);
     }
@@ -431,5 +465,16 @@ b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
     for (i = 0; i < 8; i++) b32_cpu_set_reg(c, (b32_reg)i, saved_r[i]);
     b32_cpu_set_eip(c, saved_eip);
     b32_cpu_set_eflags(c, saved_flags);
+    b32_proc_leave(p);
     return r;
+
+bad_stack:
+    memset(&local, 0, sizeof local);
+    local.hle_index = -1;
+    local.reason = B32_EXIT_PAGE_FAULT;
+    local.fault_addr = sp;
+    local.write = 1;
+    if (info) *info = local;
+    b32_proc_leave(p);
+    return B32_EXIT_PAGE_FAULT;
 }

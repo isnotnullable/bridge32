@@ -55,14 +55,14 @@ enum {
 #define CXX_EXCEPTION               0xE06D7363u
 
 static b32_cpu *cpu_of(b32_win32 *w) { return w->p->cpu; }
-static uint32_t chain_head(b32_win32 *w) { uint32_t v = 0; b32_mem_read(w->p->mem, B32_TEB_ADDR, &v, 4); return v; }
-static void set_chain_head(b32_win32 *w, uint32_t v) { b32_mem_write(w->p->mem, B32_TEB_ADDR, &v, 4); }
+static uint32_t chain_head(b32_win32 *w) { uint32_t v = 0; b32_mem_read(w->p->mem, w->p->cur->teb, &v, 4); return v; }
+static void set_chain_head(b32_win32 *w, uint32_t v) { b32_mem_write(w->p->mem, w->p->cur->teb, &v, 4); }
 
 /* A registration the guest may use: on the stack between the lowest
  * address the search started from and the innermost host call. */
 static int frame_ok(b32_win32 *w, uint32_t reg, uint32_t low)
 {
-    return reg != END_OF_CHAIN && !(reg & 3) && reg >= low && (uint64_t)reg + 8 <= w->p->call_floor;
+    return reg != END_OF_CHAIN && !(reg & 3) && reg >= low && (uint64_t)reg + 8 <= w->p->cur->call_floor;
 }
 
 static void put32(b32_win32 *w, uint32_t a, uint32_t v) { b32_mem_write(w->p->mem, a, &v, 4); }
@@ -341,13 +341,13 @@ static int local_unwind(b32_win32 *w, uint32_t frame, uint32_t stop)
     uint32_t table = get32(w, frame + 8), level = get32(w, frame + 12);
     while (level != END_OF_CHAIN && level != stop) {
         uint32_t e = table + 12 * level, prev = get32(w, e), body = get32(w, e + 8);
-        int was = w->seh_abnormal;
+        int was = w->p->cur->seh_abnormal;
         put32(w, frame + 12, prev);
         if (!get32(w, e + 4)) {
             int ok;
-            w->seh_abnormal = 1;
+            w->p->cur->seh_abnormal = 1;
             ok = call_with_ebp(w, body, frame + 16, NULL);
-            w->seh_abnormal = was;
+            w->p->cur->seh_abnormal = was;
             if (!ok) { b32_cpu_request_exit(cpu_of(w), B32_EXIT_HOST); return 0; }
         }
         level = prev;
@@ -410,7 +410,7 @@ static void c_global_unwind2(b32_cpu *c, void *u)
 
 static void c_abnormal_termination(b32_cpu *c, void *u)
 {
-    c->r[B32_EAX] = (uint32_t)((b32_win32 *)u)->seh_abnormal;
+    c->r[B32_EAX] = (uint32_t)((b32_win32 *)u)->p->cur->seh_abnormal;
 }
 
 static const w32_raw k_raw[] = {

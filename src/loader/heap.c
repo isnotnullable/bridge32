@@ -274,12 +274,36 @@ void b32_heap_free_all(b32_process *p, unsigned heap_id)
 
 /* ---- public API -------------------------------------------------------------- */
 
-uint32_t b32_process_malloc(b32_process *p, uint32_t size) { return b32_heap_alloc(p, size, 0, 0); }
-uint32_t b32_process_calloc(b32_process *p, uint32_t size) { return b32_heap_alloc(p, size, 0, 1); }
-void b32_process_free(b32_process *p, uint32_t addr) { b32_heap_free(p, addr); }
+/* Each takes the calling thread's turn in a multithreaded process (thread.c). */
+uint32_t b32_process_malloc(b32_process *p, uint32_t size)
+{
+    uint32_t a;
+    b32_proc_enter(p);
+    a = b32_heap_alloc(p, size, 0, 0);
+    b32_proc_leave(p);
+    return a;
+}
+uint32_t b32_process_calloc(b32_process *p, uint32_t size)
+{
+    uint32_t a;
+    b32_proc_enter(p);
+    a = b32_heap_alloc(p, size, 0, 1);
+    b32_proc_leave(p);
+    return a;
+}
+void b32_process_free(b32_process *p, uint32_t addr)
+{
+    b32_proc_enter(p);
+    b32_heap_free(p, addr);
+    b32_proc_leave(p);
+}
 uint32_t b32_process_realloc(b32_process *p, uint32_t addr, uint32_t size)
 {
-    return b32_heap_realloc(p, addr, size, 0, 0);
+    uint32_t a;
+    b32_proc_enter(p);
+    a = b32_heap_realloc(p, addr, size, 0, 0);
+    b32_proc_leave(p);
+    return a;
 }
 
 uint32_t b32_process_strdup(b32_process *p, const char *s)
@@ -287,8 +311,10 @@ uint32_t b32_process_strdup(b32_process *p, const char *s)
     size_t n = strlen(s) + 1;
     uint32_t a;
     if (n > 0x7FFFFFFFu) return 0;
+    b32_proc_enter(p);
     a = b32_heap_alloc(p, (uint32_t)n, 0, 0);
-    if (a && b32_mem_write(p->mem, a, s, n) != B32_OK) { b32_heap_free(p, a); return 0; }
+    if (a && b32_mem_write(p->mem, a, s, n) != B32_OK) { b32_heap_free(p, a); a = 0; }
+    b32_proc_leave(p);
     return a;
 }
 

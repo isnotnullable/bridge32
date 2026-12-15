@@ -156,13 +156,23 @@ void w32_wr32(b32_win32 *w, uint32_t a, uint32_t v)
 
 void w32_set_last_error(b32_win32 *w, uint32_t e)
 {
-    b32_mem_write(w->p->mem, B32_TEB_ADDR + TEB_LAST_ERROR, &e, 4);
+    b32_mem_write(w->p->mem, w->p->cur->teb + TEB_LAST_ERROR, &e, 4);
+}
+
+/* errno, with _doserrno after it: the first thread's are in the CRT's data
+ * page, every other thread's in a block of its own, made on first use. */
+uint32_t w32_errno_addr(b32_win32 *w)
+{
+    b32_thread *t = w->p->cur;
+    if (t == &w->p->main_thread) return w->errno_addr;
+    if (!t->errno_addr) t->errno_addr = b32_heap_alloc(w->p, 8, 0, 1);
+    return t->errno_addr ? t->errno_addr : w->errno_addr;
 }
 
 void w32_set_errno(b32_win32 *w, int e)
 {
     uint32_t v = (uint32_t)e;
-    b32_mem_write(w->p->mem, w->errno_addr, &v, 4);
+    b32_mem_write(w->p->mem, w32_errno_addr(w), &v, 4);
 }
 
 /* ---- registration ------------------------------------------------------------------ */
@@ -458,6 +468,7 @@ void w32_handle_close(b32_win32 *w, uint32_t h)
 {
     w32_handle *e = w32_handle_get(w, h, H_FREE);
     if (!e) return;
+    if (e->type == H_THREAD) b32_proc_thread_unref(w->p, e->u.thread);
     if (e->type == H_FILE) w32_file_release(e->u.file);
     else if (e->type == H_FIND) w32_find_free(e->u.find);
     else if (e->type == H_HEAP) b32_heap_free_all(w->p, e->u.heap);
@@ -577,5 +588,6 @@ b32_status b32_process_add_win32(b32_process *p, const b32_win32_config *cfg)
     w32_kernel32_init(w);
     w32_misc_init(w);
     w32_seh_init(w);
+    w32_thread_init(w);
     return B32_OK;
 }

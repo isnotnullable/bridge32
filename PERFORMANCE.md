@@ -159,7 +159,7 @@ So the 32-bit x87 game code itself is 2x to 3x slower than the 64-bit build, bef
 The owner asked whether common C runtime routines (`memcpy`, `memset`, `strlen`, the math functions) could run as native host code. They already do. The built-in msvcrt implements them in C on the host (`src/win32`), so `memcpy` is the host's `memmove` and `sin` is the host's libm. The question became how much a call costs. Counting calls and cycles per built-in function on the benchmarks showed:
 
 * **zlib** makes almost no calls: 411 `memcpy` calls per compression run. The library does its own copying, so nothing here moves it.
-* **Lua** makes about 1.7 million calls per run. The busiest are `strcoll` (300,000), `memcpy` (130,000), `EnterCriticalSection`/`LeaveCriticalSection` (190,000 each, and both do nothing single-threaded), `strspn`, `strchr`, `strlen`, `realloc`, `memcmp` and `memset`. Together with the way each call is made, they took about 10% of the run.
+* **Lua** makes about 1.7 million calls per run. The busiest are `strcoll` (300,000), `memcpy` (130,000), `EnterCriticalSection`/`LeaveCriticalSection` (190,000 each, and both do nothing in a DLL that imports no function that makes threads), `strspn`, `strchr`, `strlen`, `realloc`, `memcmp` and `memset`. Together with the way each call is made, they took about 10% of the run.
 * **The game frame** calls `asin` and `atan2` once per entity, and the host's trace every fourth entity. MinGW's `atan2` is the guest's own `fpatan`, which still went through its handler.
 
 Changes:
