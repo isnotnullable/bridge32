@@ -321,7 +321,6 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     b32_exit_info saved_exit = c->exit;
     volatile uint64_t start = c->stats.instructions;
     b32_block *volatile prev = NULL;
-    const uint64_t limit = budget ? start + budget : ~(uint64_t)0;
 
     /* Runs nest: an HLE callback may call back into the guest. The outer
      * run's state is saved here and put back on the way out. */
@@ -371,7 +370,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
                 /* Host code runs this block and those it leads to, until
                  * it needs the loop again. */
                 const b32_insn *rest;
-                c->jit_limit = limit;
+                c->jit_limit = budget ? start + budget : ~(uint64_t)0;
                 rest = b32_jit_run(c, b);
                 c->cur = NULL;
                 prev = NULL;
