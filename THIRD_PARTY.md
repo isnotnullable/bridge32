@@ -4,7 +4,7 @@ bridge32 contains no third-party source code. This file lists every outside piec
 
 ## Shipped in the library
 
-Nothing. The library depends only on the C standard library (including libm, for the x87 transcendentals) and the host OS (`VirtualAlloc` on Windows, `mmap` elsewhere).
+Nothing. The library depends only on the C standard library (including libm, for the x87 transcendentals) and the host OS (`VirtualAlloc` on Windows, `mmap` elsewhere; on Windows the JIT also registers its code with `RtlAddFunctionTable`).
 
 ## Used to build or test (not shipped)
 
@@ -27,6 +27,8 @@ The instruction semantics are written from vendor documentation:
 * AMD64 Architecture Programmer's Manual, volumes 1-3
 
 The Windows layer (`src/win32`) is written from Microsoft's documentation of the kernel32 and C runtime functions it implements, including the msvcrt specifics it describes (text mode, `_snprintf` truncation, the `_controlfp` bits). Exception dispatch (`src/win32/seh.c`) follows Microsoft's documentation of `EXCEPTION_RECORD`, `CONTEXT`, `RaiseException` and `RtlUnwind`, and the published descriptions of the frame layout MSVC's `_except_handler3` uses.
+
+The JIT (`src/cpu/jit.c`) emits x86-64 code from the instruction encodings in the Intel SDM, volume 2, and follows Microsoft's x64 calling convention and unwind-data documentation (`UNWIND_INFO`, `RtlAddFunctionTable`). Its design is the project's own; no other emulator's or JIT's code was read for it.
 
 The PE loader is written from Microsoft's PE/COFF specification (the "PE Format" page of the Windows documentation). The few TEB and PEB fields it fills in (the `NT_TIB` header, the TLS array pointer and the image base) follow Microsoft's published documentation.
 
