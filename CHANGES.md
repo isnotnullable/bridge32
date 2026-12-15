@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Docs: Lua in the real-world suite; M5 complete in ROADMAP |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 6974aa1 | 2026-12-15 02:23 | isnotnullable (Opus 5.5) | Docs: Lua in the real-world suite; M5 complete in ROADMAP |
 | 767b25f | 2026-12-15 02:22 | isnotnullable (Opus 5.5) | Lua real-world check; fix the continue-execution test |
 | e44abb8 | 2026-12-15 02:16 | isnotnullable (Opus 5.5) | Docs: exceptions in README, ROADMAP and THIRD_PARTY |
 | 8bde6ab | 2026-12-15 02:16 | isnotnullable (Opus 5.5) | Structured exceptions and C++ throws |
