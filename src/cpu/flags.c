@@ -28,6 +28,7 @@ uint32_t b32_flags_status(const b32_cpu *c)
     uint32_t op = c->cc_op, kind, mask, sign, res, a, b, f = 0;
     if (op == B32_CC_EAGER) return c->eflags & B32_FLAGS_STATUS;
     kind = op & ~3u;
+    if (kind == B32_CC_HOST) return c->cc_res & B32_FLAGS_STATUS;
     mask = size_mask[op & 3];
     sign = size_sign[op & 3];
     res = c->cc_res & mask;
@@ -81,6 +82,7 @@ uint32_t b32_get_cf(const b32_cpu *c)
     uint32_t op = c->cc_op, mask, a, b, res;
     switch (op & ~3u) {
     case B32_CC_EAGER: return c->eflags & 1u;
+    case B32_CC_HOST:  return c->cc_res & 1u;
     case B32_CC_LOGIC: return 0;
     case B32_CC_INC:
     case B32_CC_DEC:   return c->cc_cf & 1u;

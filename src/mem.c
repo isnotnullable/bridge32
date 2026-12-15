@@ -310,7 +310,10 @@ void b32_wr_slow(b32_cpu *c, uint32_t a, uint32_t v, unsigned size)
     for (i = 0; i < size; i++) {
         uint32_t x = a + i;
         c->mbase[x] = (uint8_t)(v >> (8 * i));
-        if (c->pflags[x >> 12] & B32_PF_CODE) b32_mem_code_written(c->mem, x >> 12);
+        if (c->pflags[x >> 12] & B32_PF_CODE) {
+            b32_mem_code_written(c->mem, x >> 12);
+            c->jit_limit = 0;   /* translated code stops at the next block */
+        }
     }
 }
 

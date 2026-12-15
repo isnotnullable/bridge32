@@ -25,6 +25,12 @@ add_test(NAME insn_golden
 # the same vectors through the software float core only
 add_test(NAME insn_golden_soft
   COMMAND b32_insntest -soft ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
+# ... and as the first instruction of a block, through the run loop, both
+# interpreted and translated by the JIT
+add_test(NAME insn_golden_run
+  COMMAND b32_insntest -run ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
+add_test(NAME insn_golden_jit
+  COMMAND b32_insntest -jit ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
 
 # Loader test on real DLLs. They need a 32-bit Windows compiler, so they are
 # built separately from tests/dll; point BRIDGE32_TEST_DLL_DIR at the result.
