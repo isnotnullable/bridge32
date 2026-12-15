@@ -9,7 +9,7 @@
 
 #include "../b32_internal.h"
 
-/* Creates the JIT state for a CPU (c->jit and c->jit_tab). Returns 0, and
+/* Creates the JIT state for a CPU (c->jit). Returns 0, and
  * leaves the JIT off, when the host cannot run it. */
 int  b32_jit_create(b32_cpu *c);
 void b32_jit_destroy(b32_cpu *c);

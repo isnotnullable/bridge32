@@ -228,6 +228,46 @@ Same machine and method as part 5 (best of five, one core, 100 frames):
 
 Integer code, Lua and zlib are unchanged. What is left in the x87 loop, per iteration of about 25 guest instructions: six page checks of seven host instructions each, three block entries with an instruction-count check, the lazy-flag stores of each `cmp` that ends a block, and a `pushf` after `fcomi`.
 
+## Step 2, part 7: the glue between guest instructions (December 2026)
+
+After part 6 nearly every guest instruction already had its host instruction. The time went to what the translator put between them: a page check before each memory access, stores of the lazy flag state and its evaluation at each conditional jump, a count and a budget test at each block entry, a hash lookup in C between blocks, and loads and stores of guest `xmm` registers around each SSE instruction. This part (PR #21) removes those, one after the other. Figures are medians from `tools/perf_history.py`, one core, all commits interleaved in one session; the ratio is against the same 32-bit code run natively, with the time through bridge32 in brackets.
+
+| Workload | 32-bit native | Part 6 (`bb916ad`) | Memory view (`18005b7`) | Host flags, direct exits (`98ead21`) | Host `xmm` (`b494595`) | End of part 7 (`1583f57`) |
+|---|---:|---:|---:|---:|---:|---:|
+| Integer | 8.45 ms | 1.9x (16.4 ms) | 1.8x (15.3 ms) | 1.2x (10.0 ms) | 1.2x (10.0 ms) | **1.2x** (9.9 ms) |
+| Game frame, 16 entities, x87 | 2.54 µs | 2.7x (6.8 µs) | 2.3x (5.7 µs) | 2.1x (5.3 µs) | 2.1x (5.3 µs) | **2.1x** (5.2 µs) |
+| Game frame, 64 entities, x87 | 17.3 µs | 3.0x (51 µs) | 2.4x (42 µs) | 2.1x (36 µs) | 2.1x (36 µs) | **2.1x** (36 µs) |
+| Game frame, 256 entities, x87 | 174 µs | 3.4x (588 µs) | 2.6x (443 µs) | 2.0x (348 µs) | 2.0x (350 µs) | **2.0x** (346 µs) |
+| Game frame, 16 entities, SSE | 2.10 µs | 3.6x (7.6 µs) | 3.3x (6.9 µs) | 2.9x (6.2 µs) | 2.3x (4.8 µs) | **2.3x** (4.8 µs) |
+| Game frame, 64 entities, SSE | 12.7 µs | 4.7x (59 µs) | 3.8x (49 µs) | 3.1x (40 µs) | 2.1x (27 µs) | **2.1x** (26 µs) |
+| Game frame, 256 entities, SSE | 102 µs | 6.2x (629 µs) | 5.2x (528 µs) | 3.7x (374 µs) | 1.9x (195 µs) | **1.9x** (194 µs) |
+| Lua | 38.7 ms | 5.3x (204 ms) | 3.6x (138 ms) | 2.8x (107 ms) | 2.8x (107 ms) | **2.5x** (95 ms) |
+
+Against a 64-bit build of the same source (not the target; see the top of this file) the end state is 1.15x for integer code, 6.4x and 5.9x for the 16-entity frames, 4.4x and 2.4x for the 256-entity frames, 3.4x for Lua, 1.5x for zlib compressing and 1.3x decompressing (3.1x and 3.2x after part 6). zlib has no 32-bit native reference on this machine. A guest-to-host call went from 35 ns to 26 ns.
+
+These are figures from one Linux machine with a recent Intel CPU. The Windows measurement in the README (AMD Zen+, made after part 6) showed integer code and the SSE frame costing about twice as much there as here, and it has not been repeated with this code.
+
+What changed:
+
+* **Guest memory through a second mapping.** On Windows and Linux the guest's 4 GiB is one memory object mapped twice. The first view is the one the library has always used, with permissions in the flag bytes. The second, the guest view, gets the guest's permissions as host page protection, with pages that hold translated code read-only. Translated code addresses it directly and checks nothing. An access the guest may not make faults on the host; the handler (a vectored exception handler, or a `SIGSEGV`/`SIGBUS` handler that passes on faults that are not from translated code) looks the faulting host instruction up in a table and continues in that guest instruction's slow path, which runs the interpreter's handler and so raises the same precise guest fault or does the self-modifying-code bookkeeping. `BRIDGE32_FASTMEM=0` turns this off and translated code tests the flag bytes inline, as before. CI runs the tests both ways.
+* **The instruction count in a host register.** Blocks used to add to a counter in memory and compare it with the budget at every entry. Now a register holds the count and, in its low 16 bits, a countdown to the next budget check. Only backward jumps and indirect jumps take a step of the countdown, so straight-line code and forward jumps pay nothing. A consequence: `b32_cpu_run` with a budget can stop some instructions after it (the header says so).
+* **Guest flags in the host's flags.** The status flags stay in the host's flags from one guest instruction to the next, and across block boundaries. A `cmp` and a `jcc` are a `cmp` and a `jcc`, even when a `mov` sits between them or they are in different blocks. The lazy state is written (with `seto` and `lahf`) only before C code or a slow path may look, and the host's flags are rebuilt from the lazy state after a handler changed it. Everything the translator itself adds between guest instructions therefore has to leave the flags alone: it counts with `lea` and tests with `jrcxz`.
+* **Operands in place.** `add eax, [esi+8]` is one host `add` of the host register that holds `eax` and the operand's host address; `add [m], eax` is one host read-modify-write instruction. The same for `test`, `inc`, `dec`, `neg`, `not`, shifts, `imul`, `mul`, `setcc`, `cmov`, `movzx`, `movsx`, `xchg`, byte and 16-bit forms, and `ah`/`ch`/`dh`/`bh`. Before, operands were loaded into scratch registers and results stored back.
+* **Blocks jump to each other.** A jump or conditional jump with a known target is a host `jmp` or `jcc` straight to the target block's code; a stub finds or translates the target the first time and patches the jump. Returns and indirect jumps look the target up inline in a table in the code arena, and blocks whose slot is taken by another address go to a second table with a different hash. Leaving translated code for the C run loop is now rare: in the Lua benchmark about 3,500 times per run, from 43,500 with one table and from once per block before.
+* **Guest `xmm` registers in host `xmm` registers.** While translated code runs, the guest's `xmm0` to `xmm7` and MXCSR are the host's, so an SSE or SSE2 instruction is emitted as it is, with only the address of a memory operand changed. Alignment faults come from the host instruction itself. The state goes back to memory before C code that may look at it. On Windows the host's `xmm6` and `xmm7`, which the calling convention preserves, are saved and restored around this.
+* **More instructions inline:** `bt`/`bts`/`btr`/`btc` with a register or immediate bit number, `bsf`, `bsr`, `shld`, `shrd`, `xlat`, `lahf`, `sahf`, `cmc`, `clc`, `stc`, the `loop` family, `stmxcsr`, `movnti`.
+* **The call bridge.** Reading one argument returned a union by value, which the compiler stored and loaded again at a different size, a store-forwarding stall on every argument; it writes in place now, and plain 32-bit arguments and results take a short path. That was about a tenth of the Lua benchmark, which calls the C runtime 1.7 million times.
+
+How it was checked. `b32_jitdiff` was widened before each step, until deliberately broken versions of the new code paths (about forty, one at a time) were each caught: byte, 16-bit and high-byte forms, shifts, multiplies and divides, the `loop` family, calls, returns and indirect jumps, short backward loops, accesses that cross into a protected page, SSE and SSE2 (arithmetic, compares, conversions, shuffles, moves, misaligned operands, random MXCSR rounding and exception masks), and the instruction count. After every step 200,000 to 300,000 random programs gave no difference with the guest view, and 100,000 or more without it. The unit tests, golden vectors and real-world DLL checks pass in both modes on Linux (GCC, Clang, ASan and UBSan) and Windows (MSVC) in CI.
+
+What a translated loop looks like now, and what still separates it from the native one:
+
+* **One instruction per memory operand.** The guest address is computed into a 32-bit register first (`lea edx, [esi+8]`), then used as `[r13+rdx]`. That keeps the 4 GiB wrap-around exact. Using `[r13+rsi+8]` directly needs guard areas around the guest view and a fallback for address arithmetic that relies on wrapping (a negative index); that is the next step.
+* **Returns and indirect jumps.** Natively a `ret` is predicted by the CPU's return stack. Here it is a table lookup and an indirect jump, about six instructions, and the host's predictor sees one indirect jump per return site. A host `call`/`ret` pair cannot be used as long as translated code keeps the host stack pointer fixed (which Windows' unwind data and the fault handlers rely on).
+* **x87 state hand-over.** A call into the built-in C runtime that uses floats, or a handler call for an x87 instruction that is not inline, saves the host's x87 state into the guest's and loads it back. In the Lua benchmark that is about 100,000 hand-overs per run, roughly a tenth of its time.
+* **The C runtime and heap themselves.** About 40% of the Lua benchmark's emulated time is outside translated code: the call bridge, the built-in C runtime and the guest heap.
+* **The 16-entity frames** spend much of their time in `atan2`, `asin` and the call into the host, where the hand-over and bridge costs above apply; the larger frames, dominated by the scan loop, are at 1.9x to 2.1x.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
@@ -236,7 +276,9 @@ Integer code, Lua and zlib are unchanged. What is left in the x87 loop, per iter
    * **SSE inline: done** (see above).
    * **x87 inline: done** (see above).
    * **Calls into the C runtime, `mul`/`div`, transcendentals: done** (see above).
-   * **Less overhead per instruction.** Lazy-flag stores that a later instruction overwrites, x87 and MXCSR state checks once per block, and deferred `fip`/`fop` stores: **done** (see above). Next: one page check for several accesses off the same base register, keep guest `xmm` registers in host `xmm` registers, check the instruction count only on backward jumps and dynamic exits, continue a block across the not-taken side of a conditional jump, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
-   * **Benchmark against the same 32-bit code natively** in CI, so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
-   * An ARM64 backend would come later.
+   * **Less overhead per instruction: done** (parts 5 to 7 above): lazy-flag stores, state checks, then no memory checks, guest flags and `xmm` registers in the host's, operands in place and direct jumps between blocks.
+   * **Next, in this order:** memory operands addressed directly (no separate address instruction), a cheaper x87 state hand-over at calls into the C runtime and at handler calls, the remaining instructions that still call handlers in real code (`rep stos`, `fldcw`-style control changes, `ldmxcsr`), returns and indirect jumps, then a last pass over integer code.
+   * **Windows and older AMD CPUs.** Repeat the README's Windows measurement (AMD Zen+) with this code and treat its figures as part of the target; look at whatever is slow there that is not slow on the Intel machine.
+   * **Benchmark against the same 32-bit code natively** in CI: done for the kernels on Linux (the last step of the real-world job), so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
+   * An ARM64 backend comes after version 1.0 (see the roadmap). Until then ARM64 hosts interpret.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.

@@ -7,9 +7,20 @@
  * The host keeps every committed page readable and writable; guest
  * permissions live in one flag byte per 4 KiB page and are checked by the
  * access helpers in b32_internal.h. That keeps faults precise and portable
- * (no host signal handlers) and lets the host write into read-only guest
- * pages when it loads images.
+ * and lets the host write into read-only guest pages when it loads images.
+ *
+ * On Linux and Windows the same memory is also mapped a second time, the
+ * "guest view" (b32_mem.gbase), whose host page protection follows the
+ * guest's: no access where the guest may not read, read-only where it may
+ * not write or where translated code was built from the page. Translated
+ * code (cpu/jit.c) reaches guest memory through that view without any
+ * check and takes the host's fault instead. Everything else, C code
+ * included, keeps using the first view and the flag bytes. The environment
+ * variable BRIDGE32_FASTMEM=0 leaves the second view out.
  */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#  define _GNU_SOURCE   /* memfd_create, fallocate */
+#endif
 #include "b32_internal.h"
 
 #include <stdlib.h>
@@ -20,6 +31,10 @@
 #else
 #  include <sys/mman.h>
 #  include <unistd.h>
+#  if defined(__linux__)
+#    include <fcntl.h>
+#    include <sys/syscall.h>
+#  endif
 #endif
 
 #define B32_RESERVE_SIZE ((uint64_t)1 << 32)
@@ -78,28 +93,127 @@ static size_t host_page_size(void)
 #endif
 }
 
+/* ---- the two views ------------------------------------------------------- */
+
+/* Maps one shared memory object twice: m->base (always readable and
+ * writable where committed) and m->gbase (the guest view). Returns 0, with
+ * nothing mapped, when the host can't. */
+static int dual_open(b32_mem *m)
+{
+    const uint64_t size = B32_RESERVE_SIZE + B32_GUARD_SIZE;
+#if defined(_WIN32)
+    HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE | SEC_RESERVE,
+                                  (DWORD)(size >> 32), (DWORD)size, NULL);
+    void *a, *b;
+    if (!h) return 0;
+    a = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)size);
+    b = a ? MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)size) : NULL;
+    if (!a || !b) {
+        if (a) UnmapViewOfFile(a);
+        CloseHandle(h);
+        return 0;
+    }
+    m->base = (uint8_t *)a;
+    m->gbase = (uint8_t *)b;
+    m->hmap = h;
+    return 1;
+#elif defined(__linux__) && defined(SYS_memfd_create)
+    int fd = (int)syscall(SYS_memfd_create, "bridge32", 1u /* MFD_CLOEXEC */);
+    void *a, *b;
+    if (fd < 0) return 0;
+    if (ftruncate(fd, (off_t)size) != 0) { close(fd); return 0; }
+    a = mmap(NULL, (size_t)size, PROT_NONE, MAP_SHARED | MAP_NORESERVE, fd, 0);
+    b = a != MAP_FAILED ? mmap(NULL, (size_t)size, PROT_NONE, MAP_SHARED | MAP_NORESERVE, fd, 0) : MAP_FAILED;
+    if (a == MAP_FAILED || b == MAP_FAILED) {
+        if (a != MAP_FAILED) munmap(a, (size_t)size);
+        close(fd);
+        return 0;
+    }
+    m->base = (uint8_t *)a;
+    m->gbase = (uint8_t *)b;
+    m->fd = fd;
+    return 1;
+#else
+    (void)m; (void)size;
+    return 0;
+#endif
+}
+
+static void dual_close(b32_mem *m)
+{
+#if defined(_WIN32)
+    UnmapViewOfFile(m->gbase);
+    UnmapViewOfFile(m->base);
+    CloseHandle((HANDLE)m->hmap);
+#elif defined(__linux__)
+    munmap(m->gbase, (size_t)(B32_RESERVE_SIZE + B32_GUARD_SIZE));
+    munmap(m->base, (size_t)(B32_RESERVE_SIZE + B32_GUARD_SIZE));
+    close(m->fd);
+#else
+    (void)m;
+#endif
+}
+
+/* Host protection of n bytes of a view: 0 none, 1 read, 2 read and write.
+ * The pages are committed. */
+static void view_protect(uint8_t *p, size_t n, int acc)
+{
+#if defined(_WIN32)
+    DWORD old, pr = acc == 2 ? PAGE_READWRITE : acc == 1 ? PAGE_READONLY : PAGE_NOACCESS;
+    /* a view's pages are committed in the section; this view may not have
+     * touched them yet */
+    if (acc) VirtualAlloc(p, n, MEM_COMMIT, pr);
+    VirtualProtect(p, n, pr, &old);
+#else
+    mprotect(p, n, acc == 2 ? PROT_READ | PROT_WRITE : acc == 1 ? PROT_READ : PROT_NONE);
+#endif
+}
+
+static int guest_access(uint8_t f)
+{
+    if (!(f & B32_PF_R)) return 0;
+    return (f & (B32_PF_W | B32_PF_CODE)) == B32_PF_W ? 2 : 1;
+}
+
+/* Makes the guest view's protection of pages [p0, p0+n) follow their flags. */
+static void gview_sync(b32_mem *m, uint32_t p0, uint32_t n)
+{
+    uint32_t i = 0;
+    if (!m->gbase) return;
+    while (i < n) {
+        int acc = guest_access(m->pflags[p0 + i]);
+        uint32_t k = i + 1;
+        while (k < n && guest_access(m->pflags[p0 + k]) == acc) k++;
+        view_protect(m->gbase + ((uint64_t)(p0 + i) << 12), (size_t)(k - i) << 12, acc);
+        i = k;
+    }
+}
+
 /* ---- public API --------------------------------------------------------- */
 
 b32_mem *b32_mem_create(void)
 {
     b32_mem *m = (b32_mem *)calloc(1, sizeof *m);
+    const char *env = getenv("BRIDGE32_FASTMEM");
     if (!m) return NULL;
     m->pflags = (uint8_t *)calloc(B32_NUM_PAGES, 1);
-    m->base = (uint8_t *)host_reserve(B32_RESERVE_SIZE + B32_GUARD_SIZE);
+    m->host_page = host_page_size();
+    if (m->pflags && m->host_page == B32_PAGE_SIZE && !(env && env[0] == '0')) dual_open(m);
+    if (!m->gbase) m->base = (uint8_t *)host_reserve(B32_RESERVE_SIZE + B32_GUARD_SIZE);
     if (!m->pflags || !m->base) {
         if (m->base) host_release(m->base, B32_RESERVE_SIZE + B32_GUARD_SIZE);
         free(m->pflags);
         free(m);
         return NULL;
     }
-    m->host_page = host_page_size();
     return m;
 }
 
 void b32_mem_destroy(b32_mem *m)
 {
     if (!m) return;
-    host_release(m->base, B32_RESERVE_SIZE + B32_GUARD_SIZE);
+    if (m->gbase) dual_close(m);
+    else host_release(m->base, B32_RESERVE_SIZE + B32_GUARD_SIZE);
     free(m->pflags);
     free(m);
 }
@@ -134,10 +248,20 @@ b32_status b32_mem_map(b32_mem *m, uint32_t addr, uint32_t size, int prot)
     hs = addr & ~((uint64_t)m->host_page - 1);
     he = ((uint64_t)addr + size + m->host_page - 1) & ~((uint64_t)m->host_page - 1);
     if (!host_commit(m->base + hs, (size_t)(he - hs))) return B32_ERR_NOMEM;
+#if defined(_WIN32)
+    if (m->gbase) {
+        /* a section's pages cannot be decommitted (see b32_mem_unmap), so
+         * these may have been used before: they were zeroed then, and only
+         * their protection needs to come back */
+        DWORD old;
+        VirtualProtect(m->base + hs, (size_t)(he - hs), PAGE_READWRITE, &old);
+    }
+#endif
     /* Fresh pages must read as zero even when the host page was shared with
      * an earlier mapping. */
     if (m->host_page != B32_PAGE_SIZE) memset(m->base + addr, 0, size);
     for (i = 0; i < n; i++) m->pflags[p0 + i] = prot_to_pf(prot);
+    gview_sync(m, p0, n);
     return B32_OK;
 }
 
@@ -160,7 +284,18 @@ b32_status b32_mem_unmap(b32_mem *m, uint32_t addr, uint32_t size)
         if (m->pflags[p0 + i] & B32_PF_CODE) had_code = 1;
         m->pflags[p0 + i] = 0;
     }
-    if (m->host_page == B32_PAGE_SIZE) {
+    if (m->gbase) {
+        /* two views of one object: give the pages back to the object, and
+         * take the access away in both views */
+#if defined(_WIN32)
+        memset(m->base + addr, 0, size);     /* a section's pages stay committed */
+#else
+        if (fallocate(m->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)addr, (off_t)size) != 0)
+            memset(m->base + addr, 0, size);
+#endif
+        view_protect(m->base + addr, size, 0);
+        view_protect(m->gbase + addr, size, 0);
+    } else if (m->host_page == B32_PAGE_SIZE) {
         host_decommit(m->base + addr, size);
     } else {
         uint64_t hp = addr & ~((uint64_t)m->host_page - 1);
@@ -186,6 +321,7 @@ b32_status b32_mem_protect(b32_mem *m, uint32_t addr, uint32_t size, int prot)
         if (m->pflags[p0 + i] & B32_PF_CODE) had_code = 1;
         m->pflags[p0 + i] = prot_to_pf(prot);
     }
+    gview_sync(m, p0, n);
     if (had_code) m->code_gen++;
     return B32_OK;
 }
@@ -254,7 +390,15 @@ void *b32_mem_host_ptr(const b32_mem *m, uint32_t addr, size_t size)
 void b32_mem_code_written(b32_mem *m, uint32_t page)
 {
     m->pflags[page] &= (uint8_t)~B32_PF_CODE;
+    gview_sync(m, page, 1);
     m->code_gen++;
+}
+
+void b32_mem_code_built(b32_mem *m, uint32_t page)
+{
+    if (m->pflags[page] & B32_PF_CODE) return;
+    m->pflags[page] |= B32_PF_CODE;
+    gview_sync(m, page, 1);     /* the guest view: read-only from now on */
 }
 
 /* ---- slow paths for instruction accesses -------------------------------- */
@@ -312,7 +456,7 @@ void b32_wr_slow(b32_cpu *c, uint32_t a, uint32_t v, unsigned size)
         c->mbase[x] = (uint8_t)(v >> (8 * i));
         if (c->pflags[x >> 12] & B32_PF_CODE) {
             b32_mem_code_written(c->mem, x >> 12);
-            c->jit_limit = 0;   /* translated code stops at the next block */
+            c->jit_limit = 0;   /* translated code stops after this instruction */
         }
     }
 }

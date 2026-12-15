@@ -138,6 +138,7 @@ static int decode_two(fetch_t *f, b32_insn *o, const pfx_t *p)
 
     if (b32_simd_opcode(op)) {
         unsigned pfx = p->rep == 1 ? 3 : p->rep == 2 ? 2 : p->osz == 2 ? 1 : 0;
+        o->rep = (uint8_t)p->rep;                    /* the JIT emits the prefix again */
         if (op != 0x77) modrm(f, o, p);              /* emms has no ModRM */
         if (b32_simd_has_imm8(op)) o->imm = fb(f);
         return b32_simd_select(o, op, pfx);

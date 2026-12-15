@@ -5,6 +5,9 @@
  * from the real-world suite can be timed too.
  *
  * Usage: b32_bench BENCH-DLL [--zlib ZLIB-DLL] [--lua LUA-DLL] [--quick] [--soft-fp] [--no-jit]
+ *                  [--only TEXT] [--reps N]
+ * --only: just the workloads whose name contains TEXT ("integer", "x87", "256 ents", "Lua").
+ * --reps: runs per timing (default 3; the best one counts).
  * --soft-fp: the software float core only, as on hosts without x86 SSE/x87.
  * --no-jit: the interpreter only, as on hosts without the JIT.
  * Exits 77 (skipped) when no DLL is given.
@@ -55,7 +58,9 @@ static double now_s(void)
 #include "lualib.h"
 #endif
 
-static int quick, soft, nojit, failures;
+static int quick, soft, nojit, failures, reps = 3;
+static const char *only;   /* --only: run the workloads whose name contains this */
+static int want(const char *name) { return !only || strstr(name, only) != NULL; }
 static b32_process *P;
 
 static void *read_file(const char *path, size_t *n)
@@ -149,7 +154,7 @@ static void report(const char *name, const char *unit, double units, timing t, i
 }
 
 #define BEST(var, expr) do { int rep_; double t0_, d_; var = 1e30; \
-    for (rep_ = 0; rep_ < (quick ? 1 : 3); rep_++) { t0_ = now_s(); expr; d_ = now_s() - t0_; if (d_ < var) var = d_; } } while (0)
+    for (rep_ = 0; rep_ < reps; rep_++) { t0_ = now_s(); expr; d_ = now_s() - t0_; if (d_ < var) var = d_; } } while (0)
 
 /* ---- the kernels ------------------------------------------------------------------- */
 
@@ -206,27 +211,33 @@ static void bench_kernels(const char *dll)
     unsigned ci;
 
     /* integer */
-    BEST(t.native_s, rn = bk_int(rounds));
-    a[0].u = rounds;
-    i0 = guest_insns(P);
-    BEST(t.emu_s, re = gcall(P, f_int, "u(u)", a).u);
-    t.insns = (guest_insns(P) - i0) / (quick ? 1 : 3);
-    report("integer (crc, sort, hash)", NULL, 0, t, rn == re);
+    if (want("integer (crc, sort, hash)")) {
+        BEST(t.native_s, rn = bk_int(rounds));
+        a[0].u = rounds;
+        i0 = guest_insns(P);
+        BEST(t.emu_s, re = gcall(P, f_int, "u(u)", a).u);
+        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        report("integer (crc, sort, hash)", NULL, 0, t, rn == re);
+    }
 
     /* host-to-guest calls */
-    BEST(t.native_s, for (i = 0, sum_n = 0; i < calls; i++) sum_n += bk_empty(i));
-    i0 = guest_insns(P);
-    BEST(t.emu_s, for (i = 0, sum_e = 0; i < calls; i++) { a[0].i = i; sum_e += gcall(P, f_empty, "i(i)", a).i; });
-    t.insns = (guest_insns(P) - i0) / (quick ? 1 : 3);
-    report("host-to-guest calls", "call", calls, t, sum_n == sum_e);
+    if (want("host-to-guest calls")) {
+        BEST(t.native_s, for (i = 0, sum_n = 0; i < calls; i++) sum_n += bk_empty(i));
+        i0 = guest_insns(P);
+        BEST(t.emu_s, for (i = 0, sum_e = 0; i < calls; i++) { a[0].i = i; sum_e += gcall(P, f_empty, "i(i)", a).i; });
+        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        report("host-to-guest calls", "call", calls, t, sum_n == sum_e);
+    }
 
     /* guest-to-host calls */
-    BEST(t.native_s, sum_n = bk_callbacks(native_cb, calls));
-    a[0].u = cb; a[1].i = calls;
-    i0 = guest_insns(P);
-    BEST(t.emu_s, sum_e = gcall(P, f_cb, "i(pi)", a).i);
-    t.insns = (guest_insns(P) - i0) / (quick ? 1 : 3);
-    report("guest-to-host calls", "call", calls, t, sum_n == sum_e);
+    if (want("guest-to-host calls")) {
+        BEST(t.native_s, sum_n = bk_callbacks(native_cb, calls));
+        a[0].u = cb; a[1].i = calls;
+        i0 = guest_insns(P);
+        BEST(t.emu_s, sum_e = gcall(P, f_cb, "i(pi)", a).i);
+        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        report("guest-to-host calls", "call", calls, t, sum_n == sum_e);
+    }
 
     /* game-like frames */
     for (ci = 0; ci < sizeof counts / sizeof counts[0]; ci++) {
@@ -237,6 +248,8 @@ static void bench_kernels(const char *dll)
             char name[64];
             float rn_f = 0, re_f = 0;
             uint32_t fn = v ? f_sse : f_x87;
+            snprintf(name, sizeof name, "game frame, %d ents, %s", n, v ? "SSE" : "x87");
+            if (!want(name)) continue;
             BEST(t.native_s, { init_ents(ents, n); rn_f = (v ? bk_frame_sse : bk_frame_x87)(ents, n, frames, native_trace); });
             i0 = guest_insns(P);
             BEST(t.emu_s, {
@@ -245,8 +258,7 @@ static void bench_kernels(const char *dll)
                 a[0].u = g; a[1].i = n; a[2].i = frames; a[3].u = tr;
                 re_f = gcall(P, fn, "f(piip)", a).f;
             });
-            t.insns = (guest_insns(P) - i0) / (quick ? 1 : 3);
-            snprintf(name, sizeof name, "game frame, %d ents, %s", n, v ? "SSE" : "x87");
+            t.insns = (guest_insns(P) - i0) / (unsigned)reps;
             /* x87 code keeps more precision than the host's SSE */
             report(name, "frame", frames, t, fabs(rn_f - re_f) <= 1e-3 * fabs(rn_f) + 1e-3);
         }
@@ -287,7 +299,7 @@ static void bench_zlib(const char *dll)
             a[0].u = gout; a[1].u = glen; a[2].u = gin; a[3].u = n; a[4].i = 6;
             gcall(P, f_c, "i(pppui)", a);
         });
-        t.insns = (guest_insns(P) - i0) / (quick ? 1 : 3);
+        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
         b32_mem_read(b32_process_mem(P), glen, &clen_e, 4);
         report("zlib compress (level 6)", "MB", n / 1048576.0, t, clen_e == cl);
         BEST(t.native_s, { bl = n; uncompress(back, &bl, out, cl); });
@@ -297,7 +309,7 @@ static void bench_zlib(const char *dll)
             a[0].u = gback; a[1].u = glen; a[2].u = gout; a[3].u = clen_e;
             gcall(P, f_u, "i(pppu)", a);
         });
-        t.insns = (guest_insns(P) - i0) / (quick ? 1 : 3);
+        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
         b32_mem_read(b32_process_mem(P), gback, back, n);
         report("zlib uncompress", "MB", n / 1048576.0, t, bl == n && !memcmp(back, in, n));
     }
@@ -361,7 +373,7 @@ static void bench_lua(const char *dll)
         a[0].u = L; a[1].i = 0;
         gcall(P, f_settop, "v(pi)", a);
     });
-    t.insns = (guest_insns(P) - i0) / (quick ? 1 : 3);
+    t.insns = (guest_insns(P) - i0) / (unsigned)reps;
 #ifdef B32_HAVE_NATIVE_LUA
     report("Lua (fib, strings, sort, math)", NULL, 0, t, !strcmp(got, want));
 #else
@@ -381,13 +393,17 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--quick")) quick = 1;
         else if (!strcmp(argv[i], "--soft-fp")) soft = 1;
         else if (!strcmp(argv[i], "--no-jit")) nojit = 1;
+        else if (!strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
+        else if (!strcmp(argv[i], "--reps") && i + 1 < argc) reps = atoi(argv[++i]);
     }
+    if (quick) reps = 1;
+    if (reps < 1) reps = 1;
     P = new_process();
     if (soft) b32_cpu_set_soft_fp(b32_process_cpu(P), 1);
     printf("JIT: %s\n", b32_cpu_set_jit(b32_process_cpu(P), !nojit) ? "on" : "off");
     bench_kernels(argv[1]);
-    if (zlib && *zlib) bench_zlib(zlib);
-    if (lua && *lua) bench_lua(lua);
+    if (zlib && *zlib && want("zlib")) bench_zlib(zlib);
+    if (lua && *lua && want("Lua")) bench_lua(lua);
     b32_process_destroy(P);
     if (failures) printf("%d benchmarks gave different results\n", failures);
     return failures ? 1 : 0;
