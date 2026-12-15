@@ -215,6 +215,13 @@ B32_API b32_fp_model b32_cpu_get_fp_model(const b32_cpu *cpu);
  * not depend on the host). Returns 1 when the host paths exist. */
 B32_API int b32_cpu_set_soft_fp(b32_cpu *cpu, int soft);
 
+/* On x86-64 hosts (Windows, Linux, macOS) guest code is translated to host
+ * code by a JIT; elsewhere it is interpreted. enable = 0 makes this CPU use
+ * the interpreter only (for testing, or to compare). Returns 1 when the JIT
+ * is in use after the call. The JIT is on by default where it exists,
+ * unless the environment variable BRIDGE32_JIT is set to 0. */
+B32_API int b32_cpu_set_jit(b32_cpu *cpu, int enable);
+
 /* Runs until an exit. `budget` caps the instructions executed (0 means no
  * cap); the cap is checked between translated blocks, so a run may retire a
  * few more instructions than asked. Faults leave eip at the faulting
@@ -237,6 +244,7 @@ typedef struct b32_cpu_stats {
     uint64_t blocks_built;  /* blocks decoded                        */
     uint64_t block_hits;    /* block lookups that found a block      */
     uint64_t flushes;       /* translation cache flushes             */
+    uint64_t blocks_jitted; /* blocks translated to host code        */
 } b32_cpu_stats;
 
 B32_API void b32_cpu_get_stats(const b32_cpu *cpu, b32_cpu_stats *out);
