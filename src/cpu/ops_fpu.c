@@ -1371,6 +1371,8 @@ unsigned b32_x87_jit_class(const b32_insn *in)
     if (f == x_fldcw) return B32_X87J_CTRL | B32_X87J_FLDCW | B32_X87J_RD | 2u << 8;
     if (f == x_fnstcw || f == x_fnstsw) return B32_X87J_CTRL | B32_X87J_WR | 2u << 8;
     if (f == x_fnstsw_ax) return B32_X87J_CTRL | B32_X87J_SWAX;
+    if (f == x_env && in->osz != 2 && in->op == 0) return B32_X87J_CTRL | B32_X87J_STENV | B32_X87J_WR | 28u << 8;
+    if (f == x_env && in->osz != 2 && in->op == 1) return B32_X87J_CTRL | B32_X87J_LDENV | B32_X87J_RD | 28u << 8;
     return 0;
 }
 
