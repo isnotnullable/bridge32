@@ -41,11 +41,11 @@ static b32_cpu *cpu_of(b32_win32 *w) { return w->p->cpu; }
 static uint32_t teb32(b32_win32 *w, uint32_t off)
 {
     uint32_t v = 0;
-    b32_mem_read(w->p->mem, w->p->cur->teb + off, &v, 4);
+    b32_mem_read(w->p->mem, w->p->teb + off, &v, 4);
     return v;
 }
 
-static void teb_set(b32_win32 *w, uint32_t off, uint32_t v) { b32_mem_write(w->p->mem, w->p->cur->teb + off, &v, 4); }
+static void teb_set(b32_win32 *w, uint32_t off, uint32_t v) { b32_mem_write(w->p->mem, w->p->teb + off, &v, 4); }
 
 /* ---- errors and the process --------------------------------------------------- */
 

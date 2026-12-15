@@ -82,6 +82,7 @@ static void switch_to(b32_process *p, b32_thread *t)
 {
     p->cur = t;
     p->cpu = t->cpu;
+    p->teb = t->teb;
 }
 
 /* with s->m held */
@@ -457,6 +458,7 @@ b32_status b32_process_thread_attach(b32_process *p)
         return B32_ERR_NOMEM;
     }
     p->cpu = t->cpu;
+    p->teb = t->teb;
     t->kind = 2;
     t->state = B32_THREAD_RUNNING;
     t->refs = 1;
