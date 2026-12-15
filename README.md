@@ -77,6 +77,8 @@ On Linux or macOS, leave out `-A x64` and `--config` / `-C`.
 
 `tests/insn` holds a differential test harness. `b32_refgen` is a 32-bit program that generates random single-instruction cases and runs each one on the real CPU. It sets the trap flag right in front of the instruction and records the full register, flag and memory state the trap handler sees, and for x87 and SSE cases the whole `fxsave` image as well. `b32_insntest` replays the recorded cases through the emulator and compares the results. Flags and x87 condition codes that the Intel and AMD manuals leave undefined are excluded case by case, and the transcendental x87 results are compared to about 50 bits.
 
+Those cases check each instruction on its own. `tests/jitdiff` checks what the JIT does across instructions. `b32_jitdiff` generates random programs of up to 40 instructions, with conditional jumps, flag reads, memory accesses and loads that fault mid-block. It runs each program through the interpreter and through the JIT, and the two must end in the same state.
+
 ```powershell
 # 32-bit reference generator (runs on any x64 Windows)
 cmake -S . -B build32 -A Win32 -DBRIDGE32_REFGEN_ONLY=ON
