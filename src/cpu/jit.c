@@ -19,12 +19,20 @@
  *     r12 the page flags, r13 the host address of guest address 0; rax rcx
  *     rdx and rbp are scratch. Guest registers are written back to the
  *     b32_cpu before every call into C and loaded again after it.
- *   - Memory accesses test the page flags inline, as the interpreter's fast
- *     path does. When the test fails, the whole instruction runs through
- *     its handler instead, which does the access, raises the fault or does
+ *   - Memory accesses go through the guest view of guest memory (mem.c),
+ *     whose host page protection follows the guest's, with no check at all.
+ *     An access the guest may not make (or a write to a page translated
+ *     code came from) faults on the host; the fault handler below finds the
+ *     faulting host instruction in the trap table and continues at the
+ *     slow path of its guest instruction. There the whole instruction runs
+ *     through its handler, which does the access, raises the fault or does
  *     the self-modifying-code bookkeeping exactly as the interpreter would.
- *     Translated code changes nothing before its tests pass, so faults stay
- *     precise.
+ *     Translated code changes no guest state before the last access of an
+ *     instruction that can fault, so faults stay precise.
+ *   - Where there is no guest view (other hosts, BRIDGE32_FASTMEM=0),
+ *     translated code tests the page flags inline before each access, as
+ *     the interpreter's fast path does, and takes the same slow path when
+ *     the test fails.
  *   - Flags stay lazy in the b32_cpu (cc_op and the rest), so handlers and
  *     translated code mix freely. The translator also tracks whether the
  *     host's own flags equal the guest's at each point: cmp + jcc becomes
@@ -38,6 +46,9 @@
  *     run (int, hlt, faults decoded as instructions) are left to the run
  *     loop, which executes them with the interpreter after the host code.
  */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#  define _GNU_SOURCE   /* REG_RIP */
+#endif
 #include "jit.h"
 #include "ops.h"
 #include "simd.h"
@@ -62,6 +73,16 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b) { (void)c; (void)b; return
 #  undef grp3   /* dlgs.h names dialog controls grp1..grp4 */
 #else
 #  include <sys/mman.h>
+#  if defined(__linux__)
+#    include <signal.h>
+#    include <ucontext.h>
+#  endif
+#endif
+/* host faults in translated code can be caught and continued */
+#if defined(_WIN32) || defined(__linux__)
+#  define B32_JIT_TRAPS 1
+#else
+#  define B32_JIT_TRAPS 0
 #endif
 #if defined(_MSC_VER)
 #  include <intrin.h>
@@ -94,6 +115,7 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 #define MAXF 2048
 #define MAXS 512
 #define MAXI 72          /* records per block: B32_BLOCK_MAX and the goto */
+#define MAXT 512         /* trap sites per block */
 enum { EV_W = 1, EV_O = 2 };
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
@@ -117,6 +139,13 @@ typedef struct jc {
     int term;             /* it ends the block */
     int slow;             /* its slow-path stub, or -1 */
     int nlab, nfix, nstub;
+    /* Fast memory: accesses go unchecked through the guest view (r13) and
+     * every host instruction that makes one is a trap site, whose fault
+     * continues at its record's slow path. istart: where the instruction
+     * being emitted starts when it has a prefix; notrap: its accesses are
+     * checked by other means. */
+    int fast, istart, notrap, nsite;
+    struct { int at, lab; } site[MAXT];
     /* Known at this point in the block: the host's x87 holds the guest's
      * (x87k) and the host's MXCSR the guest's (mxk). fpend is the last x87
      * record whose fip and fop are not yet stored, or -1. */
@@ -134,9 +163,15 @@ typedef struct jc {
     stub st[MAXS];
 } jc;
 
+typedef struct { uint32_t pc, to; } trap_ent;   /* arena offsets */
+
 struct b32_jit {
     uint8_t *mem;
     size_t used, base_used;
+    int fast;             /* guest memory through the guest view, unchecked */
+    int slot;             /* in the fault handler's list of arenas, or -1 */
+    trap_ent *trap;       /* by pc, ascending */
+    size_t ntrap, captrap;
     uint8_t *enter, *exit, *exit_eip, *dispatch, *link, *call_fn, *mat_dyn, *mx_load, *x87_load;
     jc *scratch;
 #if defined(_WIN32)
@@ -209,9 +244,14 @@ static void modrm_mem(jc *j, int reg, const mop *m)
  * ModRM [SIB] [disp]. osz is the operand size: 1, 2, 4 or 8. The r/m
  * operand is register rmr when m is NULL. Byte registers 4..7 mean
  * spl..dil (REX) unless F_NOREX asks for ah..bh. */
+static void trap_site(jc *j, int at);
+
 static void O(jc *j, int osz, unsigned opc, int nop, int reg, int rmr, const mop *m, int fl)
 {
     unsigned rex = 0;
+    int at = j->istart >= 0 ? j->istart : pos(j);
+    j->istart = -1;
+    if (m && m->index == R13 && j->fast && !j->notrap) trap_site(j, at);
     if (osz == 2) eb(j, 0x66);
     if (osz == 8) rex |= 0x48;
     if (reg & 8) rex |= 0x44;
@@ -524,17 +564,58 @@ static int slow_label(jc *j)
 
 enum { GR, GW, GRW };
 
-/* The interpreter's fast-path test for an access of n bytes at the guest
- * address in host register a; jumps to the slow path when it fails. Uses
- * rax and the host flags. */
+/* A host instruction at `at` reads or writes guest memory through the
+ * guest view: a fault there continues at this record's slow path. */
+static void trap_site(jc *j, int at)
+{
+    int slow = slow_label(j);
+    if (j->nsite >= MAXT) { j->toomany = 1; return; }
+    j->site[j->nsite].at = at;
+    j->site[j->nsite].lab = slow;
+    j->nsite++;
+}
+
+/* Announces an access of n bytes at the guest address in host register a.
+ *
+ * With fast memory this emits nothing: the access itself is the test (see
+ * trap_site). The caller must then make every such access of the record
+ * before it changes any guest state. A misaligned 16-byte SSE operand that
+ * must be aligned (which the host also requires) still takes the slow path
+ * through a test here.
+ *
+ * Otherwise it is the interpreter's fast-path test, which jumps to the
+ * slow path when it fails. Uses rax and the host flags. */
 static void guard_x(jc *j, int a, int n, int mode, int aligned);
 static void guard(jc *j, int a, int n, int mode) { guard_x(j, a, n, mode, 0); }
 
-/* aligned: a misaligned access takes the slow path (16-byte SSE operands
- * that must be aligned, which the host also requires) */
+/* For records that change guest state before their access: makes sure now
+ * that the access will not fault. With fast memory it touches the first
+ * and last byte (a write puts back what it read); uses rax, not the flags. */
+static void guard_now(jc *j, int a, int n, int mode)
+{
+    int k;
+    if (!j->fast) { guard_x(j, a, n, mode, 0); return; }
+    slow_label(j);
+    for (k = 0; k < 2; k++) {
+        mop m = MX(a, R13, 0, k ? n - 1 : 0);
+        if (k && n == 1) break;
+        O(j, 4, 0x0FB6, 2, RAX, -1, &m, 0);                    /* movzx eax, byte [m] */
+        if (mode != GR) O(j, 1, 0x88, 1, RAX, -1, &m, F_BR);   /* mov [m], al */
+    }
+}
+
 static void guard_x(jc *j, int a, int n, int mode, int aligned)
 {
     int slow = slow_label(j);
+    if (j->fast) {
+        if (aligned) {
+            O(j, 1, 0xF6, 1, 0, a, NULL, F_BM);  /* test a-low, n-1 */
+            eb(j, (unsigned)(n - 1));
+            jcc_l(j, 5, slow);
+            clobber(j);
+        }
+        return;
+    }
     mov_rr(j, 4, RAX, a);
     shift_ri(j, 4, 5, RAX, 12);
     if (mode == GR) {
@@ -605,6 +686,14 @@ static void st_opd(jc *j, opd o, int t, unsigned sz, int tmp)
     else st_mem(j, t, sz, RDX);
 }
 
+/* A read-modify-write of the memory operand, whose old value is in rax:
+ * with fast memory, a store of that value finds out now whether the
+ * record's store can fault, before any flag state changes. */
+static void rmw_probe(jc *j, opd d, unsigned sz)
+{
+    if (j->fast && d.k == K_MEM) st_mem(j, RAX, sz, RDX);
+}
+
 static unsigned alu_kind(unsigned aop)
 {
     switch (aop) {
@@ -637,6 +726,7 @@ static void emit_alu(jc *j, unsigned aop, unsigned sz, opd d, opd s)
         return;
     }
     ld_opd(j, RAX, d, sz);
+    if (aop != 7) rmw_probe(j, d, sz);
     if (s.k != K_IMM) ld_opd(j, RCX, s, sz);
     if (arith && !elide(j)) {
         mov_mr(j, 4, CPU(OFF(cc_a)), RAX);
@@ -693,6 +783,7 @@ static void emit_negnot(jc *j, int neg, unsigned sz, opd d)
     int osz = SZB(sz);
     if (!neg && sz == 2 && d.k == K_REG) { unary_r(j, 4, 2, G[d.r]); return; }
     ld_opd(j, RAX, d, sz);
+    rmw_probe(j, d, sz);
     if (neg) {
         if (!elide(j)) {
             mov_mi(j, 4, CPU(OFF(cc_a)), 0);
@@ -715,6 +806,7 @@ static void emit_shift(jc *j, const b32_insn *in, unsigned sz, opd d)
     /* a zero count keeps all flags, and rotates keep SF ZF AF PF */
     if (in->imm2 || kind < 2) need_flags(j, 1, 1);
     ld_opd(j, RAX, d, sz);
+    rmw_probe(j, d, sz);
     if (in->imm2) { mov_rr(j, 4, RCX, G[B32_ECX]); shift_rcl(j, osz, kind, RAX); }
     else shift_ri(j, osz, kind, RAX, cnt);
     cc_store_host(j);
@@ -815,6 +907,7 @@ static void push_addr(jc *j)
 /* [pfx] 0F op with an xmm (or GPR) reg field; w: REX.W */
 static void sse(jc *j, unsigned pfx, unsigned op, int reg, int rmr, const mop *m, int w)
 {
+    j->istart = pos(j);
     if (pfx) eb(j, pfx);
     O(j, w ? 8 : 4, 0x0F00u | op, 2, reg, rmr, m, 0);
 }
@@ -1030,14 +1123,7 @@ static int emit_x87(jc *j, const b32_insn *in)
         guard(j, RDX, (int)n, (k & B32_X87J_WR) ? GW : GR);
     }
     if (in->opcode == 0x9B) return 1;      /* fwait: nothing can be pending */
-    if (!(k & B32_X87J_CTRL)) {
-        j->fpend = j->cur;                 /* fip and fop: see flush_fip */
-        if (in->mem) {
-            uint32_t base = j->c->seg_base[in->seg];
-            if (base) { lea(j, 4, RAX, M(RDX, -(int32_t)base)); mov_mr(j, 4, CPU(O_FPU(fdp)), RAX); }
-            else mov_mr(j, 4, CPU(O_FPU(fdp)), RDX);
-        }
-    }
+    if (!(k & B32_X87J_CTRL)) j->fpend = j->cur;   /* fip and fop: see flush_fip */
     if (k & B32_X87J_FLDCW) {
         /* a control word that unmasks an exception is the handler's */
         movzx_rm(j, RAX, GMEM(RDX), 2);
@@ -1049,9 +1135,23 @@ static int emit_x87(jc *j, const b32_insn *in)
     if (k & B32_X87J_FCMOV) need_cc(j, in->op);
     if (in->mem) { mop m = GMEM(RDX); O(j, 4, 0xD8u | x, 1, (int)(mrm >> 3) & 7, -1, &m, 0); }
     else { eb(j, 0xD8u | x); eb(j, mrm); }
+    if (in->mem && !(k & B32_X87J_CTRL)) {
+        /* fdp, after the access: a fault must find the old one */
+        uint32_t base = j->c->seg_base[in->seg];
+        if (base) { lea(j, 4, RAX, M(RDX, -(int32_t)base)); mov_mr(j, 4, CPU(O_FPU(fdp)), RAX); }
+        else mov_mr(j, 4, CPU(O_FPU(fdp)), RDX);
+    }
     if (k & B32_X87J_FCOMI) cc_store_host(j);
     if (k & B32_X87J_SWAX) mov_rr(j, 2, G[B32_EAX], RAX);
     return 1;
+}
+
+/* The guard for an ALU record's memory operand at edx. adc and sbb save
+ * the carry before they read it, so their access is checked first. */
+static void galu(jc *j, unsigned aop, int n, int mode)
+{
+    if (aop == 2 || aop == 3) guard_now(j, RDX, n, mode);
+    else guard(j, RDX, n, mode);
 }
 
 /* Translates one non-terminating record. Returns 0, having emitted
@@ -1109,11 +1209,11 @@ static int emit_insn(jc *j, const b32_insn *in)
         s = (f & 1) ? v : 0;
         if (f < 2) {
             if (in->fn != T->alu_rm_r[aop][s][m]) return 0;
-            if (m) { if (!ea(j, in)) return 0; guard(j, RDX, SZB(s), aop == 7 ? GR : GRW); }
+            if (m) { if (!ea(j, in)) return 0; galu(j, aop, SZB(s), aop == 7 ? GR : GRW); }
             emit_alu(j, aop, s, rm, o_reg(in->reg));
         } else if (f < 4) {
             if (in->fn != T->alu_r_rm[aop][s][m]) return 0;
-            if (m) { if (!ea(j, in)) return 0; guard(j, RDX, SZB(s), GR); }
+            if (m) { if (!ea(j, in)) return 0; galu(j, aop, SZB(s), GR); }
             emit_alu(j, aop, s, o_reg(in->reg), rm);
         } else {
             if (in->fn != T->alu_rm_i[aop][s][0]) return 0;
@@ -1126,7 +1226,7 @@ static int emit_insn(jc *j, const b32_insn *in)
     case 0x80: case 0x81: case 0x82: case 0x83:
         s = op == 0x80 || op == 0x82 ? 0 : v;
         if (in->fn != T->alu_rm_i[in->reg][s][m]) return 0;
-        if (m) { if (!ea(j, in)) return 0; guard(j, RDX, SZB(s), in->reg == 7 ? GR : GRW); }
+        if (m) { if (!ea(j, in)) return 0; galu(j, in->reg, SZB(s), in->reg == 7 ? GR : GRW); }
         emit_alu(j, in->reg, s, rm, o_imm(in->imm));
         return 1;
     case 0x84: case 0x85:
@@ -1163,7 +1263,8 @@ static int emit_insn(jc *j, const b32_insn *in)
         s = op & 1 ? v : 0;
         if (in->reg < 2) {
             if (in->fn != (in->reg ? T->dec_rm : T->inc_rm)[s][m]) return 0;
-            if (m) { if (!ea(j, in)) return 0; guard(j, RDX, SZB(s), GRW); }
+            /* emit_incdec saves CF before it reads the operand */
+            if (m) { if (!ea(j, in)) return 0; guard_now(j, RDX, SZB(s), GRW); }
             emit_incdec(j, in->reg, s, rm);
             return 1;
         }
@@ -1379,7 +1480,9 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         O(j, 1, 0xF6, 1, 0, RSI, NULL, F_BM);                     /* test sil, 3 */
         eb(j, 3);
         jcc_l(j, 5, dyn);
+        j->notrap = 1;                                            /* tested just above */
         mov_rm(j, 4, RAX, GMEM(RSI));
+        j->notrap = 0;
         lea(j, 4, RSI, M(RSI, 4 + ret_n));
         alu_mi(j, 8, 0, CPU(O_ICOUNT), 1);                        /* the ret */
         exit_dyn(j);
@@ -1479,6 +1582,7 @@ static void emit_term(jc *j, const b32_insn *in)
 
 /* ---- block translation --------------------------------------------------- */
 
+
 static void call_handler(jc *j, int i)
 {
     ev(j, EV_O);
@@ -1568,6 +1672,10 @@ static void emit_body(jc *j, uint32_t jn)
     j->hf_cf = j->hf_rest = 0;
     j->sk = -1;
     j->nlab = j->nfix = j->nstub = 0;
+    j->nsite = 0;
+    j->istart = -1;
+    j->notrap = 0;
+    j->fast = j->J->fast;
     j->cur = -1;
     j->x87k = j->mxk = 0;
     j->fpend = -1;
@@ -1651,6 +1759,24 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         if (to < 0) return 0;
         memcpy(j->start + at, &rel, 4);
     }
+    if (j->nsite) {
+        /* blocks are laid out in arena order, so the table stays sorted */
+        uint32_t off = (uint32_t)(j->start - J->mem);
+        if (J->ntrap + (size_t)j->nsite > J->captrap) {
+            size_t cap = J->captrap ? J->captrap * 2 : 4096;
+            trap_ent *t;
+            while (cap < J->ntrap + (size_t)j->nsite) cap *= 2;
+            t = (trap_ent *)realloc(J->trap, cap * sizeof *t);
+            if (!t) return 0;
+            J->trap = t;
+            J->captrap = cap;
+        }
+        for (k = 0; k < j->nsite; k++) {
+            J->trap[J->ntrap].pc = off + (uint32_t)j->site[k].at;
+            J->trap[J->ntrap].to = off + (uint32_t)j->lab[j->site[k].lab];
+            J->ntrap++;
+        }
+    }
     b->jit = j->start;
     J->used = ((size_t)(j->p - J->mem) + 15) & ~(size_t)15;
     c->stats.blocks_jitted++;
@@ -1713,7 +1839,7 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_rr(j, 8, RBX, ARG1);
     mov_rr(j, 8, RAX, ARG2);
     mov_rm(j, 8, R12, CPU(OFF(pflags)));
-    mov_rm(j, 8, R13, CPU(OFF(mbase)));
+    mov_rm(j, 8, R13, CPU(OFF(jit_mbase)));
     reload(j);
     mov_mi(j, 1, CPU(OFF(jit_mx_live)), 0);
     mov_mi(j, 1, CPU(OFF(jit_x87_live)), 0);
@@ -1836,6 +1962,121 @@ static void gen_shared(jc *j, struct b32_jit *J)
     j->nlab = j->nfix = 0;
 }
 
+/* ---- host faults in translated code -------------------------------------- */
+
+#if B32_JIT_TRAPS
+
+#define MAX_ARENAS 64
+/* Every arena whose code runs with fast memory. A JIT's own entry and trap
+ * table change only on the thread that runs its code, which is the thread
+ * a fault in that code arrives on. */
+static struct { volatile uintptr_t lo; struct b32_jit *volatile J; } arenas[MAX_ARENAS];
+static volatile int traps_installed;
+
+/* Where to continue after a host fault at pc, or 0 when pc is not a trap
+ * site of translated code. */
+static uintptr_t trap_target(uintptr_t pc)
+{
+    int i;
+    for (i = 0; i < MAX_ARENAS; i++) {
+        uintptr_t lo = arenas[i].lo;
+        struct b32_jit *J;
+        size_t a, b;
+        uint32_t off;
+        if (!lo || pc - lo >= ARENA_SIZE) continue;
+        J = arenas[i].J;
+        if (!J) return 0;
+        off = (uint32_t)(pc - lo);
+        a = 0; b = J->ntrap;
+        while (a < b) {
+            size_t mid = a + (b - a) / 2;
+            if (J->trap[mid].pc < off) a = mid + 1;
+            else b = mid;
+        }
+        if (a < J->ntrap && J->trap[a].pc == off) return lo + J->trap[a].to;
+        return 0;
+    }
+    return 0;
+}
+
+#if defined(_WIN32)
+static LONG CALLBACK on_fault(EXCEPTION_POINTERS *ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        uintptr_t to = trap_target((uintptr_t)ep->ContextRecord->Rip);
+        if (to) {
+            ep->ContextRecord->Rip = (DWORD64)to;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static int traps_install(void)
+{
+    if (traps_installed) return 1;
+    if (!AddVectoredExceptionHandler(1, on_fault)) return 0;
+    traps_installed = 1;
+    return 1;
+}
+#else
+static struct sigaction old_segv, old_bus;
+static void on_fault(int sig, siginfo_t *si, void *ctx)
+{
+    ucontext_t *uc = (ucontext_t *)ctx;
+    uintptr_t to = trap_target((uintptr_t)uc->uc_mcontext.gregs[REG_RIP]);
+    const struct sigaction *old = sig == SIGSEGV ? &old_segv : &old_bus;
+    if (to) {
+        uc->uc_mcontext.gregs[REG_RIP] = (greg_t)to;
+        return;
+    }
+    /* not ours: whoever was there before */
+    if (old->sa_flags & SA_SIGINFO) {
+        old->sa_sigaction(sig, si, ctx);
+    } else if (old->sa_handler == SIG_DFL) {
+        sigaction(sig, old, NULL);       /* the fault happens again, unhandled */
+    } else if (old->sa_handler != SIG_IGN) {
+        old->sa_handler(sig);
+    }
+}
+static int traps_install(void)
+{
+    struct sigaction sa;
+    if (traps_installed) return 1;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_fault;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGSEGV, &sa, &old_segv) != 0) return 0;
+    if (sigaction(SIGBUS, &sa, &old_bus) != 0) { sigaction(SIGSEGV, &old_segv, NULL); return 0; }
+    traps_installed = 1;
+    return 1;
+}
+#endif
+
+static int arena_add(struct b32_jit *J)
+{
+    int i;
+    if (!traps_install()) return -1;
+    for (i = 0; i < MAX_ARENAS; i++) {
+        if (arenas[i].lo) continue;
+        arenas[i].J = J;
+        arenas[i].lo = (uintptr_t)J->mem;
+        return i;
+    }
+    return -1;
+}
+static void arena_remove(int slot)
+{
+    if (slot < 0) return;
+    arenas[slot].lo = 0;
+    arenas[slot].J = NULL;
+}
+
+#else
+static int arena_add(struct b32_jit *J) { (void)J; return -1; }
+static void arena_remove(int slot) { (void)slot; }
+#endif
+
 static int host_ok(void)
 {
     /* sahf in 64-bit mode needs CPUID 80000001h:ECX bit 0 */
@@ -1903,6 +2144,11 @@ int b32_jit_create(b32_cpu *c)
     j->J = J;
     j->start = j->p = J->mem;
     j->end = J->mem + ARENA_SIZE;
+    j->istart = -1;
+    /* fast memory needs the guest view and a place in the fault handler */
+    J->slot = c->mem->gbase ? arena_add(J) : -1;
+    J->fast = J->slot >= 0;
+    c->jit_mbase = J->fast ? c->mem->gbase : c->mbase;
 #if defined(_WIN32)
     {
         /* UNWIND_INFO for the prolog in gen_shared: version 1, prolog 16
@@ -1926,6 +2172,7 @@ int b32_jit_create(b32_cpu *c)
     J->rf.UnwindData = 0;
     J->rf_added = RtlAddFunctionTable(&J->rf, 1, (DWORD64)(uintptr_t)J->mem) ? 1 : 0;
     if (!J->rf_added) {
+        arena_remove(J->slot);
         code_free(J->mem, ARENA_SIZE);
         free(c->jit_tab);
         free(J->scratch);
@@ -1946,6 +2193,8 @@ void b32_jit_destroy(b32_cpu *c)
 #if defined(_WIN32)
     if (J->rf_added) RtlDeleteFunctionTable(&J->rf);
 #endif
+    arena_remove(J->slot);
+    free(J->trap);
     code_free(J->mem, ARENA_SIZE);
     free(J->scratch);
     free(J);
@@ -1958,6 +2207,7 @@ void b32_jit_flush(b32_cpu *c)
 {
     if (!c->jit) return;
     c->jit->used = c->jit->base_used;
+    c->jit->ntrap = 0;
     tab_clear(c);
 }
 
