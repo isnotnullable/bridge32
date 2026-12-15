@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | JIT: leaf built-ins called directly, faster call bridge and string scans, 32-bit mul/div and x87 transcendentals inline; docs |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| cf08911 | 2026-12-15 16:21 | isnotnullable (Opus 5.5) | JIT: leaf built-ins called directly, faster call bridge and string scans, 32-bit mul/div and x87 transcendentals inline; docs |
 
 ### PR #16: Performance: the JIT, part 3: x87 inline (branch `jit-x87`)
 
