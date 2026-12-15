@@ -609,10 +609,23 @@ static int nan2(sse_env *s, int dbl, uint64_t a, uint64_t b, uint64_t *r)
 
 enum { F_ADD, F_SUB, F_MUL, F_DIV, F_MIN, F_MAX, F_SQRT, F_RCP, F_RSQRT };
 
+/* rcp and rsqrt are approximations (about 12 bits) whose exact results
+ * differ between Intel and AMD. On an x86 host bridge32 uses the host's own
+ * instruction, so a guest sees what native code on the same machine sees.
+ * Elsewhere it returns the correctly rounded value, which is within the
+ * error both vendors document. Neither depends on MXCSR. */
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define B32_HOST_RCP 1
+#endif
+
 static uint32_t approx(int op, uint32_t x)
 {
-    /* rcp and rsqrt: about 12 bits; this gives the exact value rounded to
-     * single (hardware tables differ between vendors anyway) */
+#ifdef B32_HOST_RCP
+    __m128 v = _mm_castsi128_ps(_mm_cvtsi32_si128((int)x));
+    v = op == F_RCP ? _mm_rcp_ss(v) : _mm_rsqrt_ss(v);
+    return (uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(v));
+#else
     uint32_t sg = x & 0x80000000u, mag = x & 0x7FFFFFFFu;
     float f;
     double d;
@@ -626,6 +639,7 @@ static uint32_t approx(int op, uint32_t x)
     f = (float)d;
     memcpy(&x, &f, 4);
     return x;
+#endif
 }
 
 static uint64_t farith(sse_env *s, int op, int dbl, uint64_t a, uint64_t b)
