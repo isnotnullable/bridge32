@@ -501,5 +501,6 @@ b32_status b32_process_add_win32(b32_process *p, const b32_win32_config *cfg)
     w32_msvcrt_init(w);
     w32_kernel32_init(w);
     w32_misc_init(w);
+    w32_seh_init(w);
     return B32_OK;
 }

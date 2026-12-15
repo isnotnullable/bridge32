@@ -75,20 +75,6 @@ FN(k_FatalAppExitA)
     b32_cpu_request_exit(cpu_of(w), B32_EXIT_HOST);
 }
 FN(k_DebugBreak) { USE; b32_proc_error(p, "the guest called DebugBreak"); b32_cpu_request_exit(cpu_of(w), B32_EXIT_HOST); }
-FN(k_RaiseException)
-{
-    USE;
-    b32_proc_error(p, "the guest raised exception %08x (flags %x); exception handling is not supported yet",
-                   (unsigned)a[0].u, (unsigned)a[1].u);
-    b32_cpu_request_exit(cpu_of(w), B32_EXIT_HOST);
-}
-/* Without exception dispatch there is nothing to run: just pop the frames. */
-FN(k_RtlUnwind)
-{
-    USE;
-    teb_set(w, TEB_EXCEPTION_LIST, a[0].p ? a[0].p : 0xFFFFFFFFu);
-    cpu_of(w)->r[B32_EAX] = a[3].u;
-}
 FN(k_SetUnhandledExceptionFilter) { USE; r->u = w->uef; w->uef = a[0].p; }
 FN(k_UnhandledExceptionFilter) { USE; r->i = 0; }
 FN(k_IsDebuggerPresent) { USE; r->i = 0; }
@@ -1794,8 +1780,6 @@ static const w32_export kernel32[] = {
     { "TerminateProcess", "i(uu)", S, k_TerminateProcess },
     { "FatalAppExitA", "v(up)", S, k_FatalAppExitA },
     { "DebugBreak", "v()", S, k_DebugBreak },
-    { "RaiseException", "v(uuup)", S, k_RaiseException },
-    { "RtlUnwind", "v(pppu)", S, k_RtlUnwind },
     { "SetUnhandledExceptionFilter", "p(p)", S, k_SetUnhandledExceptionFilter },
     { "UnhandledExceptionFilter", "i(p)", S, k_UnhandledExceptionFilter },
     { "IsDebuggerPresent", "i()", S, k_IsDebuggerPresent },
@@ -1994,7 +1978,6 @@ static const w32_export kernel32[] = {
 };
 
 static const w32_export ntdll[] = {
-    { "RtlUnwind", "v(pppu)", S, k_RtlUnwind },
     { "RtlZeroMemory", "v(pu)", S, k_RtlZeroMemory },
     { "RtlFillMemory", "v(pui)", S, k_RtlFillMemory },
     { "RtlMoveMemory", "v(ppu)", S, k_RtlMoveMemory },

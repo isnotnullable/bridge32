@@ -72,3 +72,14 @@ if(BRIDGE32_ZLIB_DLL)
   add_test(NAME zlib_dll COMMAND b32_zlibtest ${BRIDGE32_ZLIB_DLL})
   set_tests_properties(zlib_dll PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "BRIDGE32_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/zlibtest-root")
 endif()
+
+# Real-world exception check: a DLL built by 32-bit MSVC from
+# tests/realworld/eh (BRIDGE32_EH_DLL).
+set(BRIDGE32_EH_DLL "" CACHE FILEPATH "The exception test DLL built from tests/realworld/eh")
+add_executable(b32_ehtest realworld/ehtest.c)
+target_link_libraries(b32_ehtest PRIVATE bridge32)
+target_compile_options(b32_ehtest PRIVATE ${B32_WARN})
+if(BRIDGE32_EH_DLL)
+  add_test(NAME eh_dll COMMAND b32_ehtest ${BRIDGE32_EH_DLL})
+  set_tests_properties(eh_dll PROPERTIES SKIP_RETURN_CODE 77)
+endif()

@@ -260,6 +260,11 @@ static void sj_longjmp(b32_cpu *c, void *u)
     uint8_t *q = w32_rd(w, buf, sizeof v);
     if (!q) return;
     memcpy(v, q, sizeof v);
+    if (v[4] >= w->p->call_floor) {
+        b32_proc_error(w->p, "longjmp to a setjmp made outside the current host-to-guest call");
+        b32_cpu_request_exit(c, B32_EXIT_HOST);
+        return;
+    }
     c->r[B32_EBP] = v[0];
     c->r[B32_EBX] = v[1];
     c->r[B32_EDI] = v[2];

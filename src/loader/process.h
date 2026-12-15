@@ -78,6 +78,15 @@ struct b32_process {
     struct b32_bridge *bridges;      /* typed host functions (bridge.c) */
     struct b32_win32 *win32;         /* built-in Windows imports (src/win32) */
 
+    /* The return slot of the innermost host-to-guest call: guest frames at
+     * or above it belong to an outer call, past host code. 0xFFFFFFFF when
+     * no call is running. */
+    uint32_t call_floor;
+    /* Offered a guest fault (page fault, divide error, ...) during a
+     * host-to-guest call; returns 1 when it redirected the guest to handle
+     * it, and the run goes on. Set by the Windows layer (SEH). */
+    int (*fault_hook)(b32_process *p, const b32_exit_info *info);
+
     char last_error[256];
 };
 
@@ -97,6 +106,10 @@ b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char 
 uint32_t b32_proc_lookup(b32_process *p, const char *dll, const char *name, uint16_t ordinal);
 /* 1 when the host registered imports for this normalised DLL name. */
 int b32_proc_has_dll(const b32_process *p, const char *key);
+/* Runs a host-to-guest call whose return address sits at ret_slot, until
+ * it reaches the sentinel: sets call_floor and offers faults to fault_hook.
+ * When the call stops early, the exception chain (fs:[0]) is put back. */
+b32_exit b32_proc_run_call(b32_process *p, uint32_t ret_slot, b32_exit_info *info);
 /* Builds an HLE thunk in the thunk area; returns its guest address or 0. */
 uint32_t b32_proc_new_thunk(b32_process *p, int hle_index, uint16_t pop_bytes);
 
