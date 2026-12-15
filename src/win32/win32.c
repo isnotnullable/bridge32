@@ -200,11 +200,28 @@ static const char *const leaf_names[] = {
     "InterlockedExchangeAdd", "InterlockedCompareExchange", "GetTickCount", "QueryPerformanceCounter"
 };
 
+/* The leaves that take or return floating-point values or work with them:
+ * they need the guest's x87 state in the b32_cpu, and the host's x87 for
+ * themselves. Every other leaf never touches either. */
+static const char *const leaf_fp_names[] = {
+    "strtod", "atof",
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10",
+    "sqrt", "floor", "ceil", "fabs", "atan2", "pow", "fmod", "_hypot", "hypot", "ldexp", "frexp",
+    "modf", "fabsf", "_isnan", "_finite",
+    "_CIsin", "_CIcos", "_CItan", "_CIasin", "_CIacos", "_CIatan", "_CIsinh", "_CIcosh", "_CItanh",
+    "_CIexp", "_CIlog", "_CIlog10", "_CIsqrt", "_CIatan2", "_CIpow", "_CIfmod"
+};
+
+/* 0: not a leaf; 1: a leaf; 2: a leaf that leaves the x87 alone. A leaf
+ * of kind 1 that goes through the call bridge is registered as kind 3: all
+ * it does with the guest's x87 is push its result. */
 static int is_leaf(const char *name)
 {
     size_t i;
+    for (i = 0; i < sizeof leaf_fp_names / sizeof leaf_fp_names[0]; i++)
+        if (!strcmp(leaf_fp_names[i], name)) return 1;
     for (i = 0; i < sizeof leaf_names / sizeof leaf_names[0]; i++)
-        if (!strcmp(leaf_names[i], name)) return 1;
+        if (!strcmp(leaf_names[i], name)) return 2;
     return 0;
 }
 
@@ -214,7 +231,7 @@ void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n)
     for (i = 0; i < n; i++) {
         b32_status s = b32_process_add_import_sig(w->p, dll, t[i].name, t[i].cc, t[i].sig, t[i].fn, w);
         if (s != B32_OK) b32_proc_log(w->p, B32_LOG_ERROR, "built-in %s!%s: bad table entry", dll, t[i].name);
-        else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p);
+        else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p, is_leaf(t[i].name) == 1 ? 3 : 2);
     }
 }
 
@@ -223,7 +240,7 @@ void w32_register_raw(b32_win32 *w, const char *dll, const w32_raw *t, size_t n)
     size_t i;
     for (i = 0; i < n; i++)
         if (b32_proc_add_import(w->p, dll, t[i].name, 0, t[i].fn, w, 0) == B32_OK && is_leaf(t[i].name))
-            b32_proc_last_import_leaf(w->p);
+            b32_proc_last_import_leaf(w->p, is_leaf(t[i].name));
 }
 
 void w32_register_data(b32_win32 *w, const char *dll, const char *name, uint32_t addr)

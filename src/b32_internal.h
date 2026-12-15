@@ -78,7 +78,14 @@ enum {
 #define B32_NUM_PAGES (1u << 20)
 /* Bytes reserved past 4 GiB, so an access that starts just below 4 GiB and
  * runs over the end stays inside the reservation. Never committed. */
-#define B32_GUARD_SIZE (64u * 1024u)
+#define B32_GUARD_SIZE (0x10010000u)
+/* The guest view (below) also has this much reserved and inaccessible
+ * right below guest address 0. With the guard above 4 GiB, translated code
+ * can address guest memory as view + register + a constant under 32 KiB
+ * either way, and bt with a register bit offset (which reaches 256 MiB
+ * either way) can run as it is: a sum that leaves the 4 GiB faults, and
+ * the slow path does the access with the wrap-around it should have. */
+#define B32_GLOW_SIZE  (0x10010000u)
 
 struct b32_mem {
     uint8_t  *base;       /* host address of guest address 0                */
@@ -205,6 +212,10 @@ struct b32_cpu {
                                * xmm registers on the host                */
     uint8_t jit_host_xmm[32]; /* the host's xmm6 and xmm7 meanwhile (Windows) */
     uint8_t jit_x87_live;     /* ... and the guest's x87 state, from:     */
+                              /* (2: during a host function that returns a
+                               * float; see call_fn_fp in jit.c)          */
+    uint8_t jit_fret_set;     /* that function's result waits in:         */
+    uint8_t jit_fret[10];     /* as an 80-bit value, for fld              */
     uint8_t jit_x87_img[108]; /* the fnsave/frstor image                  */
     uint16_t jit_host_fcw;    /* the host's x87 control word meanwhile    */
     uint8_t jit_off;          /* the user turned the JIT off              */
@@ -228,7 +239,9 @@ struct b32_cpu {
     union { uint8_t b[16]; uint32_t d[4]; uint64_t q[2]; } xmm[8];
 
     /* leaf: the function never runs guest code and never ends the run, so
-     * translated code may call it directly (jit.c) */
+     * translated code may call it directly (jit.c); 2 when it also leaves
+     * the x87 alone, 3 when all it does with the guest's x87 is return a
+     * float through the call bridge (see b32_proc_last_import_leaf) */
     struct b32_hle_entry { b32_hle_fn fn; void *user; int leaf; } *hle;
     int hle_count, hle_cap;
     int hle_cur;              /* HLE function running now, or -1          */
@@ -359,7 +372,9 @@ enum {
     B32_X87J_FCMOV = 16,  /* reads the guest's EFLAGS                    */
     B32_X87J_FCOMI = 32,  /* writes them                                 */
     B32_X87J_FLDCW = 64,  /* may unmask an exception                     */
-    B32_X87J_SWAX = 128   /* fnstsw ax                                   */
+    B32_X87J_SWAX = 128,  /* fnstsw ax                                   */
+    B32_X87J_STENV = 1 << 16,   /* fnstenv, 32-bit layout                */
+    B32_X87J_LDENV = 1 << 17    /* fldenv, 32-bit layout                 */
 };
 unsigned b32_x87_jit_class(const b32_insn *in);
 int  b32_x87_to_image(b32_cpu *c, uint8_t img[108]);

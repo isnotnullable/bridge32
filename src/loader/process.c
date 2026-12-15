@@ -254,9 +254,9 @@ static b32_import_entry *find_import(b32_process *p, const char *key, const char
     return NULL;
 }
 
-void b32_proc_last_import_leaf(b32_process *p)
+void b32_proc_last_import_leaf(b32_process *p, int kind)
 {
-    if (p && p->nimports > 0) p->imports[p->nimports - 1].leaf = 1;
+    if (p && p->nimports > 0) p->imports[p->nimports - 1].leaf = kind;
 }
 
 /* The guest address of a registered import: its thunk, built on first use,

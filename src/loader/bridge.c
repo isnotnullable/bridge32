@@ -34,6 +34,7 @@ typedef struct sig {
     uint8_t  variadic;
     uint8_t  ret;
     uint8_t  sret;                        /* struct result through a hidden pointer */
+    uint8_t  plain;                       /* every argument a 32-bit value on the stack, the result too or none */
     uint32_t ret_size;
     uint16_t stack_bytes;                 /* argument bytes on the stack, hidden pointer included */
     uint8_t  type[B32_SIG_MAX_ARGS];
@@ -140,6 +141,9 @@ static int parse_sig(const char *text, b32_callconv cc, sig *g)
         cur += words;
     }
     g->stack_bytes = (uint16_t)cur;
+    g->plain = !g->variadic && (g->ret == T_VOID || g->ret == T_I32 || g->ret == T_U32 || g->ret == T_PTR);
+    for (i = 0; i < g->nargs; i++)
+        if (g->reg[i] >= 0 || (g->type[i] != T_I32 && g->type[i] != T_U32 && g->type[i] != T_PTR)) g->plain = 0;
     return 1;
 }
 
@@ -194,6 +198,15 @@ static void push_st0(b32_cpu *c, double d)
 {
     f80_env e;
     e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
+    if (c->jit_x87_live == 2) {
+        /* called from translated code that kept the guest's x87 registers
+         * in the host's: it does the push itself */
+        b32_f80 v = f80_from_double(&e, d);
+        memcpy(c->jit_fret, &v.m, 8);
+        memcpy(c->jit_fret + 8, &v.se, 2);
+        c->jit_fret_set = 1;
+        return;
+    }
     b32_fpu_push80(c, f80_from_double(&e, d));
 }
 
@@ -212,6 +225,21 @@ static void dispatch(b32_cpu *c, void *user)
     unsigned i;
     /* the whole argument area at once when it is mapped (the usual case) */
     const uint8_t *sp = g->stack_bytes ? (const uint8_t *)b32_mem_host_ptr(c->mem, base, g->stack_bytes) : NULL;
+
+    if (g->plain && (sp || !g->nargs)) {
+        /* most calls: 32-bit values in a row on the stack */
+        for (i = 0; i < g->nargs; i++) {
+            uint32_t r32;
+            memcpy(&r32, sp + 4 * i, 4);
+            memset(&args[i], 0, sizeof args[i]);
+            args[i].u = r32;
+        }
+        memset(&args[i], 0, sizeof args[0]);
+        memset(&ret, 0, sizeof ret);
+        b->fn(b->p, b->user, args, &ret);
+        if (g->ret != T_VOID) c->r[B32_EAX] = ret.u;
+        return;
+    }
 
     for (i = 0; i < g->nargs; i++) {
         uint64_t raw = 0;

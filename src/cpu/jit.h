@@ -28,4 +28,8 @@ int b32_jit_compile(b32_cpu *c, b32_block *b);
  * that block's start, as the interpreter would have it. */
 const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b);
 
+/* After a fault left host code by longjmp: takes back whatever guest state
+ * (x87, xmm, MXCSR) was still in the host's registers. */
+void b32_jit_sync(b32_cpu *c);
+
 #endif /* B32_JIT_H */
