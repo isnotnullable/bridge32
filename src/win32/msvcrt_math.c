@@ -217,7 +217,7 @@ FN(m_clearfp)
 {
     USE;
     r->u = abstract_sw(p->cpu);
-    p->cpu->fpu.sw &= (uint16_t)~0x80FFu;
+    p->cpu->fpu.sw = (uint16_t)(p->cpu->fpu.sw & 0x7F00u);
     p->cpu->mxcsr &= ~0x3Fu;
 }
 FN(m_fpreset)

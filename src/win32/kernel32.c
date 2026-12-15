@@ -368,8 +368,8 @@ FN(k_GetProcAddress)
 
 /* ---- heaps ------------------------------------------------------------------------------- */
 
-#define HEAP_ZERO_MEMORY 0x08u
-#define HEAP_REALLOC_IN_PLACE_ONLY 0x10u
+#define W_HEAP_ZERO_MEMORY 0x08u
+#define W_HEAP_REALLOC_IN_PLACE_ONLY 0x10u
 
 static int heap_id(b32_win32 *w, uint32_t h, unsigned *id)
 {
@@ -404,7 +404,7 @@ FN(k_HeapAlloc)
     unsigned id;
     USE;
     if (!heap_id(w, a[0].u, &id)) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
-    r->u = b32_heap_alloc(p, a[2].u, id, (a[1].u & HEAP_ZERO_MEMORY) != 0);
+    r->u = b32_heap_alloc(p, a[2].u, id, (a[1].u & W_HEAP_ZERO_MEMORY) != 0);
     if (!r->u) w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY);
 }
 
@@ -416,8 +416,8 @@ FN(k_HeapReAlloc)
     if (!heap_id(w, a[0].u, &id)) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
     old = b32_heap_size(p, a[2].p);
     if (old < 0) { w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER); return; }
-    if ((a[1].u & HEAP_REALLOC_IN_PLACE_ONLY) && a[3].u > (uint32_t)old) { w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY); return; }
-    r->u = b32_heap_realloc(p, a[2].p, a[3].u, id, (a[1].u & HEAP_ZERO_MEMORY) != 0);
+    if ((a[1].u & W_HEAP_REALLOC_IN_PLACE_ONLY) && a[3].u > (uint32_t)old) { w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY); return; }
+    r->u = b32_heap_realloc(p, a[2].p, a[3].u, id, (a[1].u & W_HEAP_ZERO_MEMORY) != 0);
     if (!r->u) w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY);
 }
 
@@ -435,22 +435,22 @@ FN(k_ReturnTrue) { USE; r->i = 1; }
 FN(k_ReturnZero) { USE; r->u = 0; }
 
 /* GlobalAlloc/LocalAlloc: no moveable memory; a handle is the pointer. */
-#define GMEM_ZEROINIT 0x40u
-FN(k_GlobalAlloc) { USE; r->u = b32_heap_alloc(p, a[1].u, 0, (a[0].u & GMEM_ZEROINIT) != 0); if (!r->u) w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY); }
+#define W_GMEM_ZEROINIT 0x40u
+FN(k_GlobalAlloc) { USE; r->u = b32_heap_alloc(p, a[1].u, 0, (a[0].u & W_GMEM_ZEROINIT) != 0); if (!r->u) w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY); }
 FN(k_GlobalFree) { USE; r->u = (!a[0].p || b32_heap_free(p, a[0].p)) ? 0 : a[0].p; }
-FN(k_GlobalReAlloc) { USE; r->u = b32_heap_realloc(p, a[0].p, a[1].u, 0, (a[2].u & GMEM_ZEROINIT) != 0); }
+FN(k_GlobalReAlloc) { USE; r->u = b32_heap_realloc(p, a[0].p, a[1].u, 0, (a[2].u & W_GMEM_ZEROINIT) != 0); }
 FN(k_GlobalSize) { long long n; USE; n = b32_heap_size(p, a[0].p); r->u = n < 0 ? 0 : (uint32_t)n; }
 FN(k_GlobalLock) { USE; r->u = a[0].p; }
 
 /* ---- virtual memory ---------------------------------------------------------------------- */
 
-#define MEM_COMMIT   0x1000u
-#define MEM_RESERVE  0x2000u
-#define MEM_DECOMMIT 0x4000u
-#define MEM_RELEASE  0x8000u
-#define MEM_FREE     0x10000u
-#define MEM_PRIVATE  0x20000u
-#define MEM_IMAGE    0x1000000u
+#define W_MEM_COMMIT   0x1000u
+#define W_MEM_RESERVE  0x2000u
+#define W_MEM_DECOMMIT 0x4000u
+#define W_MEM_RELEASE  0x8000u
+#define W_MEM_FREE     0x10000u
+#define W_MEM_PRIVATE  0x20000u
+#define W_MEM_IMAGE    0x1000000u
 
 static int prot_from_win(uint32_t wp)
 {
@@ -498,8 +498,8 @@ FN(k_VirtualAlloc)
     uint32_t addr = a[0].p, size = a[1].u, type = a[2].u, pg;
     int prot = prot_from_win(a[3].u);
     USE;
-    if (!size || prot < 0 || !(type & (MEM_COMMIT | MEM_RESERVE))) { w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER); return; }
-    if (addr && !(type & MEM_RESERVE)) {
+    if (!size || prot < 0 || !(type & (W_MEM_COMMIT | W_MEM_RESERVE))) { w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER); return; }
+    if (addr && !(type & W_MEM_RESERVE)) {
         /* commit inside an existing reservation */
         uint32_t lo = addr & ~(B32_PAGE_SIZE - 1);
         uint32_t hi = (uint32_t)(((uint64_t)addr + size + B32_PAGE_SIZE - 1) & ~(uint64_t)(B32_PAGE_SIZE - 1));
@@ -515,7 +515,7 @@ FN(k_VirtualAlloc)
     size = (size + B32_PAGE_SIZE - 1) & ~(B32_PAGE_SIZE - 1);
     if (addr) {
         addr &= ~0xFFFFu;
-        if (b32_mem_map(p->mem, addr, size, (type & MEM_COMMIT) ? prot : B32_PROT_NONE) != B32_OK) {
+        if (b32_mem_map(p->mem, addr, size, (type & W_MEM_COMMIT) ? prot : B32_PROT_NONE) != B32_OK) {
             w32_set_last_error(w, W32_ERROR_INVALID_ADDRESS);
             return;
         }
@@ -524,12 +524,12 @@ FN(k_VirtualAlloc)
         addr = b32_mem_find_free(p->mem, 0x00400000u, want);
         if (addr) addr = (addr + 0xFFFFu) & ~0xFFFFu;
         while (addr && b32_mem_query(p->mem, addr) >= 0) addr = b32_mem_find_free(p->mem, addr + 0x10000u, want);
-        if (!addr || b32_mem_map(p->mem, addr, size, (type & MEM_COMMIT) ? prot : B32_PROT_NONE) != B32_OK) {
+        if (!addr || b32_mem_map(p->mem, addr, size, (type & W_MEM_COMMIT) ? prot : B32_PROT_NONE) != B32_OK) {
             w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY);
             return;
         }
     }
-    if (!(type & MEM_COMMIT))
+    if (!(type & W_MEM_COMMIT))
         for (pg = addr >> 12; pg < (addr + size) >> 12; pg++) set_reserved(w, pg, 1);
     {
         vregion *v = (vregion *)calloc(1, sizeof *v);
@@ -542,7 +542,7 @@ FN(k_VirtualFree)
 {
     uint32_t addr = a[0].p, size = a[1].u, pg;
     USE;
-    if (a[2].u & MEM_RELEASE) {
+    if (a[2].u & W_MEM_RELEASE) {
         vregion **pp, *v;
         for (pp = &w->vregions; (v = *pp) != NULL; pp = &v->next) {
             if (v->base == addr) {
@@ -557,7 +557,7 @@ FN(k_VirtualFree)
         w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER);
         return;
     }
-    if (a[2].u & MEM_DECOMMIT) {
+    if (a[2].u & W_MEM_DECOMMIT) {
         uint32_t lo = addr & ~(B32_PAGE_SIZE - 1), hi = (addr + size + B32_PAGE_SIZE - 1) & ~(B32_PAGE_SIZE - 1);
         if (b32_mem_unmap(p->mem, lo, hi - lo) != B32_OK || b32_mem_map(p->mem, lo, hi - lo, B32_PROT_NONE) != B32_OK) {
             w32_set_last_error(w, W32_ERROR_INVALID_ADDRESS);
@@ -600,11 +600,11 @@ FN(k_VirtualQuery)
     v[1] = prot < 0 ? 0 : start << 12;         /* AllocationBase */
     v[2] = prot < 0 ? 0 : prot_to_win(prot);   /* AllocationProtect */
     v[3] = (end + 1 - pg) << 12;               /* RegionSize from BaseAddress */
-    v[4] = prot < 0 ? MEM_FREE : is_reserved(w, pg) ? MEM_RESERVE : MEM_COMMIT;
+    v[4] = prot < 0 ? W_MEM_FREE : is_reserved(w, pg) ? W_MEM_RESERVE : W_MEM_COMMIT;
     v[5] = prot < 0 || is_reserved(w, pg) ? 0 : prot_to_win(prot);
-    v[6] = prot < 0 ? 0 : MEM_PRIVATE;
+    v[6] = prot < 0 ? 0 : W_MEM_PRIVATE;
     for (m = p->modules; m; m = m->next) {
-        if ((pg << 12) - m->base < m->size) { v[1] = m->base; v[2] = 0x80; v[6] = MEM_IMAGE; }
+        if ((pg << 12) - m->base < m->size) { v[1] = m->base; v[2] = 0x80; v[6] = W_MEM_IMAGE; }
     }
     q = w32_wr(w, a[1].p, 28);
     if (!q) return;
@@ -1004,8 +1004,8 @@ FN(k_WriteConsoleW)
 
 /* ---- files ------------------------------------------------------------------------------------------- */
 
-#define GENERIC_READ  0x80000000u
-#define GENERIC_WRITE 0x40000000u
+#define W_GENERIC_READ  0x80000000u
+#define W_GENERIC_WRITE 0x40000000u
 
 static int host_exists(const char *path, int *is_dir)
 {
@@ -1018,7 +1018,7 @@ static int host_exists(const char *path, int *is_dir)
 static uint32_t create_file(b32_win32 *w, const char *name, uint32_t access, uint32_t disp)
 {
     char host[1300];
-    int writing = (access & (GENERIC_WRITE | 0x2u | 0x4u | 0x10000000u)) != 0 || disp == 1 || disp == 2 || disp == 5;
+    int writing = (access & (W_GENERIC_WRITE | 0x2u | 0x4u | 0x10000000u)) != 0 || disp == 1 || disp == 2 || disp == 5;
     int exists, is_dir = 0;
     const char *mode;
     w32_file *f;
