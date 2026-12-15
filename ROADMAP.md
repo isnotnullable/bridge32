@@ -10,7 +10,7 @@
 
 ## In progress
 
-* **Performance: the JIT.** The integer core (PR #14), SSE (PR #15), the x87 (PR #16) and direct calls into the built-in C runtime with `mul`/`div` and x87 transcendentals inline (PR #17) are in. Integer code runs 3x to 8x slower than a native 64-bit build instead of 20x to 60x. x87 and SSE game-style frames run 8x to 9x slower instead of 70x to 110x, or 3x to 7x against the same 32-bit code run natively. Less overhead per instruction has started: dead lazy-flag stores are gone (PR #18), and integer code is about 2.3x native; x87 and MXCSR state checks happen once per block and `fip`/`fop` stores are deferred (PR #19), which takes the x87 game frame to about 3x the same 32-bit code run natively. Next: fewer page checks, guest `xmm` registers in host registers, block entry costs and longer blocks. See [PERFORMANCE.md](PERFORMANCE.md).
+* **Performance: the JIT.** The integer core (PR #14), SSE (PR #15), the x87 (PR #16) and direct calls into the built-in C runtime with `mul`/`div` and x87 transcendentals inline (PR #17) are in. Integer code runs 3x to 8x slower than a native 64-bit build instead of 20x to 60x. x87 and SSE game-style frames run 8x to 9x slower instead of 70x to 110x, or 3x to 7x against the same 32-bit code run natively. Less overhead per instruction has started: dead lazy-flag stores are gone (PR #18), and integer code is about 2.3x native; x87 and MXCSR state checks happen once per block and `fip`/`fop` stores are deferred (PR #19), which takes the x87 game frame to about 3x the same 32-bit code run natively. Next: fewer page checks, guest `xmm` registers in host registers, block entry costs and longer blocks. The README's [Performance](README.md#performance) section has the history step by step, measured on one machine; see also [PERFORMANCE.md](PERFORMANCE.md).
 * M6 and M7 happen in the consumer repository; library work for them picks up when they need something, or with M8.
 
 ## Planned
@@ -19,6 +19,7 @@
 * **M6 and M7: Quake 2 bring-up and full support, in the GPL consumer repository.** The library side only provides what those need.
 * **Performance: at most 2x slower than native** (owner's target, replacing the brief's 2 ms per frame). The plan is in [PERFORMANCE.md](PERFORMANCE.md): hardware float fast paths (done), then an x86-32 to x86-64 JIT (in progress).
 * **M8: mods smoke suite and profiling of real mods.**
+* **Version 1.0: the state when the performance work is done.** The cleanup pass below comes after it.
 * **Cleanup pass, once feature complete.** Remove code that nothing needs (dead paths, unused helpers, API that no consumer uses) and make the coding style consistent across the tree, then write the style down so later changes follow it.
 
 ## Backlog
