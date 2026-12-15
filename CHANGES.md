@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Roadmap: split the hardware item into v1 now and opt-in options later |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 451c70a | 2026-12-15 00:58 | isnotnullable (Opus 5.5) | Roadmap: split the hardware item into v1 now and opt-in options later |
 | 901fa0e | 2026-12-15 00:57 | isnotnullable (Opus 5.5) | Roadmap: what bridge32 does about older and unusual x86 hardware |
 
 ### PR #8: SSE approximations: follow the host CPU, with an API to pick Intel or AMD (branch `host-approx`)
