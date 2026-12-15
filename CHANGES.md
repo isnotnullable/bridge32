@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #8: SSE approximations: follow the host CPU, with an API to pick Intel or AMD (branch `host-approx`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Add b32_cpu_set_fp_model with Intel and AMD tables recorded on real CPUs |
+| 6b1b735 | 2026-12-15 00:45 | isnotnullable (Opus 5.5) | Use the host's rcpss/rsqrtss on x86 hosts; record CPU tables in CI |
+
 ### PR #7: Milestone 4, part 2: MMX, SSE and SSE2 (branch `m4-simd`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 9e0dceb | 2026-12-15 00:28 | isnotnullable (Opus 5.5) | Merge PR #7 into main |
+| 85c75f5 | 2026-12-15 00:28 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 434523f | 2026-12-15 00:26 | isnotnullable (Opus 5.5) | MMX, SSE and SSE2, checked against real CPUs |
 
 ### PR #6: Milestone 4, part 1: the x87 FPU (branch `m4-fpu-sse`)

@@ -159,6 +159,41 @@ static void simd_fault(void)
     env_free(&e);
 }
 
+/* rcpss through each vendor model: the guest computes rcpss of 3.0 */
+static void fp_models(void)
+{
+    static const uint8_t code[] = {
+        0xF3, 0x0F, 0x10, 0x05, 0x00, 0x00, 0x50, 0x00,   /* movss xmm0, [0x500000] */
+        0xF3, 0x0F, 0x53, 0xC0,                           /* rcpss xmm0, xmm0       */
+        0xF3, 0x0F, 0x52, 0xC8,                           /* rsqrtss xmm1, xmm0     */
+        0xCC
+    };
+    env e; b32_exit_info i;
+    const float three = 3.0f;
+    uint8_t fx[512];
+    uint32_t r[2][2];
+    int m;
+    CHECK(env_init(&e));
+    CHECK_EQ(b32_cpu_get_fp_model(e.c), B32_FPMODEL_HOST);
+    b32_mem_write(e.m, 0x500000, &three, 4);
+    for (m = 0; m < 2; m++) {
+        b32_cpu_set_fp_model(e.c, m ? B32_FPMODEL_AMD : B32_FPMODEL_INTEL);
+        CHECK_EQ(RUN(&e, code, &i), B32_EXIT_INT);
+        b32_cpu_get_fxstate(e.c, fx);
+        memcpy(&r[m][0], fx + 160, 4);
+        memcpy(&r[m][1], fx + 176, 4);
+    }
+    /* what Intel and AMD CPUs return for 1/3 and 1/sqrt(rcp(3)): both within
+     * 12 bits, and different */
+    CHECK_EQ(r[0][0], 0x3EAAA000u);
+    CHECK_EQ(r[1][0], 0x3EAAA800u);
+    CHECK_EQ(r[0][1], 0x3FDDB000u);
+    CHECK_EQ(r[1][1], 0x3FDDB800u);
+    b32_cpu_set_fp_model(e.c, (b32_fp_model)7);                /* ignored */
+    CHECK_EQ(b32_cpu_get_fp_model(e.c), B32_FPMODEL_AMD);
+    env_free(&e);
+}
+
 B32T_SUITE(b32t_fpu) = {
     { "fpu.arith", arith },
     { "fpu.save_restore", save_restore },
@@ -166,5 +201,6 @@ B32T_SUITE(b32t_fpu) = {
     { "fpu.stack_overflow", stack_overflow },
     { "simd.basic", simd_basic },
     { "simd.fault", simd_fault },
+    { "simd.fp_models", fp_models },
     B32T_END
 };
