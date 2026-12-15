@@ -847,10 +847,11 @@ static b32_f80 log2_of(f80_env *e, b32_f80 x, int plus1, b32_f80 y)
             if (F80_SIGN(x) || ky == F80_ZERO) { e->exc |= F80_IE; return f80_indefinite; }
             return f80_make(F80_SIGN(y), 0x7FFF, 0x8000000000000000ull);
         }
-        /* outside the domain (x <= -1) real CPUs return x unchanged */
-        if (F80_SIGN(x) && top_exp(x) >= 0) { e->exc |= F80_PE; return x; }
         if (ky == F80_ZERO) return f80_make(F80_SIGN(y) ^ F80_SIGN(x), 0, 0);
         if (ky == F80_INF) return f80_make(F80_SIGN(y) ^ F80_SIGN(x), 0x7FFF, 0x8000000000000000ull);
+        /* outside the domain (x <= -1) real CPUs return x unchanged for a
+         * finite nonzero y; a zero or infinite y decides first */
+        if (F80_SIGN(x) && top_exp(x) >= 0) { e->exc |= F80_PE; return x; }
         ex = top_exp(x);
         if (ex < -60) {
             /* log2(1 + x) = x log2(e) for tiny x: multiply in the order that
