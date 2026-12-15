@@ -202,6 +202,36 @@ static void t_time(void)
     b32_process_destroy(x->p);
 }
 
+/* A built-in that translated code calls with the guest's x87 state still in
+ * the host's x87 (strlen), reporting a fault: the state must be back in
+ * the CPU when the run ends. */
+static void t_x87_across_fault(void)
+{
+    ctx x_, *x = &x_;
+    b32_mem *m;
+    b32_exit_info info;
+    uint8_t fx[512];
+    uint32_t code = 0x6F000000u, fn, ret = 0;
+    static const uint8_t one[10] = { 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFF, 0x3F };
+    /* fld1; push 0x10; mov eax, strlen; call eax; add esp, 4; ret */
+    uint8_t prog[] = { 0xD9, 0xE8, 0x68, 0x10, 0, 0, 0, 0xB8, 0, 0, 0, 0, 0xFF, 0xD0, 0x83, 0xC4, 0x04, 0xC3 };
+    CHECK(setup(x));
+    m = b32_process_mem(x->p);
+    fn = b32_proc_lookup(x->p, "msvcrt.dll", "strlen", 0);
+    CHECK(fn != 0);
+    memcpy(prog + 8, &fn, 4);
+    CHECK_EQ(b32_mem_map(m, code, 0x1000, B32_PROT_RWX), B32_OK);
+    b32_mem_write(m, code, prog, sizeof prog);
+    memset(&info, 0, sizeof info);
+    CHECK_EQ(b32_process_call(x->p, code, B32_CDECL, NULL, 0, &ret, &info), B32_EXIT_PAGE_FAULT);
+    CHECK_EQ(info.fault_addr, 0x10);
+    b32_cpu_get_fxstate(b32_process_cpu(x->p), fx);
+    CHECK_EQ((fx[3] >> 3) & 7, 7);          /* one value on the stack */
+    CHECK_EQ(fx[4], 0x80);
+    CHECK(!memcmp(fx + 32, one, 10));
+    b32_process_destroy(x->p);
+}
+
 static void t_fpcontrol(void)
 {
     ctx x_, *x = &x_;
@@ -601,6 +631,7 @@ B32T_SUITE(b32t_win32) = {
     { "win32.strings", t_strings },
     { "win32.time", t_time },
     { "win32.fpcontrol", t_fpcontrol },
+    { "win32.x87_across_fault", t_x87_across_fault },
     { "win32.setjmp", t_setjmp },
     { "win32.memory_modules", t_memory_modules },
     { "win32.seh", t_seh },

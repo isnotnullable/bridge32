@@ -75,6 +75,7 @@ void b32_jit_destroy(b32_cpu *c) { (void)c; }
 void b32_jit_flush(b32_cpu *c) { (void)c; }
 int b32_jit_compile(b32_cpu *c, b32_block *b) { (void)c; (void)b; return 0; }
 const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b) { (void)c; (void)b; return NULL; }
+void b32_jit_sync(b32_cpu *c) { (void)c; }
 
 #else
 
@@ -204,7 +205,7 @@ struct b32_jit {
      * first is taken. In the arena, so that host code reaches it
      * rip-relative. */
     uint8_t *tab;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -1599,7 +1600,9 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         else if (nb[0] == 0xC2) ret_n = nb[1] | nb[2] << 8;
     }
     fl_spill(j);
-    call_handler(j, j->cur);
+    mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
+    mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
+    call_cont(j, j->c->hle[in->imm].leaf == 2 ? j->J->call_fn_nx : j->J->call_fn);
     jcc_l(j, 4, out);                                   /* a stop was asked for */
     alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
     jcc_l(j, 5, out);
@@ -2168,20 +2171,37 @@ static void gen_shared(jc *j, struct b32_jit *J)
      * the b32_cpu and the flags in the lazy state. Comes back with ZF set
      * when the handler asked for a stop (a write to translated code,
      * b32_cpu_stop). */
-    J->call_fn = j->p;
-    spill(j);
-    mov_mr(j, 8, CPU(OFF(cur)), RAX);
-    mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
-    count_out(j);                                                 /* the count, for a fault */
+    /* call_fn_nx: the same for a host function that leaves the x87 alone
+     * (a leaf of kind 2): the guest's x87 state stays in the host's x87.
+     * Should the function fault, b32_jit_sync takes it back. */
+    for (k = 0; k < 2; k++) {
+        if (k) J->call_fn_nx = j->p;
+        else J->call_fn = j->p;
+        spill(j);
+        mov_mr(j, 8, CPU(OFF(cur)), RAX);
+        mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
+        count_out(j);                                             /* the count, for a fault */
+        mx_sync(j);
+        if (!k) x87_sync(j);
+        mov_rm(j, 8, RAX, CPU(OFF(cur)));
+        mov_rr(j, 8, ARG1, RBX);
+        mov_rr(j, 8, ARG2, RAX);
+        call_m(j, M(RAX, 0));                                     /* call [rax]: fn */
+        reload(j);
+        alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
+        jmp_r(j, RBP);
+    }
+
+    /* sync_c(c): a C function, for b32_jit_sync */
+    J->sync_c = j->p;
+    eb(j, 0x53);                                                  /* push rbx */
+    eb(j, 0x48); eb(j, 0x83); eb(j, 0xEC); eb(j, 0x20);           /* sub rsp, 32 */
+    mov_rr(j, 8, RBX, ARG1);
     mx_sync(j);
     x87_sync(j);
-    mov_rm(j, 8, RAX, CPU(OFF(cur)));
-    mov_rr(j, 8, ARG1, RBX);
-    mov_rr(j, 8, ARG2, RAX);
-    call_m(j, M(RAX, 0));                                         /* call [rax]: fn */
-    reload(j);
-    alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
-    jmp_r(j, RBP);
+    eb(j, 0x48); eb(j, 0x83); eb(j, 0xC4); eb(j, 0x20);           /* add rsp, 32 */
+    eb(j, 0x5B);                                                  /* pop rbx */
+    eb(j, 0xC3);
 
     /* mx_load: gives the host the guest's MXCSR and xmm registers when
      * the guest masks every exception */
@@ -2607,6 +2627,11 @@ void b32_jit_destroy(b32_cpu *c)
     free(J->scratch);
     free(J);
     c->jit = NULL;
+}
+
+void b32_jit_sync(b32_cpu *c)
+{
+    if (c->jit && (c->jit_x87_live || c->jit_mx_live)) ((void (*)(b32_cpu *))c->jit->sync_c)(c);
 }
 
 void b32_jit_flush(b32_cpu *c)
