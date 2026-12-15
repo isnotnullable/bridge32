@@ -33,7 +33,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | planned | | Guests are single-threaded. |
 | Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against the same 32-bit code run natively, integer code runs about 2x slower, x87 and SSE game-style frames about 3x to 6x depending on the entity count, and Lua about 5x; the interpreter, before any performance work, ran these 33x to 250x slower. Other hosts interpret, with a software float core. The target is at most 2x; see [Performance](#performance) for the history step by step and [PERFORMANCE.md](PERFORMANCE.md) for the benchmark, the profile and the next steps. |
-| Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Other 64-bit hosts are untested. |
+| Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Windows x64 with MinGW-w64 GCC 16 is built and tested by hand, not in CI. Other 64-bit hosts are untested. |
 
 ## Why bridge32: other projects and the gap
 
@@ -120,9 +120,9 @@ What the columns are:
 
 Three things the table does not show on its own:
 
-* **The 32-bit reference is the same source and flags, not the same file.** The machine is Linux, which cannot load the DLLs natively, so the reference is the kernels and Lua built as 32-bit Linux code by the same GCC version with the guest DLL's flags (`tests/bench/native32.c`). For Lua that also means glibc in place of the C runtime bridge32 provides.
+* **The 32-bit reference is the same source and flags, not the same file.** The machine is Linux, which cannot load the DLLs natively, so the reference is the kernels and Lua built as 32-bit Linux code by the same GCC version with the guest DLL's flags (`tests/bench/native32.c`). For Lua that also means glibc in place of the C runtime bridge32 provides. [On Windows](#on-windows-against-the-dll-files-themselves) the reference is the DLL files themselves.
 * **The SSE frame got slower in #16** (7.1 µs to 10.0 µs) and #17 took most of that back. The frame calls `atan2` and `asin`, which are x87 code in the guest's C runtime, so the SSE frame also depends on how x87 code is handled. The cause of the step in #16 was not investigated here.
-* **zlib**, the other real-world library in the benchmark, has no 32-bit native reference yet. Against a 64-bit rebuild it went from 21x to 3.0x compressing and from 23x to 3.1x decompressing, nearly all of it with the JIT's integer core in #14.
+* **zlib**, the other real-world library in the benchmark, has no 32-bit native reference on this machine; the Windows measurement below has one (3.3x compressing, 3.5x decompressing). Against a 64-bit rebuild it went from 21x to 3.0x compressing and from 23x to 3.1x decompressing, nearly all of it with the JIT's integer core in #14.
 
 Per-step detail, the profile, larger entity counts and the plan for the remaining steps are in [PERFORMANCE.md](PERFORMANCE.md). Its tables give the ratio against a 64-bit build first, as they were written.
 
@@ -132,7 +132,23 @@ Per-step detail, the profile, larger entity counts and the plan for the remainin
 * **Builds:** the library and benchmark with GCC in CMake's Release mode. The guest DLLs (`bench.dll`, zlib 1.3.1, Lua 5.4.7) were built once by MinGW GCC 13 (`-O2 -march=pentium3` for `bench.dll`) and used for every row, so every row runs the same guest code. The benchmark's kernels have not changed since they were added. The 32-bit native reference is the kernels built by GCC 13.3 with `-m32 -O2 -march=pentium3` (x87 or SSE2 as in the DLL), and Lua with `-m32 -O3`.
 * **Runs:** `b32_bench` and the 32-bit native program pinned to one core. Each reports the best of three runs for each figure, and the table gives the median of seven such reports, with the commits interleaved in every round.
 * **Baseline:** `ec0476b` is the commit that added the benchmark. Its library sources are those of the commit before it, which is the state before any performance work.
-* **Windows:** not measured here. MSVC builds of the host and the guest will give somewhat different figures.
+* **Windows:** measured separately, in the next section. MSVC builds of the host and the guest have not been timed and will give somewhat different figures.
+
+### On Windows, against the DLL files themselves
+
+Windows can load the 32-bit DLLs natively, so there the reference is exact: a 32-bit process loads `bench.dll`, the zlib DLL and the Lua DLL with `LoadLibrary` and times them (`tests/bench/native32_dll.c`), and `b32_bench` runs the same files through bridge32 in a 64-bit process. The library code is that of the "Latest measured" row above (`d8362c7`, whose library sources are those of `bb916ad`).
+
+| | Integer | Lua | Game frame, x87 | Game frame, SSE | zlib compress | zlib uncompress |
+|---|---:|---:|---:|---:|---:|---:|
+| The DLL loaded natively by a 32-bit process (the 1x reference) | 9.2 ms | 76 ms | 3.7 µs | 3.0 µs | 64 ms | 4.4 ms |
+| The same DLL through bridge32 | **3.5x** (32 ms) | **5.3x** (399 ms) | **2.6x** (9.7 µs) | **4.1x** (12.6 µs) | **3.3x** (210 ms) | **3.5x** (15.2 ms) |
+| The Linux table above, for comparison | 1.9x | 5.5x | 2.6x | 3.5x | | |
+
+* **Everything gives the same results as native,** and the whole test suite passes on this machine: the unit tests, the golden vectors in every mode, the zlib and Lua DLL checks, 84,384 instruction cases recorded live on this CPU (interpreter, software float, run loop and JIT), the `rcpps`/`rsqrtps` tables over all inputs, and 300,000 random programs through the JIT and the interpreter.
+* **Lua and the x87 frame match the Linux figures. Integer code and the SSE frame cost more here.** The native times are close to the Linux machine's (9.2 ms against 8.4 ms for integer code), but the translated code takes twice as long (32 ms against 16 ms). The guest runs the same number of instructions, so the guest compiler is not the cause. One measured part: translated code adds to the retired-instruction count in memory at the end of every block, and leaving that out (as an experiment only) takes the integer figure from 32 ms to 26 ms. The rest has not been tracked down, and this measurement cannot tell the CPU (an older AMD design against a recent Intel one) from the operating system.
+* **Larger frames cost more:** 2.9x (x87) and 5.8x (SSE) with 64 entities, 3.4x and 9.5x with 256.
+* **Machine:** AMD Ryzen Threadripper 2990WX (Zen+, 32 cores), Windows 11. Host and guests built by MinGW-w64 GCC 16.2 (WinLibs, msvcrt), with the flags given above; the DLLs link libgcc statically (`-static-libgcc`). MSVC was not installed.
+* **Runs:** both programs pinned to one idle core on a memory-attached NUMA node. Each reports the best of three runs, and the table gives the median of seven such reports, interleaved. Two Quake 2 processes, Steam and Discord were running on other cores; the seven reports of each figure stayed within about 10% of each other.
 
 To reproduce on Linux (with `gcc-mingw-w64-i686` installed), build the guest DLLs once, then let `tools/perf_history.py` build and time each commit:
 
