@@ -25,6 +25,14 @@
 #  define B32_HOST_X87 0
 #  define B32_HOST_X87_ASM 0
 #endif
+
+#include "bridge32/bridge32.h"
+#include "cpu/f80.h"
+
+#include <setjmp.h>
+#include <stdint.h>
+#include <string.h>
+
 #if B32_HOST_X87_ASM
 /* x87_msvc.asm. b32_x87_op: *r = *a op *b (op as in ops_fpu.c's arith),
  * *sw = the status word right after the operation. */
@@ -34,13 +42,6 @@ unsigned b32_x87_fnstsw(void);
 void b32_x87_fnclex(void);
 void b32_x87_op(unsigned op, const void *a, const void *b, void *r, uint16_t *sw);
 #endif
-
-#include "bridge32/bridge32.h"
-#include "cpu/f80.h"
-
-#include <setjmp.h>
-#include <stdint.h>
-#include <string.h>
 
 #if defined(_MSC_VER)
 #  define B32_INLINE static __forceinline
