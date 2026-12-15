@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #22: Docs: corrections from the survey of existing translators (branch `claude/project-thread-0kk9wt`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Merge main (PR #23, PR #24); the corrected paragraphs keep main's current figures |
+| cdbdc45 | 2026-12-15 18:25 | isnotnullable (Fable 5.2) | README: published translator speeds as their sources give them, and why bridge32 does not run the guest natively; THIRD_PARTY: more projects on the study and no-copy lists |
+
 ### PR #24: Docs: stale information in the README and the other docs (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 21edd68 | 2026-12-15 18:45 | isnotnullable | Merge PR #24 into main |
+| 730788d | 2026-12-15 18:44 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
 | 24e161d | 2026-12-15 18:42 | isnotnullable (Fable 5.2) | README: translator-first wording in the notice, status and overview, `b32_insntest` modes, `BRIDGE32_JIT`; ROADMAP: current figures against 32-bit native; THIRD_PARTY: Python |
 
 ### PR #23: README: native 32-bit code as the performance baseline (branch `claude/project-thread-udb7d0`)

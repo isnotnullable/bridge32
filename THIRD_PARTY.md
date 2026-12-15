@@ -41,6 +41,6 @@ The `printf` formatting rules (`b32_format`) follow Microsoft's documentation of
 
 ## Policy
 
-* Studying and borrowing from these is fine (MIT, ISC or similar, checked per use): box86/box64 (MIT), FEX-Emu (MIT), Blink (ISC), Zydis (MIT), iced-x86 (MIT), Agner Fog's tables.
-* Never copy, translate or port code from GPL or LGPL projects: Unicorn, QEMU, Wine, Bochs, DOSBox, Hangover, loadlibrary, Qiling, or Quake 2 itself. Reading them for general understanding is fine; transcribing them is not.
+* Studying and borrowing from these is fine (MIT, ISC or similar, checked per use): box86/box64 (MIT), FEX-Emu (MIT), Blink (ISC), DynamoRIO (BSD), wibo (MIT; its own sources only, not the LGPL Wine C runtime DLLs it can embed), N64Recomp (MIT), XenonRecomp (MIT), Zydis (MIT), iced-x86 (MIT), Agner Fog's tables.
+* Never copy, translate or port code from GPL, LGPL or AGPL projects: Unicorn, QEMU, Wine, Bochs, DOSBox, Hangover, loadlibrary, Qiling, winevdm, rev.ng, McSema, or Quake 2 itself. Intel Pin is proprietary and equally off limits. Reading them for general understanding is fine; transcribing them is not.
 * No game data, third-party binaries or copyrighted test DLLs go into the repository. Tests that need a real DLL read it from a path on the developer's machine.
