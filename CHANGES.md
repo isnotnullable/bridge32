@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | JIT: SSE moves, arithmetic, logic, compares and conversions inline; docs |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 7468866 | 2026-12-15 03:42 | isnotnullable (Opus 5.5) | JIT: SSE moves, arithmetic, logic, compares and conversions inline; docs |
 
 ### PR #14: Performance: the JIT, part 1: integer core (branch `jit`)
 
