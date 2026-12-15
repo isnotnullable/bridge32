@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Docs for PR #26: README (performance rows for each step, Windows CI figures, change of direction), PERFORMANCE part 8 and plan, ROADMAP; CHANGES |
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 40945f3 | 2026-12-15 21:19 | isnotnullable (Fable 5.2) | Docs for PR #26: README (performance rows for each step, Windows CI figures, change of direction), PERFORMANCE part 8 and plan, ROADMAP; CHANGES |
 | 17ba346 | 2026-12-15 21:14 | isnotnullable (Fable 5.2) | JIT: C runtime functions that return a float (`sqrt`, `atan2`, `sin`, ...) keep the guest's x87 registers in the host's: `fnstenv`/`fldenv` around the call and the result pushed by translated code, in place of a whole state save and restore; unit test `win32.x87_fp_leaf` |
 | 87e9a16 | 2026-12-15 21:06 | isnotnullable (Fable 5.2) | JIT: `fnstenv` and `fldenv` inline; jitdiff covers them |
 | 1ac1bed | 2026-12-15 20:45 | isnotnullable (Fable 5.2) | JIT: `bt`/`bts`/`btr`/`btc` with a register bit offset on memory inline; the guest view's reserved ends grow to 256 MiB; jitdiff covers them |
