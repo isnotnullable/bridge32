@@ -1,13 +1,13 @@
 # bridge32
 
 > [!WARNING]
-> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, the host and guest can call each other with typed signatures, and a built-in kernel32 and C runtime let unmodified DLLs run (an unmodified zlib DLL matches native zlib). Structured exceptions and C++ exceptions work within a call, and guests are single-threaded. The API will change without notice, and nothing here is ready for production use.
+> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, the host and guest can call each other with typed signatures, and a built-in kernel32 and C runtime let unmodified DLLs run (unmodified zlib and Lua DLLs match native builds). Structured exceptions and C++ exceptions work within a call, and guests are single-threaded. The API will change without notice, and nothing here is ready for production use.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. Milestone 4 (x87, MMX, SSE and SSE2) is done too. Milestone 5 is under way: the typed call bridge, the kernel32/CRT layer and exception dispatch (SEH and C++) are ready, and more real-world DLLs come next. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 5 are done: the integer interpreter, guest memory, the hardware-checked test harness, the PE loader, x87, MMX, SSE and SSE2, the typed call bridge, the built-in kernel32 and C runtime, and structured and C++ exceptions. The real-world suite runs unmodified zlib and Lua DLLs and matches native builds. Milestones 6 and 7 (Quake 2) happen in the consumer's repository. See [ROADMAP.md](ROADMAP.md).
 
 ## Feature status
 
@@ -26,7 +26,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Vendor differences (`b32_cpu_set_fp_model`) | ready | M4 | Where Intel and AMD give different results, bridge32 follows the CPU it runs on by default; `B32_FPMODEL_INTEL` or `B32_FPMODEL_AMD` give one vendor's results on any host. Covers `rcpps`/`rcpss`/`rsqrtps`/`rsqrtss`, from tables recorded on real CPUs and checked on all 2^32 inputs against two Intel Xeon generations and AMD EPYC Zen 3, Zen 4 and Zen 5 (all agree within each vendor); non-x86 hosts default to Intel. CI checks each runner's CPU. Undefined flags and results elsewhere follow Intel. |
 | msvcrt / kernel32 imports | partial | M5 | `b32_process_add_win32`: kernel32, msvcrt (also as msvcrtd, msvcr70, msvcr71 and crtdll), ntdll, user32, winmm and advapi32 basics. Heaps, virtual memory, files confined to a host directory (with msvcrt's text mode), `printf`/`scanf` families, strings, time with host-supplied clocks, math with `_CI*` and `_ftol`, `_controlfp`, `setjmp`/`longjmp`, TLS, critical sections, `LoadLibraryA`/`GetProcAddress`. Not yet: threads, `FreeLibrary` unloading, msvcrt's own C++ frame handler (`__CxxFrameHandler`; DLLs built with the static CRT bring theirs). Anything else becomes a stub that names itself. |
 | Structured and C++ exceptions | ready | M5 | Guest faults (access violations, divide errors, illegal instructions, x87 and SSE errors) and `RaiseException` go to the handlers on the guest's `fs:[0]` chain with Windows' `EXCEPTION_RECORD` and `CONTEXT`. `RtlUnwind`, msvcrt's `_except_handler3` and unwind helpers, and `_CxxThrowException` are built in. Only frames inside the current host-to-guest call are searched: with no handler there, a fault ends the run as before, and an exception never unwinds through host code. Checked with an MSVC-built DLL (static CRT) using `__try`/`__except`, `__finally` and C++ `try`/`catch`. |
-| Real-world DLL check | partial | M5 | zlib 1.3.1, built from source by MinGW (msvcrt) and by MSVC (static CRT), runs unmodified and must match native zlib line for line. More libraries come next. |
+| Real-world DLL check | partial | M5 | Built from source by MinGW (msvcrt) and by MSVC (static CRT), run unmodified and compared with native builds of the same sources: zlib 1.3.1 (913 transcript lines) and Lua 5.4.7 (scripts covering arithmetic, strings, tables, coroutines and errors). More libraries can follow the same pattern. |
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | planned | | Guests are single-threaded. |
@@ -118,6 +118,17 @@ ctest --test-dir build -C Release -R zlib_dll --output-on-failure
 ```
 
 Two clones, because zlib's CMake build renames `zconf.h` in its source tree.
+
+`b32_luatest` does the same for Lua: `tests/realworld/lua` builds Lua's own sources as `lua54.dll`, and four scripts (arithmetic and formatting, strings and patterns, tables, metatables and coroutines, and errors, which `longjmp` across Lua's C frames) must give the same results as native Lua.
+
+```powershell
+git clone -b v5.4.7 https://github.com/lua/lua.git lua-src
+cmake -S tests/realworld/lua -B build-lua32 -A Win32 "-DLUA_SOURCE=$PWD/lua-src"
+cmake --build build-lua32 --config Release
+cmake -S . -B build -A x64 "-DBRIDGE32_LUA_DLL=$PWD/build-lua32/Release/lua54.dll" "-DBRIDGE32_LUA_SOURCE=$PWD/lua-src"
+cmake --build build --config Release --target b32_luatest
+ctest --test-dir build -C Release -R lua_dll --output-on-failure
+```
 
 `b32_ehtest` checks exceptions with a DLL built from `tests/realworld/eh` by 32-bit MSVC with the static CRT: `__try`/`__except` around access violations, division by zero and `RaiseException`, `__finally` blocks, a filter that continues execution, and C++ `throw`/`catch` through frames with destructors. The CRT's own frame handlers run in the guest. The DLL's C++ file is guest test input; the library stays C.
 
