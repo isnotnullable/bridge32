@@ -107,6 +107,9 @@ typedef struct b32_win32 {
     w32_fakemod *fakemods;
     uint32_t process_heap;      /* HANDLE of heap 0                          */
     uint32_t uef;               /* SetUnhandledExceptionFilter's filter      */
+    uint32_t seh_dispatch_ret;  /* thunks a handler / the filter return to   */
+    uint32_t seh_uef_ret;
+    int seh_abnormal;           /* a __finally runs because of an unwind     */
     uint8_t *reserved;          /* reserved-not-committed pages, 1 bit each  */
     vregion *vregions;
 } b32_win32;
@@ -181,6 +184,7 @@ uint64_t w32_now_us(b32_win32 *w);
 void w32_kernel32_init(b32_win32 *w);
 void w32_msvcrt_init(b32_win32 *w);
 void w32_misc_init(b32_win32 *w);
+void w32_seh_init(b32_win32 *w);
 void w32_stdio_destroy(b32_win32 *w);
 
 #endif

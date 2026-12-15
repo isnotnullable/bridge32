@@ -140,7 +140,7 @@ jobs:
         run: ctest --test-dir build -R zlib_dll --output-on-failure
 
   realworld-windows:
-    name: Real-world DLLs (MSVC, static CRT)
+    name: Real-world DLLs (MSVC, static CRT, exceptions)
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -153,13 +153,21 @@ jobs:
         run: |
           cmake -S zlib-dll-src -B build-zlib32 -A Win32 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           cmake --build build-zlib32 --config Release --target zlib
+      - name: Build the exception test DLL (SEH and C++, static CRT)
+        run: |
+          cmake -S tests/realworld/eh -B build-eh -A Win32
+          cmake --build build-eh --config Release
       - name: Build
         shell: pwsh
         run: |
           $dll = (Get-ChildItem build-zlib32/Release -Filter *.dll | Select-Object -First 1).FullName
           Write-Host "zlib DLL: $dll"
-          cmake -S . -B build -A x64 "-DBRIDGE32_ZLIB_DLL=$dll" "-DBRIDGE32_ZLIB_SOURCE=${{ github.workspace }}/zlib-native-src"
-          cmake --build build --config Release --target b32_zlibtest
+          cmake -S . -B build -A x64 "-DBRIDGE32_ZLIB_DLL=$dll" "-DBRIDGE32_ZLIB_SOURCE=${{ github.workspace }}/zlib-native-src" `
+            "-DBRIDGE32_EH_DLL=${{ github.workspace }}/build-eh/Release/ehtest.dll"
+          cmake --build build --config Release --target b32_zlibtest b32_ehtest
+      - name: Exceptions
+        timeout-minutes: 5
+        run: ctest --test-dir build -C Release -R eh_dll --output-on-failure --timeout 120
       - name: zlib
         timeout-minutes: 10
         run: ctest --test-dir build -C Release -R zlib_dll --output-on-failure --timeout 500

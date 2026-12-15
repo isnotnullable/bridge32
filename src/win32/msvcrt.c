@@ -920,7 +920,6 @@ FN(c_exit) { char b[64]; USE; snprintf(b, sizeof b, "exit(%d)", a[0].i); fatal(w
 FN(c_abort) { USE; fatal(w, "abort()"); }
 FN(c_amsg_exit) { char b[64]; USE; snprintf(b, sizeof b, "_amsg_exit(%d) (a C runtime error)", a[0].i); fatal(w, b); }
 FN(c_purecall) { USE; fatal(w, "_purecall (a pure virtual function)"); }
-FN(c_cxx_throw) { USE; fatal(w, "_CxxThrowException: C++ exceptions are not supported yet"); }
 FN(c_handler) { USE; r->i = 1; }    /* ExceptionContinueSearch */
 FN(c_signal) { USE; r->u = 0; }     /* SIG_DFL */
 FN(c_raise) { char b[64]; USE; snprintf(b, sizeof b, "raise(%d)", a[0].i); fatal(w, b); }
@@ -1010,7 +1009,6 @@ static const w32_export crt[] = {
     { "_cexit", "v()", C, c_nothing }, { "_c_exit", "v()", C, c_nothing },
     { "exit", "v(i)", C, c_exit }, { "_exit", "v(i)", C, c_exit }, { "abort", "v()", C, c_abort },
     { "_amsg_exit", "v(i)", C, c_amsg_exit }, { "_purecall", "i()", C, c_purecall },
-    { "_CxxThrowException", "v(pp)", B32_STDCALL, c_cxx_throw },
     { "_except_handler3", "i(pppp)", C, c_handler }, { "_except_handler4_common", "i(pppppp)", C, c_handler },
     { "__CxxFrameHandler", "i(pppp)", C, c_handler }, { "__CxxFrameHandler3", "i(pppp)", C, c_handler },
     { "_XcptFilter", "i(up)", C, c_zero }, { "__CppXcptFilter", "i(up)", C, c_zero },
