@@ -116,9 +116,9 @@ enum {
     B32_CC_LOGIC = 5 << 2,
     B32_CC_INC   = 6 << 2,
     B32_CC_DEC   = 7 << 2,
-    /* cc_res holds the host's own EFLAGS after the same operation (the JIT
-     * runs shifts and multiplies natively); its status bits are the flags */
-    B32_CC_HOST  = 8 << 2
+    /* The JIT's spill of the host's flags: cc_res bit 0 is OF, bits 8..15
+     * are what lahf gave (SF ZF - AF - PF - CF) */
+    B32_CC_LAHF  = 8 << 2
 };
 
 #define B32_NOREG 8   /* index of the always-zero pseudo register */
@@ -196,8 +196,7 @@ struct b32_cpu {
      * jit_limit; anything that needs the run loop's attention (a stop, a
      * write to translated code) sets it to 0. */
     uint64_t jit_limit;
-    uint64_t jit_end;         /* the count at which r12 reaches 0 (jit.c) */
-    void *jit_tab;            /* eip -> host code, direct mapped          */
+    uint64_t jit_base;        /* the count when host code was entered     */
     uint8_t *jit_mbase;       /* guest memory as host code reaches it     */
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
     uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */
