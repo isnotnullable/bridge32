@@ -260,6 +260,11 @@ int b32_simd_has_imm8(unsigned op);
 int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx);
 void b32_x87_select(b32_insn *o, unsigned opcode, unsigned modrm_byte);
 void b32_fpu_reset(b32_cpu *c);
+/* The register stack, for HLE code: push (0 on an unmasked stack overflow),
+ * pop (indefinite with a stack fault when empty) and read st(i). */
+int     b32_fpu_push80(b32_cpu *c, b32_f80 v);
+b32_f80 b32_fpu_pop80(b32_cpu *c);
+b32_f80 b32_fpu_st80(const b32_cpu *c, unsigned i);
 /* 0F AE /0../3: fxsave fxrstor ldmxcsr stmxcsr; 9B: fwait */
 extern const b32_handler b32_h_fxsave, b32_h_fxrstor, b32_h_ldmxcsr, b32_h_stmxcsr, b32_h_fwait;
 
