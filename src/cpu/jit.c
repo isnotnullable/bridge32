@@ -51,7 +51,11 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b) { (void)c; (void)b; return
 #include <stddef.h>
 #include <stdlib.h>
 #if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
 #  include <windows.h>
+#  undef grp3   /* dlgs.h names dialog controls grp1..grp4 */
 #else
 #  include <sys/mman.h>
 #endif
