@@ -15,7 +15,9 @@
  * results are fully defined, with conditional jumps, flag reads (adc, sbb,
  * setcc, cmovcc, pushf), memory reads and writes, and sometimes a load from
  * an unmapped page that faults. The comparison covers the exit, eip,
- * registers, eflags (AF aside: shifts leave it undefined), the data area
+ * registers, eflags (AF aside: shifts leave it undefined, and Intel and AMD set
+ * it differently; pushf results are masked in the register and on the
+ * stack), the data area
  * and the stack.
  */
 #include "bridge32/bridge32.h"
@@ -92,7 +94,9 @@ static void gen(insn *i, int allow_fault)
         break;
     }
     case 16: put(i, 0x9C); put(i, 0x58u + (unsigned)d);                               /* pushf; pop r */
-             put(i, 0x81); put(i, 0xE0u | (unsigned)d); put32(i, ~0x10u); break;      /* and r, ~AF */
+             put(i, 0x81); put(i, 0xE0u | (unsigned)d); put32(i, ~0x10u);             /* and r, ~AF */
+             put(i, 0x50u + (unsigned)d); put(i, 0x58u + (unsigned)d); break;         /* push r; pop r, so the
+                                                    stack slot holds the masked value too */
     case 17: put(i, 0x50u + (unsigned)s); put(i, 0x58u + (unsigned)d); break;          /* push; pop */
     case 18: put(i, pick(2) ? 0xF8 : 0xF9); break;                                    /* clc / stc */
     case 19: put(i, 0xF5); break;                                                     /* cmc */
