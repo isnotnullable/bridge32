@@ -37,6 +37,7 @@
  */
 #include "jit.h"
 #include "ops.h"
+#include "simd.h"
 
 #if !B32_HOST_JIT
 
@@ -92,7 +93,7 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
-enum { ST_SLOW, ST_SLOW_EXIT, ST_XCHK, ST_STOP };
+enum { ST_SLOW, ST_SLOW_EXIT, ST_XCHK, ST_STOP, ST_MX };
 typedef struct { int type, lab, back, i, remat, areg, nbytes, slow; } stub;
 
 typedef struct jc {
@@ -116,7 +117,7 @@ typedef struct jc {
 struct b32_jit {
     uint8_t *mem;
     size_t used, base_used;
-    uint8_t *enter, *exit, *exit_eip, *dispatch, *link, *call_fn, *mat_dyn;
+    uint8_t *enter, *exit, *exit_eip, *dispatch, *link, *call_fn, *mat_dyn, *mx_load;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -489,7 +490,12 @@ enum { GR, GW, GRW };
 /* The interpreter's fast-path test for an access of n bytes at the guest
  * address in host register a; jumps to the slow path when it fails. Uses
  * rax and the host flags. */
-static void guard(jc *j, int a, int n, int mode)
+static void guard_x(jc *j, int a, int n, int mode, int aligned);
+static void guard(jc *j, int a, int n, int mode) { guard_x(j, a, n, mode, 0); }
+
+/* aligned: a misaligned access takes the slow path (16-byte SSE operands
+ * that must be aligned, which the host also requires) */
+static void guard_x(jc *j, int a, int n, int mode, int aligned)
 {
     int slow = slow_label(j);
     mov_rr(j, 4, RAX, a);
@@ -507,7 +513,11 @@ static void guard(jc *j, int a, int n, int mode)
         alu_ri(j, 4, 7, RAX, want);
         jcc_l(j, 5, slow);                   /* jne */
     }
-    if (n > 1) {
+    if (aligned) {
+        O(j, 1, 0xF6, 1, 0, a, NULL, F_BM);  /* test a-low, n-1 */
+        eb(j, (unsigned)(n - 1));
+        jcc_l(j, 5, slow);
+    } else if (n > 1) {
         /* aligned accesses cannot cross a page; others are checked aside */
         stub *s = stub_new(j, ST_XCHK);
         s->areg = a;
@@ -713,6 +723,172 @@ static void push_addr(jc *j)
     guard(j, RDX, 4, GW);
 }
 
+/* ---- SSE ------------------------------------------------------------------ */
+
+#define XM(i) CPU(OFF(xmm) + 16 * (int32_t)((i) & 7))
+
+/* [pfx] 0F op with an xmm (or GPR) reg field; w: REX.W */
+static void sse(jc *j, unsigned pfx, unsigned op, int reg, int rmr, const mop *m, int w)
+{
+    if (pfx) eb(j, pfx);
+    O(j, w ? 8 : 4, 0x0F00u | op, 2, reg, rmr, m, 0);
+}
+static void movups_ld(jc *j, int x, mop m) { sse(j, 0, 0x10, x, -1, &m, 0); }
+static void movups_st(jc *j, mop m, int x) { sse(j, 0, 0x11, x, -1, &m, 0); }
+
+/* Floating-point SSE runs inline only while the host's MXCSR holds the
+ * guest's, which mx_load arranges when the guest masks every exception
+ * (otherwise the handler must produce the exact fault). */
+static void need_mx(jc *j)
+{
+    stub *s = stub_new(j, ST_MX);
+    s->slow = slow_label(j);
+    s->back = lab_new(j);
+    alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
+    jcc_l(j, 4, s->lab);                      /* je: not loaded */
+    lab_bind(j, s->back);
+    clobber(j);
+}
+
+/* The source operand: guest memory at rdx (n bytes), or for a register
+ * xmm1, loaded here (the b32_cpu's xmm array is not 16-byte aligned, and
+ * SSE memory operands must be). Returns 1 for xmm1. */
+static int sse_src(jc *j, const b32_insn *in, int n, int al)
+{
+    if (!in->mem) { movups_ld(j, 1, XM(in->rm)); return 1; }
+    guard_x(j, RDX, n, GR, al && n == 16);
+    return 0;
+}
+/* [pfx] 0F op reg, source as sse_src left it */
+static void sse_s(jc *j, unsigned pfx, unsigned op, int reg, int x1)
+{
+    mop m = GMEM(RDX);
+    if (x1) sse(j, pfx, op, reg, 1, NULL, 0);
+    else sse(j, pfx, op, reg, -1, &m, 0);
+}
+
+static int emit_sse(jc *j, const b32_insn *in)
+{
+    unsigned f = in->imm2, op = in->opcode;
+    int dbl = (f & V_DBL) != 0, scal = (f & V_SCAL) != 0, al = (f & V_AL) != 0;
+    int src;
+
+    if (!(f & V_X) || (f & (V_SRCMM | V_DSTMM))) return 0;
+    if (in->mem && in->asz16) return 0;
+
+    if (in->fn == b32_h_farith) {
+        unsigned pfx = scal ? (dbl ? 0xF2 : 0xF3) : (dbl ? 0x66 : 0);
+        if (in->op > F_SQRT || j->c->soft_fp) return 0;
+        if (in->mem) ea(j, in);
+        src = sse_src(j, in, scal ? (dbl ? 8 : 4) : 16, al);
+        need_mx(j);
+        movups_ld(j, 0, XM(in->reg));
+        sse_s(j, pfx, op, 0, src);
+        movups_st(j, XM(in->reg), 0);
+        return 1;
+    }
+    if (in->fn == b32_h_pint) {
+        static const uint8_t hop[4] = { 0xDB, 0xDF, 0xEB, 0xEF };   /* pand pandn por pxor */
+        if (in->op < P_AND || in->op > P_XOR) return 0;
+        if (!in->mem && in->rm == in->reg && (in->op == P_XOR || in->op == P_ANDN)) {
+            alu_rr(j, 4, 6, RAX, RAX);               /* xorps x, x: zero */
+            mov_mr(j, 8, XM(in->reg), RAX);
+            mov_mr(j, 8, CPU(OFF(xmm) + 16 * (in->reg & 7) + 8), RAX);
+            clobber(j);
+            return 1;
+        }
+        if (in->mem) ea(j, in);
+        src = sse_src(j, in, 16, al);
+        movups_ld(j, 0, XM(in->reg));
+        sse_s(j, 0x66, hop[in->op - P_AND], 0, src);
+        movups_st(j, XM(in->reg), 0);
+        return 1;
+    }
+    if (in->fn == b32_h_smov) {
+        switch (in->op) {
+        case M_LOAD16:
+            if (in->mem) { ea(j, in); guard_x(j, RDX, 16, GR, al); movups_ld(j, 0, GMEM(RDX)); }
+            else movups_ld(j, 0, XM(in->rm));
+            movups_st(j, XM(in->reg), 0);
+            return 1;
+        case M_STORE16:
+            movups_ld(j, 0, XM(in->reg));
+            if (in->mem) {
+                ea(j, in);
+                guard_x(j, RDX, 16, GW, al);
+                movups_st(j, GMEM(RDX), 0);
+            } else {
+                movups_st(j, XM(in->rm), 0);
+            }
+            return 1;
+        case M_MOVSS: case M_MOVSD: {
+            int w = in->op == M_MOVSD;
+            if (in->mem) {
+                ea(j, in);
+                guard(j, RDX, w ? 8 : 4, GR);
+                if (w) { mop m = GMEM(RDX); sse(j, 0xF3, 0x7E, 0, -1, &m, 0); }   /* movq xmm0, m64 */
+                else { mop m = GMEM(RDX); sse(j, 0x66, 0x6E, 0, -1, &m, 0); }     /* movd xmm0, m32 */
+                movups_st(j, XM(in->reg), 0);
+            } else {
+                mov_rm(j, w ? 8 : 4, RAX, XM(in->rm));
+                mov_mr(j, w ? 8 : 4, XM(in->reg), RAX);
+            }
+            return 1;
+        }
+        case M_MOVSS_ST: case M_MOVSD_ST: {
+            int w = in->op == M_MOVSD_ST;
+            if (in->mem) { ea(j, in); guard(j, RDX, w ? 8 : 4, GW); }
+            mov_rm(j, w ? 8 : 4, RAX, XM(in->reg));
+            if (in->mem) mov_mr(j, w ? 8 : 4, GMEM(RDX), RAX);
+            else mov_mr(j, w ? 8 : 4, XM(in->rm), RAX);
+            return 1;
+        }
+        default:
+            return 0;
+        }
+    }
+    if (j->c->soft_fp) return 0;
+    if (in->fn == b32_h_comis) {
+        if (in->mem) ea(j, in);
+        src = sse_src(j, in, dbl ? 8 : 4, 0);
+        need_mx(j);
+        movups_ld(j, 0, XM(in->reg));
+        sse_s(j, dbl ? 0x66 : 0, in->op ? 0x2E : 0x2F, 0, src);
+        cc_store_host(j);
+        return 1;
+    }
+    if (in->fn == b32_h_cvt) {
+        switch (in->op) {
+        case C_SI2SS: case C_SI2SD:
+            if (in->mem) { ea(j, in); guard(j, RDX, 4, GR); }
+            need_mx(j);
+            movups_ld(j, 0, XM(in->reg));
+            if (in->mem) { mop m = GMEM(RDX); sse(j, in->op == C_SI2SS ? 0xF3 : 0xF2, 0x2A, 0, -1, &m, 0); }
+            else sse(j, in->op == C_SI2SS ? 0xF3 : 0xF2, 0x2A, 0, G[in->rm], NULL, 0);
+            movups_st(j, XM(in->reg), 0);
+            return 1;
+        case C_SS2SI: case C_SD2SI:
+            if (in->mem) ea(j, in);
+            src = sse_src(j, in, in->op == C_SS2SI ? 4 : 8, 0);
+            need_mx(j);
+            sse_s(j, in->op == C_SS2SI ? 0xF3 : 0xF2, in->imm ? 0x2C : 0x2D, RAX, src);
+            mov_rr(j, 4, G[in->reg], RAX);
+            return 1;
+        case C_SS2SD: case C_SD2SS:
+            if (in->mem) ea(j, in);
+            src = sse_src(j, in, in->op == C_SS2SD ? 4 : 8, 0);
+            need_mx(j);
+            movups_ld(j, 0, XM(in->reg));
+            sse_s(j, in->op == C_SS2SD ? 0xF3 : 0xF2, 0x5A, 0, src);
+            movups_st(j, XM(in->reg), 0);
+            return 1;
+        default:
+            return 0;
+        }
+    }
+    return 0;
+}
+
 /* Translates one non-terminating record. Returns 0, having emitted
  * nothing, when it must go to its handler. */
 static int emit_insn(jc *j, const b32_insn *in)
@@ -722,6 +898,7 @@ static int emit_insn(jc *j, const b32_insn *in)
     opd rm = m ? o_mem() : o_reg(in->rm);
 
     if (in->two_byte) {
+        if (emit_sse(j, in)) return 1;
         if (op >= 0x40 && op <= 0x4F && in->fn == T->cmovcc[v][m]) {
             if (m) { if (!ea(j, in)) return 0; guard(j, RDX, SZB(v), GR); }
             need_cc(j, in->op);
@@ -1094,6 +1271,12 @@ static void emit_stubs(jc *j)
             jcc_l(j, 7, s->slow);                /* ja */
             jmp_l(j, s->back);
             break;
+        case ST_MX:
+            call_cont(j, j->J->mx_load);
+            alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
+            jcc_l(j, 4, s->slow);                /* still not loaded: handler */
+            jmp_l(j, s->back);
+            break;
         default:   /* ST_STOP */
             mov_ri(j, RAX, j->b->eip);
             jmp_a(j, j->J->exit_eip);
@@ -1172,6 +1355,21 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
 
 /* ---- shared routines ----------------------------------------------------- */
 
+/* Puts the host's MXCSR back, keeping the flags guest code raised. Uses rcx. */
+static void mx_sync(jc *j)
+{
+    int skip = lab_new(j);
+    alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
+    jcc_l(j, 4, skip);
+    { mop m = CPU(OFF(jit_mx_tmp)); O(j, 4, 0x0FAE, 2, 3, -1, &m, 0); }    /* stmxcsr */
+    mov_rm(j, 4, RCX, CPU(OFF(jit_mx_tmp)));
+    alu_ri(j, 4, 4, RCX, 0x3F);
+    { mop m = CPU(OFF(mxcsr)); O(j, 4, 0x09, 1, RCX, -1, &m, 0); }         /* or [mxcsr], ecx */
+    { mop m = CPU(OFF(jit_host_mx)); O(j, 4, 0x0FAE, 2, 2, -1, &m, 0); }   /* ldmxcsr */
+    mov_mi(j, 1, CPU(OFF(jit_mx_live)), 0);
+    lab_bind(j, skip);
+}
+
 static void gen_shared(jc *j, struct b32_jit *J)
 {
     int k, ltab, leager;
@@ -1188,11 +1386,14 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_rm(j, 8, R12, CPU(OFF(pflags)));
     mov_rm(j, 8, R13, CPU(OFF(mbase)));
     reload(j);
+    mov_mi(j, 1, CPU(OFF(jit_mx_live)), 0);
     jmp_r(j, RAX);
 
     /* exit: rax is the return value */
     J->exit = j->p;
+    j->nlab = j->nfix = 0;
     spill(j);
+    mx_sync(j);
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xC4); eb(j, 0x28);          /* add rsp, 40 */
     eb(j, 0x41); eb(j, 0x5F); eb(j, 0x41); eb(j, 0x5E);          /* pop r15 r14 */
     eb(j, 0x41); eb(j, 0x5D); eb(j, 0x41); eb(j, 0x5C);          /* pop r13 r12 */
@@ -1235,15 +1436,30 @@ static void gen_shared(jc *j, struct b32_jit *J)
     spill(j);
     mov_mr(j, 8, CPU(OFF(cur)), RAX);
     mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
+    mx_sync(j);
     mov_rr(j, 8, ARG1, RBX);
     mov_rr(j, 8, ARG2, RAX);
     call_m(j, M(RAX, 0));                                         /* call [rax]: fn */
     reload(j);
     jmp_r(j, RBP);
 
+    /* mx_load: loads the guest's MXCSR when it masks every exception */
+    J->mx_load = j->p;
+    {
+        int out = lab_new(j);
+        mov_rm(j, 4, RAX, CPU(OFF(mxcsr)));
+        alu_ri(j, 4, 4, RAX, 0x1F80);
+        alu_ri(j, 4, 7, RAX, 0x1F80);
+        jcc_l(j, 5, out);
+        { mop m = CPU(OFF(jit_host_mx)); O(j, 4, 0x0FAE, 2, 3, -1, &m, 0); }   /* stmxcsr */
+        { mop m = CPU(OFF(mxcsr)); O(j, 4, 0x0FAE, 2, 2, -1, &m, 0); }         /* ldmxcsr */
+        mov_mi(j, 1, CPU(OFF(jit_mx_live)), 1);
+        lab_bind(j, out);
+        jmp_r(j, RBP);
+    }
+
     /* mat_dyn: host flags from the lazy state, by cc_op at run time */
     J->mat_dyn = j->p;
-    j->nlab = j->nfix = 0;
     ltab = lab_new(j);
     leager = lab_new(j);
     mov_rm(j, 4, RAX, CPU(OFF(cc_op)));
