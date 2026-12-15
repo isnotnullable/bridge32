@@ -85,10 +85,17 @@ struct b32_mem {
     uint8_t  *pflags;     /* B32_NUM_PAGES entries                          */
     uint32_t  code_gen;   /* bumped whenever translated code may be stale   */
     size_t    host_page;  /* host commit granularity                        */
+    /* The guest view: the same memory mapped again, with host protection
+     * that follows the guest's (mem.c), or NULL. For translated code only. */
+    uint8_t  *gbase;
+    void     *hmap;       /* Windows: the section both views map            */
+    int       fd;         /* Linux: the memory object both views map        */
 };
 
 /* Called when a write hits a page with translated code on it. */
 void b32_mem_code_written(b32_mem *mem, uint32_t page);
+/* Called when a block is decoded from a page: writes to it must be seen. */
+void b32_mem_code_built(b32_mem *mem, uint32_t page);
 
 B32_INLINE uint8_t *b32_host(const b32_mem *m, uint32_t a) { return m->base + a; }
 
@@ -109,9 +116,9 @@ enum {
     B32_CC_LOGIC = 5 << 2,
     B32_CC_INC   = 6 << 2,
     B32_CC_DEC   = 7 << 2,
-    /* cc_res holds the host's own EFLAGS after the same operation (the JIT
-     * runs shifts and multiplies natively); its status bits are the flags */
-    B32_CC_HOST  = 8 << 2
+    /* The JIT's spill of the host's flags: cc_res bit 0 is OF, bits 8..15
+     * are what lahf gave (SF ZF - AF - PF - CF) */
+    B32_CC_LAHF  = 8 << 2
 };
 
 #define B32_NOREG 8   /* index of the always-zero pseudo register */
@@ -189,11 +196,14 @@ struct b32_cpu {
      * jit_limit; anything that needs the run loop's attention (a stop, a
      * write to translated code) sets it to 0. */
     uint64_t jit_limit;
-    void *jit_tab;            /* eip -> host code, direct mapped          */
+    uint64_t jit_base;        /* the count when host code was entered     */
+    uint8_t *jit_mbase;       /* guest memory as host code reaches it     */
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
     uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */
     uint32_t jit_mx_tmp;
-    uint8_t jit_mx_live;      /* host code runs with the guest's MXCSR    */
+    uint8_t jit_mx_live;      /* host code runs with the guest's MXCSR and
+                               * xmm registers on the host                */
+    uint8_t jit_host_xmm[32]; /* the host's xmm6 and xmm7 meanwhile (Windows) */
     uint8_t jit_x87_live;     /* ... and the guest's x87 state, from:     */
     uint8_t jit_x87_img[108]; /* the fnsave/frstor image                  */
     uint16_t jit_host_fcw;    /* the host's x87 control word meanwhile    */

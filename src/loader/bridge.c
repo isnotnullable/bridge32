@@ -158,21 +158,21 @@ static double f64_of(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
 static uint32_t bits_f32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static uint64_t bits_f64(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
 
-static b32_val load_scalar(uint8_t t, uint64_t raw)
+/* Writes the value in place: building it aside and copying it would read 8
+ * bytes that were just written as 4, which stalls on every argument. */
+static void load_scalar(uint8_t t, uint64_t raw, b32_val *v)
 {
-    b32_val v;
-    memset(&v, 0, sizeof v);
+    memset(v, 0, sizeof *v);
     switch (t) {
-    case T_I8:  v.i = (int8_t)raw; break;
-    case T_U8:  v.u = (uint8_t)raw; break;
-    case T_I16: v.i = (int16_t)raw; break;
-    case T_U16: v.u = (uint16_t)raw; break;
-    case T_I64: v.ul = raw; break;
-    case T_F32: v.f = f32_of((uint32_t)raw); break;
-    case T_F64: v.d = f64_of(raw); break;
-    default:    v.u = (uint32_t)raw; break;
+    case T_I8:  v->i = (int8_t)raw; break;
+    case T_U8:  v->u = (uint8_t)raw; break;
+    case T_I16: v->i = (int16_t)raw; break;
+    case T_U16: v->u = (uint16_t)raw; break;
+    case T_I64: v->ul = raw; break;
+    case T_F32: v->f = f32_of((uint32_t)raw); break;
+    case T_F64: v->d = f64_of(raw); break;
+    default:    v->u = (uint32_t)raw; break;
     }
-    return v;
 }
 
 /* The 32 or 64 bits a scalar occupies on the stack or in edx:eax. */
@@ -218,9 +218,10 @@ static void dispatch(b32_cpu *c, void *user)
         size_t n = (g->type[i] == T_I64 || g->type[i] == T_F64) ? 8 : 4;
         if (g->reg[i] >= 0) raw = c->r[(int)g->reg[i]];
         else if (g->type[i] == T_STRUCT) { memset(&args[i], 0, sizeof args[i]); args[i].p = base + g->off[i]; continue; }
-        else if (sp) memcpy(&raw, sp + g->off[i], n);
+        else if (sp && n == 4) { uint32_t r32; memcpy(&r32, sp + g->off[i], 4); raw = r32; }
+        else if (sp) memcpy(&raw, sp + g->off[i], 8);
         else b32_mem_read(c->mem, base + g->off[i], &raw, n);
-        args[i] = load_scalar(g->type[i], raw);
+        load_scalar(g->type[i], raw, &args[i]);
     }
     memset(&args[g->nargs], 0, sizeof args[0]);
     if (g->variadic) args[g->nargs].p = base + g->stack_bytes;
@@ -236,6 +237,11 @@ static void dispatch(b32_cpu *c, void *user)
 
     b->fn(b->p, b->user, args, &ret);
 
+    if (g->ret != T_VOID && g->ret != T_F32 && g->ret != T_F64 && g->ret != T_I64 && g->ret != T_STRUCT &&
+        g->ret != T_I8 && g->ret != T_U8 && g->ret != T_I16 && g->ret != T_U16) {
+        c->r[B32_EAX] = ret.u;                     /* the usual result, as above */
+        return;
+    }
     switch (g->ret) {
     case T_VOID: break;
     case T_F32: push_st0(c, ret.f); break;
@@ -401,7 +407,7 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
                     memcpy(ret->h, tmp, g.ret_size);
                 }
                 break;
-            default: *ret = load_scalar(g.ret, c->r[B32_EAX]); break;
+            default: load_scalar(g.ret, c->r[B32_EAX], ret); break;
             }
         } else if (g.ret == T_F32 || g.ret == T_F64) {
             b32_fpu_pop80(c);       /* keep the x87 stack balanced */

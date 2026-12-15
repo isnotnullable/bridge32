@@ -69,6 +69,12 @@ target_include_directories(bridge32
   PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   PRIVATE src)
 target_compile_options(bridge32 PRIVATE ${B32_WARN})
+# The call bridge converts each argument by its type. As a jump table that
+# is an indirect jump which goes wrong whenever the type changes; as
+# compares, the branch predictor follows the signature.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  set_source_files_properties(src/loader/bridge.c PROPERTIES COMPILE_OPTIONS "-fno-jump-tables")
+endif()
 if(NOT WIN32)
   target_link_libraries(bridge32 PUBLIC m)   # libm for the x87 transcendentals
 endif()
