@@ -1260,3 +1260,33 @@ void b32_x87_select(b32_insn *in, unsigned opcode, unsigned m)
         }
     }
 }
+
+/* ---- host access to the register stack (HLE returns, the call bridge) ---- */
+
+int b32_fpu_push80(b32_cpu *c, b32_f80 v) { return push(c, v); }
+
+b32_f80 b32_fpu_pop80(b32_cpu *c)
+{
+    b32_f80 v;
+    if (is_empty(c, 0)) {
+        stack_underflow(c);
+        return f80_indefinite;
+    }
+    v = st(c, 0);
+    pop(c);
+    return v;
+}
+
+b32_f80 b32_fpu_st80(const b32_cpu *c, unsigned i)
+{
+    return is_empty(c, i & 7) ? f80_indefinite : st(c, i & 7);
+}
+
+void b32_cpu_fpu_push(b32_cpu *c, double d)
+{
+    f80_env e;
+    e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
+    push(c, f80_from_double(&e, d));
+}
+
+double b32_cpu_fpu_pop(b32_cpu *c) { return f80_to_double(b32_fpu_pop80(c)); }

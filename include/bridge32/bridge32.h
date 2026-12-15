@@ -298,8 +298,10 @@ B32_API const char *b32_process_last_error(const b32_process *p);
 
 /* Provides a host function for an import. dll is matched without regard
  * to case or a ".dll" suffix. pop_bytes is the stdcall argument size (0
- * for cdecl). An import nobody provides becomes a stub that logs its name
- * and ends the run with B32_EXIT_UNIMPLEMENTED when the guest calls it. */
+ * for cdecl). A later registration of the same import replaces an earlier
+ * one, so a host can override a built-in. An import nobody provides
+ * becomes a stub that logs its name and ends the run with
+ * B32_EXIT_UNIMPLEMENTED when the guest calls it. */
 B32_API b32_status b32_process_add_import(b32_process *p, const char *dll, const char *name,
                                           b32_hle_fn fn, void *user, uint16_t pop_bytes);
 B32_API b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, uint16_t ordinal,
@@ -332,10 +334,111 @@ B32_API uint32_t b32_module_export_ordinal(b32_module *m, uint16_t ordinal);
  * All registers, eip and esp are restored afterwards, so it is safe to call
  * from inside an HLE callback. Returns B32_EXIT_NONE when the function
  * returned normally (eax in *ret), otherwise the exit that stopped it. */
-typedef enum b32_callconv { B32_CDECL = 0, B32_STDCALL = 1 } b32_callconv;
+typedef enum b32_callconv {
+    B32_CDECL = 0,    /* caller removes the arguments                       */
+    B32_STDCALL = 1,  /* callee removes them                                */
+    B32_THISCALL = 2, /* first argument in ecx, callee removes the rest     */
+    B32_FASTCALL = 3  /* first two small integer arguments in ecx and edx   */
+} b32_callconv;
 B32_API b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
                                   const uint32_t *args, unsigned nargs,
                                   uint32_t *ret, b32_exit_info *info);
+
+/* ------------------------------------------------------------------------ */
+/* Typed calls: signatures, callbacks both ways, varargs                    */
+/* ------------------------------------------------------------------------ */
+
+/* A signature names a function's result and argument types, one letter
+ * each, as "RESULT(ARGS)":
+ *
+ *   v  void (result only; "i()" and "i(v)" both take no arguments)
+ *   i  int32         u  uint32        p  guest pointer (a 32-bit address)
+ *   c  int8          C  uint8         s  int16          S  uint16
+ *   l  int64         f  float         d  double
+ *   {N} a struct of N bytes, passed by value
+ *   .  last in ARGS: variadic (cdecl only)
+ *
+ * so int printf(const char *, ...) is "i(p.)" and
+ * float dot(vec3_t a, vec3_t b) taking two pointers is "f(pp)".
+ * Calls follow 32-bit MSVC rules (MinGW matches them): float and double
+ * results come back in st(0); structs of 1, 2, 4 or 8 bytes in eax or
+ * edx:eax; larger structs through a hidden pointer passed first. At most
+ * B32_SIG_MAX_ARGS arguments. */
+#define B32_SIG_MAX_ARGS 32
+
+/* One argument or result. Integers narrower than 32 bits use i or u. */
+typedef union b32_val {
+    int32_t  i;
+    uint32_t u;
+    int64_t  l;
+    uint64_t ul;
+    float    f;
+    double   d;
+    uint32_t p;   /* guest address */
+    void    *h;   /* struct by value: host bytes (host-to-guest arguments)
+                     or a host buffer of the struct's size (results) */
+} b32_val;
+
+/* A host function the guest calls through a signature. args holds one
+ * value per argument. A struct argument arrives as the guest address of
+ * its copy (args[i].p). For a variadic signature, args[nargs].p is the
+ * guest address of the first variadic argument, which is what
+ * b32_format takes. Set *ret for the result; for a struct result ret->h
+ * already points at a zeroed host buffer of the struct's size to fill. */
+typedef void (*b32_bridge_fn)(b32_process *p, void *user, const b32_val *args, b32_val *ret);
+
+/* Provides an import as a typed host function. Like
+ * b32_process_add_import, and the stdcall argument size comes from the
+ * signature. B32_ERR_INVAL for a bad signature. */
+B32_API b32_status b32_process_add_import_sig(b32_process *p, const char *dll, const char *name,
+                                              b32_callconv cc, const char *signature,
+                                              b32_bridge_fn fn, void *user);
+B32_API b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, uint16_t ordinal,
+                                                      b32_callconv cc, const char *signature,
+                                                      b32_bridge_fn fn, void *user);
+
+/* A guest-callable address for a host function: store it in a guest
+ * function-pointer table (an engine's import struct, a qsort comparator).
+ * Returns 0 for a bad signature or when the thunk area is full. */
+B32_API uint32_t b32_process_host_callback(b32_process *p, b32_callconv cc, const char *signature,
+                                           b32_bridge_fn fn, void *user);
+
+/* Calls a guest function (an export, or a function pointer the guest
+ * handed out) with typed arguments. For a struct argument args[i].h points
+ * at its bytes; for a struct result set ret->h to a buffer of its size
+ * first. A variadic function is called with the actual argument types
+ * spelled out. Everything else is as b32_process_call. */
+B32_API b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, const char *signature,
+                                      const b32_val *args, b32_val *ret, b32_exit_info *info);
+
+/* Formats a guest printf-style format string with guest arguments starting
+ * at va (a variadic bridge's args[nargs].p, or a guest va_list), with the
+ * rules of 32-bit msvcrt.dll. Writes at most size-1 bytes and a
+ * terminator; returns the full length, or -1 when fmt is unreadable. */
+B32_API int b32_format(b32_process *p, char *out, size_t size, uint32_t fmt, uint32_t va);
+
+/* x87 register stack access for HLE functions that take or return values
+ * there (as MSVC's _CIsin family does): push a double, or pop st(0). */
+B32_API void   b32_cpu_fpu_push(b32_cpu *cpu, double v);
+B32_API double b32_cpu_fpu_pop(b32_cpu *cpu);
+
+/* ------------------------------------------------------------------------ */
+/* Guest heap                                                               */
+/* ------------------------------------------------------------------------ */
+
+/* Allocates guest memory for data the host hands to the guest. Blocks are
+ * 16-byte aligned; the bookkeeping lives on the host, so guest overruns
+ * cannot corrupt it. The CRT's malloc and kernel32's HeapAlloc use the
+ * same heap. All return 0 on failure. */
+B32_API uint32_t b32_process_malloc(b32_process *p, uint32_t size);
+B32_API uint32_t b32_process_calloc(b32_process *p, uint32_t size);   /* zeroed */
+B32_API uint32_t b32_process_realloc(b32_process *p, uint32_t addr, uint32_t size);
+B32_API void     b32_process_free(b32_process *p, uint32_t addr);
+/* Copies a host string into a new guest block. */
+B32_API uint32_t b32_process_strdup(b32_process *p, const char *s);
+/* Host view of a guest string: NULL unless it is mapped up to and
+ * including its terminator. Valid until that memory is unmapped. */
+B32_API const char *b32_process_str(b32_process *p, uint32_t addr);
 
 #ifdef __cplusplus
 }

@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #10: Milestone 5, part 1: the typed call bridge, guest heap and printf formatting (branch `m5-bridge`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Typed calls both ways, host callbacks, varargs formatting and a guest heap |
+
 ### PR #9: Roadmap: older and unusual hardware (branch `roadmap-exotic-hw`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 531ce0e | 2026-12-15 01:00 | isnotnullable (Opus 5.5) | Merge PR #9 into main |
+| 69bdf62 | 2026-12-15 01:00 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 451c70a | 2026-12-15 00:58 | isnotnullable (Opus 5.5) | Roadmap: split the hardware item into v1 now and opt-in options later |
 | 901fa0e | 2026-12-15 00:57 | isnotnullable (Opus 5.5) | Roadmap: what bridge32 does about older and unusual x86 hardware |
 

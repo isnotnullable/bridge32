@@ -7,7 +7,7 @@ bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs insi
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. Milestone 4 (x87, MMX, SSE and SSE2) is done too. The kernel32/CRT import layer is next. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. Milestone 4 (x87, MMX, SSE and SSE2) is done too. Milestone 5 is under way: the typed call bridge is ready, and the kernel32/CRT import layer is next. See [ROADMAP.md](ROADMAP.md).
 
 ## Feature status
 
@@ -18,14 +18,15 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Guest memory (4 GiB space, page protections, precise faults) | ready | M2 | |
 | Integer CPU (user-mode IA-32 integer ISA, 16-bit operand/address sizes, FS/GS bases) | ready | M2 | Checked against real Intel and AMD CPUs. No `lock` semantics across threads; segment descriptor tables not modelled. |
 | Host functions called from the guest (HLE traps) | ready | M3 | `b32_cpu_add_hle`, `b32_process_add_import`. Arguments are read by hand with `b32_hle_arg`. |
-| Host-to-guest calls | partial | M3 | `b32_process_call`: cdecl and stdcall with 32-bit integer or pointer arguments, result in eax. No float, double, 64-bit or struct arguments or results yet (M5). |
+| Host-to-guest calls | ready | M3 | `b32_process_call` for plain integer calls; `b32_process_call_sig` for every signature type (see the typed call bridge). Calls nest inside host callbacks. |
 | PE32 DLL loading | ready | M3 | Relocations, imports, delay-load imports, exports by name, ordinal and forwarder, static TLS, DllMain, dependencies via a callback. Missing imports stop the run with their name. No unloading (`DLL_PROCESS_DETACH`). Forwarders are tested with MinGW-built DLLs only. |
 | x87 floating point | ready | M4 | Every x87 instruction, including `fsave`/`fxsave`, precision and rounding control, and exceptions (an unmasked one stops the run with `B32_EXIT_FPU` at the next x87 instruction, like `#MF`). Arithmetic is bit-exact with real CPUs; `fsin`, `fcos`, `fptan`, `fpatan`, `f2xm1`, `fyl2x` and `fyl2xp1` agree to about 50 bits. |
 | MMX | ready | M4 | Shares the x87 registers as on real CPUs (`emms` included). |
 | SSE and SSE2 | ready | M4 | All of SSE and SSE2 except SSE3 and later. MXCSR rounding, DAZ, FTZ and exception flags are exact; an unmasked exception stops the run with `B32_EXIT_SIMD` (like `#XM`), and misaligned 16-byte operands with `B32_EXIT_GP`. `rcpps`/`rsqrtps` differ between Intel and AMD: see the next row. |
 | Vendor differences (`b32_cpu_set_fp_model`) | ready | M4 | Where Intel and AMD give different results, bridge32 follows the CPU it runs on by default; `B32_FPMODEL_INTEL` or `B32_FPMODEL_AMD` give one vendor's results on any host. Covers `rcpps`/`rcpss`/`rsqrtps`/`rsqrtss`, from tables recorded on real CPUs and checked on all 2^32 inputs against two Intel Xeon generations and AMD EPYC Zen 3, Zen 4 and Zen 5 (all agree within each vendor); non-x86 hosts default to Intel. CI checks each runner's CPU. Undefined flags and results elsewhere follow Intel. |
 | msvcrt / kernel32 imports | planned | M5 | Until then the host must provide every import itself. |
-| Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | planned | M5 | |
+| Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
+| Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | planned | | Guests are single-threaded. |
 | JIT | planned | M8+ | Interpreter only: about 345 million guest instructions per second on a 2.3 GHz Xeon. |
 | Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Other 64-bit hosts are untested. |

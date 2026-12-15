@@ -74,6 +74,8 @@ struct b32_process {
     int      tls_count;
 
     struct missing_import *missing;  /* stubs for unresolved imports */
+    struct b32_heap *heap;           /* guest heap (heap.c), made on first use */
+    struct b32_bridge *bridges;      /* typed host functions (bridge.c) */
 
     char last_error[256];
 };
@@ -83,6 +85,12 @@ void b32_proc_error(b32_process *p, const char *fmt, ...);
 
 /* Lower-cases, strips any path and a trailing ".dll". out must hold 256. */
 void b32_norm_dll(const char *in, char *out);
+
+/* Registers an import (process.c); the latest registration of a name wins. */
+b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
+                               b32_hle_fn fn, void *user, uint16_t pop_bytes);
+/* Builds an HLE thunk in the thunk area; returns its guest address or 0. */
+uint32_t b32_proc_new_thunk(b32_process *p, int hle_index, uint16_t pop_bytes);
 
 /* Allocates zeroed guest memory from the loader heap. 0 on failure. */
 uint32_t b32_proc_alloc(b32_process *p, uint32_t size, uint32_t align);
@@ -94,6 +102,26 @@ uint32_t b32_proc_resolve(b32_process *p, const char *dll, const char *name, uin
 /* Exports with a forwarding depth guard. */
 uint32_t b32_module_export_depth(b32_module *m, const char *name, int depth);
 uint32_t b32_module_export_ordinal_depth(b32_module *m, uint16_t ordinal, int depth);
+
+/* The guest heap (heap.c). heap_id 0 is the process heap; other ids are
+ * HeapCreate heaps, freed together by b32_heap_free_all. */
+uint32_t  b32_heap_alloc(b32_process *p, uint32_t size, unsigned heap_id, int zero);
+uint32_t  b32_heap_realloc(b32_process *p, uint32_t addr, uint32_t size, unsigned heap_id, int zero);
+int       b32_heap_free(b32_process *p, uint32_t addr);       /* 0: not a heap block */
+long long b32_heap_size(b32_process *p, uint32_t addr);       /* -1: not a heap block */
+void      b32_heap_free_all(b32_process *p, unsigned heap_id);
+void      b32_heap_destroy(b32_process *p);
+void      b32_bridge_destroy(b32_process *p);
+
+/* printf formatting (format.c). The format is host text (fmt, fmt_len) or,
+ * when fmt is NULL, a guest string at fmt_guest. *va walks the guest
+ * arguments and is left after the last one used. Returns the full length;
+ * out gets at most size-1 bytes and a terminator (when size > 0). */
+size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size_t fmt_len,
+                   uint32_t fmt_guest, uint32_t *va);
+
+/* Signature check for b32_process_add_import_sig (bridge.c). */
+int b32_sig_check(const char *text, b32_callconv cc);
 
 /* Loads the image (pe.c). */
 b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_t size,

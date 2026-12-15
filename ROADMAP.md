@@ -9,11 +9,11 @@
 
 ## In progress
 
-* **M5: CRT/kernel32 HLE and the call bridge** is next (see Planned).
+* **M5: CRT/kernel32 HLE and the call bridge.** Part 1 (PR #10) is the typed call bridge. Signatures are short strings (`"d(dfi)"`, `"i(p.)"`, `"{12}(ii)"`) covering int8 to int64, float, double, pointers and structs by value, in cdecl, stdcall, thiscall and fastcall with MSVC's rules for results (st(0) for floats, edx:eax, hidden pointers for larger structs). `b32_process_call_sig` calls guest code; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions, the latter as a plain address to put in a function-pointer table. Variadic host functions get the guest address of their first variadic argument, and `b32_format` formats a guest format string with msvcrt.dll's rules (three-digit exponents, `1.#INF`, `%I64d`, `%S`). A guest heap (`b32_process_malloc` and friends) keeps its bookkeeping on the host. Next: the kernel32 and msvcrt subset on top of these, then zlib and other open-source DLLs run unmodified.
 
 ## Planned
 
-* **M5: CRT/kernel32 HLE and the call bridge.** The msvcrt and kernel32 subset that mods import, with logging stubs for anything else. Signature descriptors for host-to-guest and guest-to-host calls (cdecl and stdcall, ints, floats, doubles, pointers, structs), callbacks both ways, and varargs (`printf`-style) formatting.
+* **M5, the rest: the kernel32 and msvcrt subset** that mods import (heap, files limited to a host-chosen directory, strings, time, `rand`, the `printf` and `scanf` families, math including MSVC's `_CI*` and `_ftol` helpers, TLS, `LoadLibraryA`/`GetProcAddress` for a second guest DLL), with logging stubs for anything else.
 * **Real-world DLL suite.** Beyond Quake 2 mods: unmodified 32-bit DLLs built from open-source libraries (zlib, Lua, SQLite and similar, with MSVC and MinGW), plus other plugin-style DLLs, run through bridge32 and compared against the same calls made natively in a 32-bit process. The open-source ones are built from source in CI; anything copyrighted is read from a local path and never committed. Most of these need the CRT and kernel32 layer, so the suite grows alongside M5.
 * **M6 and M7: Quake 2 bring-up and full support, in the GPL consumer repository.** The library side only provides what those need.
 * **M8: mods smoke suite, profiling, and a JIT decision.**
