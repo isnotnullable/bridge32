@@ -104,10 +104,24 @@ static int dual_open(b32_mem *m)
 #if defined(_WIN32)
     HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE | SEC_RESERVE,
                                   (DWORD)(size >> 32), (DWORD)size, NULL);
-    void *a, *b;
+    void *a, *b = NULL;
+    int tries;
     if (!h) return 0;
     a = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)size);
-    b = a ? MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)size) : NULL;
+    /* The guest view goes right above a reserved, inaccessible area. A view
+     * can't be mapped into a reservation, so find room for both, give it
+     * back and take the two parts; another thread can get in between, so
+     * try a few times. */
+    for (tries = 0; a && !b && tries < 16; tries++) {
+        uint8_t *p = (uint8_t *)VirtualAlloc(NULL, (SIZE_T)(size + B32_GLOW_SIZE), MEM_RESERVE, PAGE_NOACCESS);
+        void *g;
+        if (!p) break;
+        VirtualFree(p, 0, MEM_RELEASE);
+        g = VirtualAlloc(p, B32_GLOW_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+        if (!g) continue;
+        b = MapViewOfFileEx(h, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)size, p + B32_GLOW_SIZE);
+        if (!b) VirtualFree(g, 0, MEM_RELEASE);
+    }
     if (!a || !b) {
         if (a) UnmapViewOfFile(a);
         CloseHandle(h);
@@ -123,7 +137,14 @@ static int dual_open(b32_mem *m)
     if (fd < 0) return 0;
     if (ftruncate(fd, (off_t)size) != 0) { close(fd); return 0; }
     a = mmap(NULL, (size_t)size, PROT_NONE, MAP_SHARED | MAP_NORESERVE, fd, 0);
-    b = a != MAP_FAILED ? mmap(NULL, (size_t)size, PROT_NONE, MAP_SHARED | MAP_NORESERVE, fd, 0) : MAP_FAILED;
+    /* the guest view, right above a reserved, inaccessible area */
+    b = a != MAP_FAILED ? mmap(NULL, (size_t)(size + B32_GLOW_SIZE), PROT_NONE,
+                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0) : MAP_FAILED;
+    if (b != MAP_FAILED) {
+        void *g = b;
+        b = mmap((uint8_t *)g + B32_GLOW_SIZE, (size_t)size, PROT_NONE, MAP_SHARED | MAP_NORESERVE | MAP_FIXED, fd, 0);
+        if (b == MAP_FAILED) munmap(g, (size_t)(size + B32_GLOW_SIZE));
+    }
     if (a == MAP_FAILED || b == MAP_FAILED) {
         if (a != MAP_FAILED) munmap(a, (size_t)size);
         close(fd);
@@ -143,10 +164,11 @@ static void dual_close(b32_mem *m)
 {
 #if defined(_WIN32)
     UnmapViewOfFile(m->gbase);
+    VirtualFree(m->gbase - B32_GLOW_SIZE, 0, MEM_RELEASE);
     UnmapViewOfFile(m->base);
     CloseHandle((HANDLE)m->hmap);
 #elif defined(__linux__)
-    munmap(m->gbase, (size_t)(B32_RESERVE_SIZE + B32_GUARD_SIZE));
+    munmap(m->gbase - B32_GLOW_SIZE, (size_t)(B32_RESERVE_SIZE + B32_GUARD_SIZE + B32_GLOW_SIZE));
     munmap(m->base, (size_t)(B32_RESERVE_SIZE + B32_GUARD_SIZE));
     close(m->fd);
 #else

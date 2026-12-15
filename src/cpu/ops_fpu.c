@@ -74,6 +74,10 @@ static unsigned pc_bits(uint16_t cw)
 
 /* Starts an x87 operation: checks for a pending error (#MF), records the
  * instruction for fstenv, and prepares the rounding environment. */
+/* The control word as the x87 keeps it: bit 6 reads as 1, and bits 7 and
+ * 13 to 15 do not exist (fldcw FFFFh, fnstcw gives 1F7Fh on real CPUs). */
+#define CW_LOAD(v) ((uint16_t)(((v) & 0x1F3Fu) | 0x40u))
+
 static void begin(b32_cpu *c, const b32_insn *in, f80_env *e)
 {
     if (B32_UNLIKELY(FPU->sw & SW_ES)) b32_raise(c, B32_EXIT_FPU);
@@ -978,7 +982,7 @@ static void x_fnclex(b32_cpu *c, const b32_insn *in) { (void)in; FPU->sw &= (uin
 static void x_fldcw(b32_cpu *c, const b32_insn *in)
 {
     uint16_t cw = (uint16_t)b32_rd16(c, b32_ea(c, in));
-    FPU->cw = (uint16_t)(cw | 0x40);
+    FPU->cw = CW_LOAD(cw);
     /* unmasking a pending exception makes it an error at the next insn */
     if (FPU->sw & ~FPU->cw & SW_EXC) FPU->sw |= SW_ES | SW_B;
     else FPU->sw &= (uint16_t)~(SW_ES | SW_B);
@@ -1041,14 +1045,14 @@ static void store_env(b32_cpu *c, const b32_insn *in, uint32_t a)
 static void load_env(b32_cpu *c, const b32_insn *in, uint32_t a)
 {
     if (in->osz == 2) {
-        FPU->cw = (uint16_t)(b32_rd16(c, a) | 0x40);
+        FPU->cw = CW_LOAD(b32_rd16(c, a));
         set_sw(c, (uint16_t)b32_rd16(c, a + 2));
         set_tw(c, (uint16_t)b32_rd16(c, a + 4));
         FPU->fip = b32_rd16(c, a + 6);
         FPU->fdp = b32_rd16(c, a + 10);
         FPU->fop = 0;
     } else {
-        FPU->cw = (uint16_t)(b32_rd16(c, a) | 0x40);
+        FPU->cw = CW_LOAD(b32_rd16(c, a));
         set_sw(c, (uint16_t)b32_rd16(c, a + 4));
         set_tw(c, (uint16_t)b32_rd16(c, a + 8));
         FPU->fip = b32_rd32(c, a + 12);
@@ -1134,7 +1138,7 @@ b32_status b32_cpu_set_fxstate(b32_cpu *c, const uint8_t in[512])
     unsigned i;
     uint32_t mx = get32(in + 24);
     if (mx & ~MXCSR_MASK) return B32_ERR_INVAL;
-    FPU->cw = (uint16_t)(get16(in) | 0x40);
+    FPU->cw = CW_LOAD(get16(in));
     set_sw(c, (uint16_t)get16(in + 2));
     FPU->empty = (uint8_t)~in[4];
     FPU->fop = (uint16_t)(get16(in + 6) & 0x7FF);
