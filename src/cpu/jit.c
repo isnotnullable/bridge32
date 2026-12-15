@@ -1102,7 +1102,61 @@ static int emit_x87(jc *j, const b32_insn *in)
     if (!k) return 0;
     n = (k >> 8) & 0xFF;
     if (in->mem && (!(k & (B32_X87J_RD | B32_X87J_WR)) || in->asz16)) return 0;
+    if ((k & (B32_X87J_STENV | B32_X87J_LDENV)) && !j->fast) return 0;
     need_x87(j);                           /* first: loading it calls into C */
+    if (k & (B32_X87J_STENV | B32_X87J_LDENV)) {
+        /* fnstenv and fldenv, as MSVC's C runtime uses around its float
+         * helpers: the host's instruction on the guest's memory, which has
+         * the control, status and tag words right. fip, fop and fdp are
+         * the guest's, which the b32_cpu has (the host's own are of its
+         * code). */
+        mop m;
+        flush_fip(j);
+        ea(j, in);
+        if (j->gdir) { lea(j, 4, RDX, M(j->gbase, j->gdisp)); j->gdir = 0; }
+        m = MX(RDX, R13, 0, 0);
+        if (k & B32_X87J_STENV) {
+            /* all 28 bytes or none: the last four are tried first, and a
+             * fault in the first page happens before anything is stored */
+            mov_rm(j, 4, RAX, MX(RDX, R13, 0, 24));
+            mov_mr(j, 4, MX(RDX, R13, 0, 24), RAX);
+            O(j, 4, 0xD9, 1, 6, -1, &m, 0);                         /* fnstenv */
+            mov_rm(j, 4, RAX, CPU(O_FPU(fip)));
+            mov_mr(j, 4, MX(RDX, R13, 0, 12), RAX);
+            movzx_rm(j, RAX, CPU(OFF(seg_sel) + 2 * B32_CS), 2);
+            mov_mr(j, 2, MX(RDX, R13, 0, 16), RAX);
+            movzx_rm(j, RAX, CPU(O_FPU(fop)), 2);
+            mov_mr(j, 2, MX(RDX, R13, 0, 18), RAX);
+            mov_rm(j, 4, RAX, CPU(O_FPU(fdp)));
+            mov_mr(j, 4, MX(RDX, R13, 0, 20), RAX);
+            movzx_rm(j, RAX, CPU(OFF(seg_sel) + 2 * B32_DS), 2);
+            mov_mr(j, 2, MX(RDX, R13, 0, 24), RAX);
+            mov_mi(j, 2, MX(RDX, R13, 0, 26), 0xFFFF);
+        } else {
+            /* a control word that unmasks an exception is the handler's */
+            int slow = slow_label(j);
+            movzx_rm(j, RCX, m, 2);
+            unary_r(j, 4, 2, RCX);
+            lea(j, 4, RCX, MX(-1, RCX, 2, 0));
+            movzx_rr(j, RCX, RCX, 1);
+            eb(j, 0xE3); eb(j, 5);
+            jmp_l(j, slow);
+            O(j, 4, 0xD9, 1, 4, -1, &m, 0);                         /* fldenv */
+            mov_rm(j, 4, RAX, MX(RDX, R13, 0, 12));
+            mov_mr(j, 4, CPU(O_FPU(fip)), RAX);
+            mov_rm(j, 4, RAX, MX(RDX, R13, 0, 20));
+            mov_mr(j, 4, CPU(O_FPU(fdp)), RAX);
+            fl_need(j);
+            setcc_r(j, 0, RAX);                                     /* seto al */
+            eb(j, 0x9F);                                            /* lahf    */
+            movzx_rm(j, RCX, MX(RDX, R13, 0, 18), 2);
+            alu_ri(j, 4, 4, RCX, 0x7FF);
+            mov_mr(j, 2, CPU(O_FPU(fop)), RCX);
+            alu_ri(j, 1, 0, RAX, 0x7F);
+            eb(j, 0x9E);                                            /* sahf    */
+        }
+        return 1;
+    }
     if (in->mem) {
         ea(j, in);
         guard(j, RDX, (int)n, (k & B32_X87J_WR) ? GW : GR);

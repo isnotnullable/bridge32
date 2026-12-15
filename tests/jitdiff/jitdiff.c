@@ -414,7 +414,15 @@ static void gen(insn *i, int allow_fault)
     }
     case 24: case 25: {                                                               /* x87 registers */
         static const uint8_t ops[8] = { 0xC0, 0xC8, 0xE0, 0xF8 };   /* fadd fmul fsub fdivr st, st(i) */
-        switch (pick(6)) {
+        switch (pick(9)) {
+        case 6: put(i, 0xD9); memop(i, 6, allow_fault && pick(4) == 0); break;        /* fnstenv */
+        case 7: {                                                    /* fnstenv, fldenv of the same */
+            unsigned d8 = pick(100);
+            put(i, 0xD9); put(i, 0x73); put(i, d8);
+            put(i, 0xD9); put(i, 0x63); put(i, d8);
+            break;
+        }
+        case 8: put(i, 0xD9); memop(i, 4, allow_fault && pick(4) == 0); break;        /* fldenv of anything */
         case 0: put(i, 0xD8); put(i, ops[pick(4)] + pick(8)); break;
         case 1: put(i, 0xDE); put(i, 0xC1); break;                  /* faddp */
         case 2: put(i, 0xD9); put(i, 0xC8u + pick(8)); break;       /* fxch */

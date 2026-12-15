@@ -367,7 +367,9 @@ enum {
     B32_X87J_FCMOV = 16,  /* reads the guest's EFLAGS                    */
     B32_X87J_FCOMI = 32,  /* writes them                                 */
     B32_X87J_FLDCW = 64,  /* may unmask an exception                     */
-    B32_X87J_SWAX = 128   /* fnstsw ax                                   */
+    B32_X87J_SWAX = 128,  /* fnstsw ax                                   */
+    B32_X87J_STENV = 1 << 16,   /* fnstenv, 32-bit layout                */
+    B32_X87J_LDENV = 1 << 17    /* fldenv, 32-bit layout                 */
 };
 unsigned b32_x87_jit_class(const b32_insn *in);
 int  b32_x87_to_image(b32_cpu *c, uint8_t img[108]);
