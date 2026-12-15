@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #14: Performance: the JIT, part 1: integer core (branch `jit`)
+### PR #15: Performance: the JIT, part 2: SSE inline (branch `jit-sse`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 7468866 | 2026-12-15 03:42 | isnotnullable (Opus 5.5) | JIT: SSE moves, arithmetic, logic, compares and conversions inline; docs |
+
+### PR #14: Performance: the JIT, part 1: integer core (branch `jit`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 2fc5a3a | 2026-12-15 03:36 | isnotnullable (Opus 5.5) | Merge PR #14 into main |
+| 7edf889 | 2026-12-15 03:36 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 528bbcc | 2026-12-15 03:34 | isnotnullable (Opus 5.5) | JIT: build with windows.h |
 | ed9ad47 | 2026-12-15 03:32 | isnotnullable (Opus 5.5) | Docs: the JIT in PERFORMANCE, README, ROADMAP and THIRD_PARTY |
 | 751abd5 | 2026-12-15 03:32 | isnotnullable (Opus 5.5) | JIT: translate the integer core to x86-64 |
