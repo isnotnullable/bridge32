@@ -47,6 +47,9 @@ add_library(bridge32
   src/cpu/f80.c
   src/loader/process.c
   src/loader/pe.c
+  src/loader/heap.c
+  src/loader/bridge.c
+  src/loader/format.c
 )
 target_include_directories(bridge32
   PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
