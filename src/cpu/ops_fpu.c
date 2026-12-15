@@ -197,8 +197,69 @@ static void wr80(b32_cpu *c, uint32_t a, b32_f80 v)
 
 /* ---- arithmetic ------------------------------------------------------------ */
 
+#if B32_HOST_X87
+/*
+ * The host's own x87 for + - * /: the same unit the guest code was written
+ * for, so results, C1 and the flags are the hardware's. Used only while
+ * the guest masks every exception (an unmasked one must not reach the
+ * host, and is detected differently).
+ */
+#if !B32_HOST_X87_ASM
+static unsigned b32_x87_fnstcw(void) { uint16_t v; __asm__ volatile("fnstcw %0" : "=m"(v)); return v; }
+static void b32_x87_fldcw(unsigned cw) { uint16_t v = (uint16_t)cw; __asm__ volatile("fldcw %0" : : "m"(v)); }
+static unsigned b32_x87_fnstsw(void) { uint16_t v; __asm__ volatile("fnstsw %0" : "=m"(v)); return v; }
+static void b32_x87_fnclex(void) { __asm__ volatile("fnclex"); }
+#endif
+
+static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f80 b, uint16_t cw)
+{
+    b32_f80 r;
+    uint16_t cur, sw;
+    r.se = 0;
+    /* fldcw is slow: the guest's control word stays loaded until the run
+     * ends (b32_cpu_run puts the host's back) */
+    cur = (uint16_t)b32_x87_fnstcw();
+    if (cur != cw) {
+        if (!c->host_cw_saved) { c->host_cw = cur; c->host_cw_saved = 1; }
+        b32_x87_fldcw(cw);
+    }
+    /* fnclex is slow too. The host's sticky flags only need clearing when
+     * they hold one the guest's status word lacks, or IE or ZE (which would
+     * hide this operation's DE); otherwise what is left over is already in
+     * the guest's status word. */
+    sw = (uint16_t)b32_x87_fnstsw();
+    if (sw & (~c->fpu.sw | 0x05u) & 0x3Fu) b32_x87_fnclex();
+#if B32_HOST_X87_ASM
+    b32_x87_op(op, &a, &b, &r, &sw);
+#else
+    switch (op) {
+    case 0: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\t"
+                             "fadd %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
+                             : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    case 1: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\t"
+                             "fmul %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
+                             : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    case 4: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\t"
+                             "fsub %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
+                             : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    case 5: __asm__ volatile("fldt %[a]\n\tfldt %[b]\n\t"
+                             "fsub %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
+                             : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    case 6: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\t"
+                             "fdiv %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
+                             : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    default: __asm__ volatile("fldt %[a]\n\tfldt %[b]\n\t"
+                              "fdiv %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
+                              : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    }
+#endif
+    e->exc |= (sw & 0x3Fu) | ((sw & 0x200u) ? (unsigned)F80_C1 : 0u);
+    return r;
+}
+#endif
+
 /* op: 0 add 1 mul 2 com 3 comp 4 sub 5 subr 6 div 7 divr */
-static b32_f80 arith(f80_env *e, unsigned op, b32_f80 a, b32_f80 b)
+static b32_f80 arith_soft(f80_env *e, unsigned op, b32_f80 a, b32_f80 b)
 {
     switch (op) {
     case 0: return f80_add(e, a, b);
@@ -209,6 +270,13 @@ static b32_f80 arith(f80_env *e, unsigned op, b32_f80 a, b32_f80 b)
     default: return f80_div(e, b, a);
     }
 }
+
+#if B32_HOST_X87
+#define arith(e, op, a, b) ((!c->soft_fp && (FPU->cw & 0x3F) == 0x3F) ? host_arith(c, e, op, a, b, FPU->cw) \
+                                                                      : arith_soft(e, op, a, b))
+#else
+#define arith(e, op, a, b) arith_soft(e, op, a, b)
+#endif
 
 static void compare_cc(b32_cpu *c, int rel)
 {

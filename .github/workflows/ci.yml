@@ -43,6 +43,7 @@ jobs:
           ./build32/b32_refgen -seed ${{ github.run_id }} -per 96 -o live.b32v
           head -3 live.b32v
           ./build/tests/b32_insntest -max-fail 40 live.b32v
+          ./build/tests/b32_insntest -soft -max-fail 40 live.b32v
       - name: Check bridge32's rcp/rsqrt tables against this CPU
         # A CPU generation whose tables differ is reported, not a failure:
         # its tables are printed so they can be added.
@@ -103,6 +104,7 @@ jobs:
           }
           Get-Content live.b32v -TotalCount 3
           ./build/tests/Release/b32_insntest.exe -max-fail 40 live.b32v
+          ./build/tests/Release/b32_insntest.exe -soft -max-fail 40 live.b32v
       - name: Check bridge32's rcp/rsqrt tables against this CPU
         continue-on-error: true
         shell: pwsh
@@ -137,18 +139,26 @@ jobs:
           cmake -S tests/realworld/lua -B build-lua32 -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE=$PWD/tests/dll/toolchain-mingw32.cmake -DLUA_SOURCE=$PWD/lua-src
           cmake --build build-lua32
+      - name: Build the benchmark DLL
+        run: |
+          cmake -S tests/bench/dll -B build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=$PWD/tests/dll/toolchain-mingw32.cmake
+          cmake --build build-bench
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_WERROR=ON \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_WERROR=ON -DBRIDGE32_BENCH_DLL=$PWD/build-bench/bench.dll \
             -DBRIDGE32_ZLIB_DLL=$PWD/build-zlib32/libzlib.dll -DBRIDGE32_ZLIB_SOURCE=$PWD/zlib-native-src \
             -DBRIDGE32_LUA_DLL=$PWD/build-lua32/lua54.dll -DBRIDGE32_LUA_SOURCE=$PWD/lua-src
-          cmake --build build --target b32_zlibtest b32_luatest
+          cmake --build build --target b32_zlibtest b32_luatest b32_bench
       - name: zlib
         timeout-minutes: 10
         run: ctest --test-dir build -R zlib_dll --output-on-failure
       - name: Lua
         timeout-minutes: 5
         run: ctest --test-dir build -R lua_dll --output-on-failure
+      - name: Benchmark (rough on shared runners)
+        timeout-minutes: 15
+        run: ./build/tests/b32_bench build-bench/bench.dll --zlib build-zlib32/libzlib.dll --lua build-lua32/lua54.dll
 
   realworld-windows:
     name: Real-world DLLs (MSVC, static CRT, exceptions)
@@ -170,6 +180,10 @@ jobs:
         run: |
           cmake -S tests/realworld/lua -B build-lua32 -A Win32 "-DLUA_SOURCE=${{ github.workspace }}/lua-src"
           cmake --build build-lua32 --config Release
+      - name: Build the benchmark DLL
+        run: |
+          cmake -S tests/bench/dll -B build-bench -A Win32
+          cmake --build build-bench --config Release
       - name: Build the exception test DLL (SEH and C++, static CRT)
         run: |
           cmake -S tests/realworld/eh -B build-eh -A Win32
@@ -181,8 +195,9 @@ jobs:
           Write-Host "zlib DLL: $dll"
           cmake -S . -B build -A x64 "-DBRIDGE32_ZLIB_DLL=$dll" "-DBRIDGE32_ZLIB_SOURCE=${{ github.workspace }}/zlib-native-src" `
             "-DBRIDGE32_EH_DLL=${{ github.workspace }}/build-eh/Release/ehtest.dll" `
-            "-DBRIDGE32_LUA_DLL=${{ github.workspace }}/build-lua32/Release/lua54.dll" "-DBRIDGE32_LUA_SOURCE=${{ github.workspace }}/lua-src"
-          cmake --build build --config Release --target b32_zlibtest b32_ehtest b32_luatest
+            "-DBRIDGE32_LUA_DLL=${{ github.workspace }}/build-lua32/Release/lua54.dll" "-DBRIDGE32_LUA_SOURCE=${{ github.workspace }}/lua-src" `
+            "-DBRIDGE32_BENCH_DLL=${{ github.workspace }}/build-bench/Release/bench.dll"
+          cmake --build build --config Release --target b32_zlibtest b32_ehtest b32_luatest b32_bench
       - name: Exceptions
         timeout-minutes: 5
         run: ctest --test-dir build -C Release -R eh_dll --output-on-failure --timeout 120
@@ -192,3 +207,9 @@ jobs:
       - name: Lua
         timeout-minutes: 5
         run: ctest --test-dir build -C Release -R lua_dll --output-on-failure --timeout 120
+      - name: Benchmark (rough on shared runners)
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $zlib = (Get-ChildItem build-zlib32/Release -Filter *.dll | Select-Object -First 1).FullName
+          ./build/tests/Release/b32_bench.exe build-bench/Release/bench.dll --zlib $zlib --lua build-lua32/Release/lua54.dll

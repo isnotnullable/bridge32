@@ -7,12 +7,41 @@
 #ifndef B32_INTERNAL_H
 #define B32_INTERNAL_H
 
+/* x86-64 hosts run guest SSE arithmetic on their own SSE unit */
+#if defined(__x86_64__) || defined(_M_X64)
+#  define B32_HOST_SSE 1
+#else
+#  define B32_HOST_SSE 0
+#endif
+/* ... and their x87 arithmetic on the host's x87: inline assembly with GCC
+ * and Clang, src/cpu/x87_msvc.asm with MSVC (which has none for x64) */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#  define B32_HOST_X87 1
+#  define B32_HOST_X87_ASM 0
+#elif defined(_M_X64) && defined(_MSC_VER)
+#  define B32_HOST_X87 1
+#  define B32_HOST_X87_ASM 1
+#else
+#  define B32_HOST_X87 0
+#  define B32_HOST_X87_ASM 0
+#endif
+
 #include "bridge32/bridge32.h"
 #include "cpu/f80.h"
 
 #include <setjmp.h>
 #include <stdint.h>
 #include <string.h>
+
+#if B32_HOST_X87_ASM
+/* x87_msvc.asm. b32_x87_op: *r = *a op *b (op as in ops_fpu.c's arith),
+ * *sw = the status word right after the operation. */
+unsigned b32_x87_fnstcw(void);
+void b32_x87_fldcw(unsigned cw);
+unsigned b32_x87_fnstsw(void);
+void b32_x87_fnclex(void);
+void b32_x87_op(unsigned op, const void *a, const void *b, void *r, uint16_t *sw);
+#endif
 
 #if defined(_MSC_VER)
 #  define B32_INLINE static __forceinline
@@ -142,6 +171,9 @@ struct b32_cpu {
     /* SSE */
     uint32_t mxcsr;
     uint8_t  fp_model;    /* b32_fp_model: whose rcpps/rsqrtps results    */
+    uint8_t  soft_fp;     /* 1: never use the host's floating-point unit  */
+    uint8_t  host_cw_saved; /* the host x87 control word was changed ...   */
+    uint16_t host_cw;     /* ... from this, put back when a run ends      */
     union { uint8_t b[16]; uint32_t d[4]; uint64_t q[2]; } xmm[8];
 
     struct b32_hle_entry { b32_hle_fn fn; void *user; } *hle;
