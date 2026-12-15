@@ -15,10 +15,9 @@
  * results are fully defined, with conditional jumps, flag reads (adc, sbb,
  * setcc, cmovcc, pushf), memory reads and writes, and sometimes a load from
  * an unmapped page that faults. The comparison covers the exit, eip,
- * registers, eflags (AF aside: shifts leave it undefined, and Intel and AMD set
- * it differently; pushf results are masked in the register and on the
- * stack), the data area
- * and the stack.
+ * registers, eflags (AF aside: shifts leave it undefined and Intel and AMD
+ * hosts set it differently, so pushf results are masked in the register and
+ * on the stack), the data area and the stack.
  */
 #include "bridge32/bridge32.h"
 

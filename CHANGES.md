@@ -10,7 +10,9 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | JIT: leave out lazy-flag stores the next flag write overwrites; b32_jitdiff random-program test; docs |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge; tidy the jitdiff header comment |
+| 36dc0ad | 2026-12-15 17:28 | isnotnullable (Opus 5.5) | jitdiff: mask AF on the stack copy of pushf too (AMD CI hosts set it differently after shifts) |
+| a4a9fe8 | 2026-12-15 17:24 | isnotnullable (Opus 5.5) | JIT: leave out lazy-flag stores the next flag write overwrites; b32_jitdiff random-program test; docs |
 
 ### PR #17: Performance: direct C runtime calls, mul/div and x87 transcendentals (branch `crt-fast`)
 
