@@ -320,7 +320,9 @@ static uint32_t load_library(b32_win32 *w, const char *name)
             if (s == B32_OK && m) return m->base;
         }
     }
-    b32_proc_log(p, B32_LOG_WARN, "LoadLibrary(\"%s\") failed", name);
+    /* newer C runtimes probe for API sets and kernelbase, and cope */
+    b32_proc_log(p, (!strncmp(bn, "api-ms-win-", 11) || !strncmp(bn, "kernelbase", 10)) ? B32_LOG_INFO : B32_LOG_WARN,
+                 "LoadLibrary(\"%s\") failed", name);
     w32_set_last_error(w, W32_ERROR_MOD_NOT_FOUND);
     return 0;
 }
