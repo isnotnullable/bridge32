@@ -43,6 +43,8 @@ jobs:
           ./build32/b32_refgen -seed ${{ github.run_id }} -per 96 -o live.b32v
           head -3 live.b32v
           ./build/tests/b32_insntest -max-fail 40 live.b32v
+      - name: Record this CPU's rcp/rsqrt tables
+        run: ./build/tests/b32_approxdump -dump
 
   sanitizers:
     name: Linux x64 (ASan + UBSan)
@@ -98,3 +100,5 @@ jobs:
           }
           Get-Content live.b32v -TotalCount 3
           ./build/tests/Release/b32_insntest.exe -max-fail 40 live.b32v
+      - name: Record this CPU's rcp/rsqrt tables
+        run: ./build/tests/Release/b32_approxdump.exe -dump
