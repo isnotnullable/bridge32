@@ -6,11 +6,12 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### Docs: stale information in the README and the other docs (branch `claude/project-thread-udb7d0`)
+### PR #24: Docs: stale information in the README and the other docs (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | README: translator-first wording in the notice, status and overview, `b32_insntest` modes, `BRIDGE32_JIT`; ROADMAP: current figures against 32-bit native; THIRD_PARTY: Python |
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 24e161d | 2026-12-15 18:42 | isnotnullable (Fable 5.2) | README: translator-first wording in the notice, status and overview, `b32_insntest` modes, `BRIDGE32_JIT`; ROADMAP: current figures against 32-bit native; THIRD_PARTY: Python |
 
 ### PR #23: README: native 32-bit code as the performance baseline (branch `claude/project-thread-udb7d0`)
 
