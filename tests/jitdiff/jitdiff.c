@@ -15,7 +15,8 @@
  * results are fully defined, with conditional jumps, flag reads (adc, sbb,
  * setcc, cmovcc, pushf), memory reads, writes and read-modify-writes of
  * every size, x87 code (which checks the x87 state the JIT keeps on the
- * host and the fip/fop stores it defers) and sometimes an access that
+ * host and the fip/fop stores it defers), SSE and SSE2 code on xmm
+ * registers (which the JIT also keeps on the host) and sometimes an access that
  * takes the JIT's slow path: a load from an unmapped page, a store to a
  * read-only page, an access that runs over the end of a page into an
  * unmapped one (all three fault), or a store into the page the program
@@ -82,12 +83,108 @@ static void memop(insn *i, unsigned reg, int hard)
     }
 }
 
+/* An SSE instruction: [pfx] 0F op with xmm operands, or one with a general
+ * register or a store. Memory operands are [ebx+d8]; an operand that must
+ * be aligned sometimes is not (which faults). */
+static void gen_sse(insn *i, int allow_fault)
+{
+    /* pfx, opcode, memory bytes (16 | 0x80: aligned; 0: register form only), has imm8 */
+    static const uint8_t ops[][4] = {
+        { 0, 0x58, 0x90, 0 }, { 0, 0x59, 0x90, 0 }, { 0, 0x5C, 0x90, 0 }, { 0, 0x5E, 0x90, 0 },
+        { 0, 0x5D, 0x90, 0 }, { 0, 0x5F, 0x90, 0 }, { 0, 0x51, 0x90, 0 }, { 0, 0x54, 0x90, 0 },
+        { 0, 0x55, 0x90, 0 }, { 0, 0x56, 0x90, 0 }, { 0, 0x57, 0x90, 0 }, { 0, 0x14, 0x90, 0 },
+        { 0, 0x15, 0x90, 0 }, { 0, 0xC6, 0x90, 1 }, { 0, 0xC2, 0x90, 2 }, { 0, 0x5A, 8, 0 },
+        { 0, 0x5B, 0x90, 0 }, { 0, 0x10, 16, 0 }, { 0, 0x28, 0x90, 0 }, { 0, 0x12, 8, 0 }, { 0, 0x16, 8, 0 },
+        { 0x66, 0x58, 0x90, 0 }, { 0x66, 0x59, 0x90, 0 }, { 0x66, 0x5C, 0x90, 0 }, { 0x66, 0x5E, 0x90, 0 },
+        { 0x66, 0x5D, 0x90, 0 }, { 0x66, 0x5F, 0x90, 0 }, { 0x66, 0x51, 0x90, 0 }, { 0x66, 0x54, 0x90, 0 },
+        { 0x66, 0x57, 0x90, 0 }, { 0x66, 0x14, 0x90, 0 }, { 0x66, 0x15, 0x90, 0 }, { 0x66, 0xC6, 0x90, 1 },
+        { 0x66, 0xC2, 0x90, 2 }, { 0x66, 0x5A, 0x90, 0 }, { 0x66, 0x5B, 0x90, 0 }, { 0x66, 0xE6, 0x90, 0 },
+        { 0x66, 0x6F, 0x90, 0 }, { 0x66, 0x70, 0x90, 1 }, { 0x66, 0x60, 0x90, 0 }, { 0x66, 0x61, 0x90, 0 },
+        { 0x66, 0x62, 0x90, 0 }, { 0x66, 0x63, 0x90, 0 }, { 0x66, 0x64, 0x90, 0 }, { 0x66, 0x67, 0x90, 0 },
+        { 0x66, 0x68, 0x90, 0 }, { 0x66, 0x6B, 0x90, 0 }, { 0x66, 0x6C, 0x90, 0 }, { 0x66, 0x6D, 0x90, 0 },
+        { 0x66, 0x74, 0x90, 0 }, { 0x66, 0x75, 0x90, 0 }, { 0x66, 0x76, 0x90, 0 }, { 0x66, 0xD4, 0x90, 0 },
+        { 0x66, 0xD5, 0x90, 0 }, { 0x66, 0xDB, 0x90, 0 }, { 0x66, 0xDF, 0x90, 0 }, { 0x66, 0xEB, 0x90, 0 },
+        { 0x66, 0xEF, 0x90, 0 }, { 0x66, 0xF4, 0x90, 0 }, { 0x66, 0xF8, 0x90, 0 }, { 0x66, 0xFA, 0x90, 0 },
+        { 0x66, 0xFC, 0x90, 0 }, { 0x66, 0xFE, 0x90, 0 }, { 0x66, 0xD2, 0x90, 0 }, { 0x66, 0xE2, 0x90, 0 },
+        { 0x66, 0xF2, 0x90, 0 }, { 0x66, 0xDA, 0x90, 0 }, { 0x66, 0xEE, 0x90, 0 }, { 0x66, 0xE0, 0x90, 0 },
+        { 0xF3, 0x58, 4, 0 }, { 0xF3, 0x59, 4, 0 }, { 0xF3, 0x5C, 4, 0 }, { 0xF3, 0x5E, 4, 0 },
+        { 0xF3, 0x5D, 4, 0 }, { 0xF3, 0x5F, 4, 0 }, { 0xF3, 0x51, 4, 0 }, { 0xF3, 0x5A, 4, 0 },
+        { 0xF3, 0x5B, 0x90, 0 }, { 0xF3, 0xE6, 8, 0 }, { 0xF3, 0x10, 4, 0 }, { 0xF3, 0x7E, 8, 0 },
+        { 0xF3, 0x6F, 16, 0 }, { 0xF3, 0x70, 0x90, 1 }, { 0xF3, 0xC2, 4, 2 },
+        { 0xF2, 0x58, 8, 0 }, { 0xF2, 0x59, 8, 0 }, { 0xF2, 0x5C, 8, 0 }, { 0xF2, 0x5E, 8, 0 },
+        { 0xF2, 0x5D, 8, 0 }, { 0xF2, 0x5F, 8, 0 }, { 0xF2, 0x51, 8, 0 }, { 0xF2, 0x5A, 8, 0 },
+        { 0xF2, 0xE6, 0x90, 0 }, { 0xF2, 0x10, 8, 0 }, { 0xF2, 0x70, 0x90, 1 }, { 0xF2, 0xC2, 8, 2 },
+        { 0, 0x2E, 4, 0 }, { 0, 0x2F, 4, 0 }, { 0x66, 0x2E, 8, 0 }, { 0x66, 0x2F, 8, 0 },
+    };
+    /* stores: pfx, opcode, aligned */
+    static const uint8_t st[][3] = {
+        { 0, 0x11, 0 }, { 0, 0x29, 1 }, { 0xF3, 0x11, 0 }, { 0xF2, 0x11, 0 }, { 0, 0x13, 0 }, { 0, 0x17, 0 },
+        { 0x66, 0xD6, 0 }, { 0x66, 0x7E, 0 }, { 0x66, 0x7F, 1 }, { 0xF3, 0x7F, 0 }, { 0, 0x2B, 1 }
+    };
+    unsigned x = pick(8), y = pick(8), g = (unsigned)freg(), k;
+    i->n = 0;
+    switch (pick(16)) {
+    case 0: case 1: {                                 /* a store */
+        unsigned d8 = pick(100);
+        k = pick(sizeof st / sizeof st[0]);
+        if (st[k][2] && !(allow_fault && pick(10) == 0)) d8 &= ~15u;
+        if (st[k][0]) put(i, st[k][0]);
+        put(i, 0x0F); put(i, st[k][1]); put(i, 0x43u | x << 3); put(i, d8);
+        return;
+    }
+    case 2:                                           /* general registers */
+        switch (pick(11)) {
+        case 10: put(i, 0x0F); put(i, 0xC3); put(i, 0x43u | g << 3); put(i, pick(120)); break;      /* movnti */
+        case 0: put(i, 0x66); put(i, 0x0F); put(i, 0x6E); put(i, 0xC0u | x << 3 | g); break;        /* movd x, r */
+        case 1: put(i, 0x66); put(i, 0x0F); put(i, 0x7E); put(i, 0xC0u | x << 3 | g); break;        /* movd r, x */
+        case 2: put(i, pick(2) ? 0xF3 : 0xF2); put(i, 0x0F); put(i, 0x2A); put(i, 0xC0u | x << 3 | g); break;
+        case 3: put(i, pick(2) ? 0xF3 : 0xF2); put(i, 0x0F); put(i, 0x2Cu + pick(2)); put(i, 0xC0u | g << 3 | x); break;
+        case 4: if (pick(2)) put(i, 0x66);
+                put(i, 0x0F); put(i, 0x50); put(i, 0xC0u | g << 3 | x); break;                      /* movmskps / pd */
+        case 5: put(i, 0x66); put(i, 0x0F); put(i, 0xD7); put(i, 0xC0u | g << 3 | x); break;        /* pmovmskb */
+        case 6: put(i, 0x66); put(i, 0x0F); put(i, 0xC5); put(i, 0xC0u | g << 3 | x); put(i, rnd()); break;
+        case 7: put(i, 0x66); put(i, 0x0F); put(i, 0xC4); put(i, 0xC0u | x << 3 | g); put(i, rnd()); break;
+        case 8: put(i, 0x66); put(i, 0x0F); put(i, 0x6E); put(i, 0x43u | x << 3); put(i, pick(120)); break;
+        default: put(i, pick(2) ? 0xF3 : 0xF2); put(i, 0x0F); put(i, 0x2Cu + pick(2));
+                 put(i, 0x43u | g << 3); put(i, pick(120)); break;
+        }
+        return;
+    case 3: {                                         /* shifts by imm8 */
+        static const uint8_t sh[8][2] = { { 0x71, 2 }, { 0x71, 4 }, { 0x71, 6 }, { 0x72, 2 }, { 0x72, 4 },
+                                          { 0x72, 6 }, { 0x73, 2 }, { 0x73, 6 } };
+        k = pick(10);
+        put(i, 0x66); put(i, 0x0F);
+        if (k < 8) { put(i, sh[k][0]); put(i, 0xC0u | (unsigned)sh[k][1] << 3 | x); put(i, pick(70)); }
+        else { put(i, 0x73); put(i, 0xC0u | (k == 8 ? 3u : 7u) << 3 | x); put(i, pick(20)); }
+        return;
+    }
+    case 4: case 5:                                   /* load some data first */
+        put(i, 0x0F); put(i, 0x10); put(i, 0x43u | x << 3); put(i, pick(100));
+        return;
+    default:
+        k = pick(sizeof ops / sizeof ops[0]);
+        if (ops[k][0]) put(i, ops[k][0]);
+        put(i, 0x0F); put(i, ops[k][1]);
+        if (ops[k][2] && pick(3) == 0) {
+            unsigned d8 = pick(100);
+            if ((ops[k][2] & 0x80) && !(allow_fault && pick(10) == 0)) d8 &= ~15u;
+            put(i, 0x43u | x << 3); put(i, d8);
+        } else {
+            put(i, 0xC0u | x << 3 | y);
+        }
+        if (ops[k][3] == 1) put(i, rnd());
+        else if (ops[k][3] == 2) put(i, pick(8));
+        return;
+    }
+}
+
 /* One instruction. allow_fault: it may be the faulting load. */
 static void gen(insn *i, int allow_fault)
 {
     int d = freg(), s = freg();
     i->n = 0;
-    switch (pick(42)) {
+    switch (pick(48)) {
+    case 42: case 43: case 44: case 45: case 46: case 47: gen_sse(i, allow_fault); return;
     case 34: case 35: case 36: {                                                      /* byte registers */
         static const uint8_t bd[6] = { 0, 1, 2, 4, 5, 6 };   /* al cl dl ah ch dh: ebx is the data pointer */
         static const uint8_t k5[5] = { 0, 1, 4, 5, 7 };
@@ -279,7 +376,7 @@ typedef struct {
 } state;
 
 static uint32_t init_regs[8], init_flags;
-static uint8_t init_data[DATA_SIZE];
+static uint8_t init_data[DATA_SIZE], init_fx[512];
 
 static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
 {
@@ -295,6 +392,7 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     b32_mem_write(mem, STACK + STACK_SIZE - 512, init_data + 512, 512);
     for (r = 0; r < 8; r++) b32_cpu_set_reg(cpu, (b32_reg)r, init_regs[r]);
     b32_cpu_set_eflags(cpu, init_flags);
+    b32_cpu_set_fxstate(cpu, init_fx);
     b32_cpu_set_eip(cpu, CODE);
     b32_cpu_get_stats(cpu, &st0);
     out->reason = b32_cpu_run(cpu, 100000, &info);
@@ -327,6 +425,7 @@ int main(int argc, char **argv)
     b32_mem *mem;
     b32_cpu *cpu;
     static state s1, s2;
+    static uint8_t pristine_fx[512];
     rng = 0x9E3779B97F4A7C15ull;
     for (a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "-n") && a + 1 < argc) n = atol(argv[++a]);
@@ -346,6 +445,7 @@ int main(int argc, char **argv)
     }
     cpu = b32_cpu_create(mem);
     have_jit = b32_cpu_set_jit(cpu, 1);
+    b32_cpu_get_fxstate(cpu, pristine_fx);
     if (!have_jit) {
         printf("no JIT on this host: skipped\n");
         b32_cpu_destroy(cpu);
@@ -428,6 +528,27 @@ int main(int argc, char **argv)
         init_regs[EBP] = UNMAPPED;
         init_flags = 0x2u | (rnd() & (FLAGS_CMP & ~0x0400u));
         for (k = 0; k < DATA_SIZE; k++) init_data[k] = (uint8_t)rnd();
+        {
+            /* floats and doubles the SSE instructions can do something
+             * with, next to the random bits; then the xmm registers and
+             * an MXCSR with some rounding mode, DAZ and FTZ and (rarely)
+             * an unmasked exception */
+            static const float fv[8] = { 0.0f, 1.0f, -2.5f, 3.0e10f, 1.0e-40f, -7.0f, 100.25f, 0.1f };
+            static const double dv[8] = { 0.0, 1.0, -2.5, 3.0e200, 1.0e-310, -7.0, 100.25, 0.1 };
+            uint32_t mx = 0x1F80u | pick(4) << 13 | pick(2) << 6 | pick(2) << 15;
+            if (pick(16) == 0) mx &= ~(0x80u << pick(6));
+            for (k = 0; k < 8; k++) {
+                if (pick(2)) memcpy(init_data + 0x100 + 4 * k, &fv[pick(8)], 4);
+                if (pick(2)) memcpy(init_data + 0x140 + 8 * k, &dv[pick(8)], 8);
+            }
+            memcpy(init_fx, pristine_fx, 512);
+            for (k = 0; k < 128; k++) init_fx[160 + k] = (uint8_t)rnd();
+            for (k = 0; k < 8; k++) {
+                if (pick(2)) memcpy(init_fx + 160 + 16 * k + 4 * pick(4), &fv[pick(8)], 4);
+                if (pick(2)) memcpy(init_fx + 160 + 16 * k + 8 * pick(2), &dv[pick(8)], 8);
+            }
+            memcpy(init_fx + 24, &mx, 4);
+        }
 
         run(cpu, mem, 0, &s1);
         run(cpu, mem, 1, &s2);

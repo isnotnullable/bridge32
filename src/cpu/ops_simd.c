@@ -1065,5 +1065,50 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
     }
 }
 
-const b32_handler b32_h_farith = h_farith, b32_h_smov = h_mov, b32_h_pint = h_pint,
-                  b32_h_comis = h_comis, b32_h_cvt = h_cvt;
+/* What the JIT needs to know to run an xmm instruction itself, with the
+ * guest's xmm registers and MXCSR on the host (see simd.h); 0 for records
+ * it leaves to their handlers. */
+unsigned b32_simd_jit_class(const b32_insn *in)
+{
+    unsigned f = in->imm2, al = (f & V_AL) ? B32_SIMDJ_AL : 0;
+    b32_handler h = in->fn;
+    if (!in->two_byte || !b32_simd_opcode(in->opcode)) return 0;
+    if (!(f & V_X) || (f & (V_SRCMM | V_DSTMM))) return 0;
+    if (h == h_pint) return B32_SIMDJ_OK | al | 16u << 8;
+    if (h == h_pshift_imm) return B32_SIMDJ_OK;
+    if (h == h_shuf) return in->op ? B32_SIMDJ_OK | al | 16u << 8 : 0;
+    if (h == h_movmsk) return B32_SIMDJ_OK | B32_SIMDJ_GREG;
+    if (h == h_pextrw) return in->op ? B32_SIMDJ_OK | B32_SIMDJ_GRM | 2u << 8 : B32_SIMDJ_OK | B32_SIMDJ_GREG;
+    if (h == h_farith)
+        return in->op <= F_SQRT ? B32_SIMDJ_OK | B32_SIMDJ_FP | ((f & V_SCAL) ? 0 : al) | src_bytes(in) << 8 : 0;
+    if (h == h_fcmp) return B32_SIMDJ_OK | B32_SIMDJ_FP | ((f & V_SCAL) ? 0 : al) | src_bytes(in) << 8;
+    if (h == h_comis) return B32_SIMDJ_OK | B32_SIMDJ_FP | B32_SIMDJ_FLAGS | ((f & V_DBL) ? 8u : 4u) << 8;
+    if (h == h_cvt) {
+        switch (in->op) {
+        case C_SI2SS: case C_SI2SD: return B32_SIMDJ_OK | B32_SIMDJ_FP | B32_SIMDJ_GRM | 4u << 8;
+        case C_SS2SI: return B32_SIMDJ_OK | B32_SIMDJ_FP | B32_SIMDJ_GREG | 4u << 8;
+        case C_SD2SI: return B32_SIMDJ_OK | B32_SIMDJ_FP | B32_SIMDJ_GREG | 8u << 8;
+        case C_SS2SD: return B32_SIMDJ_OK | B32_SIMDJ_FP | 4u << 8;
+        case C_SD2SS: case C_PS2PD: case C_DQ2PD: return B32_SIMDJ_OK | B32_SIMDJ_FP | 8u << 8;
+        case C_PD2PS: case C_DQ2PS: case C_PS2DQ: case C_PD2DQ: return B32_SIMDJ_OK | B32_SIMDJ_FP | al | 16u << 8;
+        default: return 0;
+        }
+    }
+    if (h == h_mov) {
+        switch (in->op) {
+        case M_LOAD16: return B32_SIMDJ_OK | al | 16u << 8;
+        case M_STORE16: return B32_SIMDJ_OK | B32_SIMDJ_WR | al | 16u << 8;
+        case M_MOVSS: return B32_SIMDJ_OK | 4u << 8;
+        case M_MOVSS_ST: return B32_SIMDJ_OK | B32_SIMDJ_WR | 4u << 8;
+        case M_MOVSD: case M_MOVLP: case M_MOVHP: case M_MOVQ_X: return B32_SIMDJ_OK | 8u << 8;
+        case M_MOVSD_ST: case M_MOVLP_ST: case M_MOVHP_ST: case M_MOVQ_X_ST:
+            return B32_SIMDJ_OK | B32_SIMDJ_WR | 8u << 8;
+        case M_MOVD_LOAD: return B32_SIMDJ_OK | B32_SIMDJ_GRM | 4u << 8;
+        case M_MOVD_STORE: return B32_SIMDJ_OK | B32_SIMDJ_GRM | B32_SIMDJ_WR | 4u << 8;
+        default: return 0;
+        }
+    }
+    return 0;
+}
+
+const b32_handler b32_h_smov = h_mov;
