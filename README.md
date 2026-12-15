@@ -1,13 +1,15 @@
 # bridge32
 
 > [!WARNING]
-> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, the host and guest can call each other with typed signatures, and a built-in kernel32 and C runtime let unmodified DLLs run (unmodified zlib and Lua DLLs match native builds). Structured exceptions and C++ exceptions work within a call, and guests are single-threaded. The API will change without notice, and nothing here is ready for production use.
+> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, translated to host code on x86-64 hosts and interpreted elsewhere. The host and guest can call each other with typed signatures, and a built-in kernel32 and C runtime let unmodified DLLs run (unmodified zlib and Lua DLLs match native builds). Structured exceptions and C++ exceptions work within a call, and guests are single-threaded. The API will change without notice, and nothing here is ready for production use.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
+It is for DLLs you cannot change or rebuild: the licence doesn't allow it, the source is lost or was never yours, or any other reason. If you can recompile a DLL as 64-bit code, do that. bridge32 runs the 32-bit binary as it is, and its speed is measured against that same 32-bit code run natively.
+
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 to 5 are done: the integer interpreter, guest memory, the hardware-checked test harness, the PE loader, x87, MMX, SSE and SSE2, the typed call bridge, the built-in kernel32 and C runtime, and structured and C++ exceptions. The real-world suite runs unmodified zlib and Lua DLLs and matches native builds. Milestones 6 and 7 (Quake 2) happen in the consumer's repository. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 5 are done: the integer interpreter, guest memory, the hardware-checked test harness, the PE loader, x87, MMX, SSE and SSE2, the typed call bridge, the built-in kernel32 and C runtime, and structured and C++ exceptions. The real-world suite runs unmodified zlib and Lua DLLs and matches native builds. The performance work is in progress: a translator (JIT) for x86-64 hosts, with a target of at most 2x slower than the same 32-bit code run natively (see [Performance](#performance)). Its end state becomes version 1.0. Milestones 6 and 7 (Quake 2) happen in the consumer's repository. See [ROADMAP.md](ROADMAP.md).
 
 ## Feature status
 
@@ -30,7 +32,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | planned | | Guests are single-threaded. |
-| Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against a native 64-bit build, integer code runs about 2x slower, zlib about 3x, Lua about 7x, and x87 and SSE game-style frames about 7x to 9x; the interpreter, before any performance work, ran these 20x to 310x slower. Against the same 32-bit code run natively, the x87 game frames are about 3x slower and the SSE ones 4x to 6x. Other hosts interpret, with a software float core. The target is at most 2x; see [Performance](#performance) for the history step by step and [PERFORMANCE.md](PERFORMANCE.md) for the benchmark, the profile and the next steps. |
+| Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against the same 32-bit code run natively, integer code runs about 2x slower, x87 and SSE game-style frames about 3x to 6x depending on the entity count, and Lua about 5x; the interpreter, before any performance work, ran these 33x to 250x slower. Other hosts interpret, with a software float core. The target is at most 2x; see [Performance](#performance) for the history step by step and [PERFORMANCE.md](PERFORMANCE.md) for the benchmark, the profile and the next steps. |
 | Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Other 64-bit hosts are untested. |
 
 ## Why bridge32: other projects and the gap
@@ -48,12 +50,12 @@ Several open-source projects run Windows or x86 code somewhere it doesn't run na
 | [Speakeasy](https://github.com/mandiant/speakeasy) | Emulates Windows binaries and shellcode in a modelled Windows runtime, for malware analysis | MIT | A Python framework built on Unicorn (GPL-2.0), made for analysis rather than speed or embedding. |
 | [Qiling](https://github.com/qilingframework/qiling) | A Python binary emulation framework for many OSes and CPUs, also built on Unicorn | GPL-2.0 | Analysis-oriented, Python and GPL. |
 
-bridge32 aims at the space between these: a C11 library with no dependencies, MIT-licensed, which a 64-bit host (Windows first) links in to load a 32-bit DLL and call it through declared signatures. The CPU is a cached interpreter with a JIT on x86-64 hosts (the target is at most 2x slower than native; see [PERFORMANCE.md](PERFORMANCE.md)), and the hardware-differential tests check both against real CPUs. None of the projects above contributed code. THIRD_PARTY.md lists which ones may be studied.
+bridge32 aims at the space between these: a C11 library with no dependencies, MIT-licensed, which a 64-bit host (Windows first) links in to load a 32-bit DLL and call it through declared signatures. On x86-64 hosts the CPU is a translator (JIT) from x86-32 to x86-64, with an interpreter as its reference and as the fallback on other hosts. The target is at most 2x slower than the same 32-bit code run natively (see [Performance](#performance)), and the hardware-differential tests check both against real CPUs. None of the projects above contributed code. THIRD_PARTY.md lists which ones may be studied.
 
 ## How it works
 
 * **Guest memory** is a 4 GiB host reservation. A guest address `a` lives at `base + a`, so guest pointers stay plain 32-bit values. Pages are committed on demand, and guest permissions are checked in software, one flag byte per 4 KiB page. That makes faults precise and portable, with no host signal handlers. Page 0 is never mapped.
-* **The CPU** decodes guest code once into blocks of `b32_insn` records, each pointing at a specialised handler, and caches the blocks by address. On x86-64 hosts a JIT translates each block to host code: integer, x87 and SSE instructions inline, with the guest registers in host registers and the guest's x87 state in the host's x87, and everything else as a call to the record's handler. Elsewhere, or with `b32_cpu_set_jit(cpu, 0)`, the handlers run as a threaded interpreter. A write to a page that holds translated code invalidates the cache, so code the guest patches is decoded again.
+* **The CPU** decodes guest code once into blocks of `b32_insn` records, each pointing at a specialised handler, and caches the blocks by address. On x86-64 hosts a JIT translates each block to host code: integer, x87 and SSE instructions inline, with the guest registers in host registers and the guest's x87 state in the host's x87, and everything else as a call to the record's handler. Elsewhere, or with `b32_cpu_set_jit(cpu, 0)` or `BRIDGE32_JIT=0` in the environment, the handlers run as a threaded interpreter. A write to a page that holds translated code invalidates the cache, so code the guest patches is decoded again.
 * **Flags** are evaluated lazily. Arithmetic records its operands and the six status flags are worked out only when something reads them.
 * **Faults** (page faults, divide errors, invalid opcodes) stop the run with the guest state as it was before the faulting instruction, so the host can fix the cause and resume.
 * **Host functions** are reached through a trap: `0F 3F` and a 32-bit index, an opcode no x86 CPU defines, followed by `ret` or `ret n`. The loader points each import the host provides at such a thunk. A host function can call back into the guest, to any depth.
@@ -66,11 +68,11 @@ bridge32 aims at the space between these: a C11 library with no dependencies, MI
 bridge32 began as an interpreter and is now a dynamic binary translator with an interpreter beside it. This is why.
 
 * **The original plan** was a cached threaded interpreter. The reasoning was that Quake 2 game code is light, so the goal was a server frame under 2 ms, with a JIT as an optional last step to be decided after profiling.
-* **The target changed.** A native server frame takes microseconds, so 2 ms allowed a slowdown of a hundred times or more. The owner replaced it with: at most 2x slower than native.
-* **The measurements settled it.** The interpreter ran integer code about 30x slower than native, Lua 60x, and the float game frames 130x to 170x (the baseline row in the table below). About 7 host cycles per guest instruction is normal for a threaded interpreter, and tuning one does not bring 30x down to 2x.
+* **The target changed.** A native server frame takes microseconds, so 2 ms allowed a slowdown of a hundred times or more. The owner replaced it with: at most 2x slower than the same 32-bit code run natively.
+* **The measurements settled it.** The interpreter ran integer code about 33x slower than the same code run natively, Lua 45x, and the float game frames 42x to 68x (the baseline row in the table below). About 7 host cycles per guest instruction is normal for a threaded interpreter, and tuning one does not bring 30x down to 2x.
 * **So the main path is now translation**, from x86-32 to x86-64 (`src/cpu/jit.c`). A 32-bit DLL differs from 64-bit code mostly in pointer size and instruction encoding. Nearly every guest instruction has a host instruction that does the same thing, so translating a block should be close to encoding it again. The cost is in the glue around those instructions: a permission check for each memory access, the lookup for indirect jumps and returns, and guest registers and flags stored to memory at block ends.
 * **The remaining work is removing that glue.** Done so far: integer, SSE and x87 instructions inline, guest integer registers and the x87 state held in the host's, direct calls into the built-in C runtime, and fewer flag stores and state checks. In progress: mapping the guest's 4 GiB with host page protection, so loads and stores need no check ([#21](https://github.com/isnotnullable/bridge32/pull/21), not merged yet). Still to do: guest `xmm` registers in host registers, cheaper block entries and longer blocks, and predicted `ret` targets.
-* **What to expect.** Published figures for mature translators vary a lot by workload and by how far apart the two CPUs are. Rosetta 2 is reported at about 1.3x of native. [Box86's own comparison](https://box86.org/2022/03/box86-box64-vs-qemu-vs-fex-vs-rosetta2/) from 2022 puts Box64 at 1.9x to 3.7x and FEX at 3.9x to 6.8x on CPU-bound tests; both have improved since. Those translate between different CPU families, which is harder than x86 to x86. The nearest published analogue to bridge32 is MAMBO-X64, which translates 32-bit ARM code to 64-bit ARM within 7.5% of native on SPEC CPU2006 ([d'Antras et al., PLDI 2017](https://pldi17.sigplan.org/details/pldi-2017-papers/28/Low-Overhead-Dynamic-Binary-Translation-on-ARM)). bridge32 is at 1.9x on integer code today and 7x to 9x on Lua and the float frames.
+* **What to expect.** Published figures for mature translators vary a lot by workload and by how far apart the two CPUs are. Rosetta 2 is reported at about 1.3x of native. [Box86's own comparison](https://box86.org/2022/03/box86-box64-vs-qemu-vs-fex-vs-rosetta2/) from 2022 puts Box64 at 1.9x to 3.7x and FEX at 3.9x to 6.8x on CPU-bound tests; both have improved since. Those translate between different CPU families, which is harder than x86 to x86. The nearest published analogue to bridge32 is MAMBO-X64, which translates 32-bit ARM code to 64-bit ARM within 7.5% of native on SPEC CPU2006 ([d'Antras et al., PLDI 2017](https://pldi17.sigplan.org/details/pldi-2017-papers/28/Low-Overhead-Dynamic-Binary-Translation-on-ARM)). bridge32 is at 1.9x on integer code today, 2.6x and 3.5x on the x87 and SSE game frames, and 5.5x on Lua.
 
 Why not run the 32-bit code natively, as Wine does on x86? The Windows loader won't do it: a 64-bit Windows process cannot load a 32-bit DLL. The CPU can, though. An x86-64 processor runs 32-bit code inside a 64-bit process after a far call to a 32-bit code segment, and Wine's WoW64 mode and [wibo](https://github.com/decompals/wibo) work this way on Linux and macOS. bridge32 doesn't, for now, because nothing shows it working in a native 64-bit Windows process, which is the first host; because the guest's code, data and stack would have to sit at their real addresses below 4 GiB inside someone else's process; because every call between host and guest becomes a far call and a far return; and because it only helps x86-64 hosts. It remains an open question, not a closed one.
 
@@ -88,25 +90,27 @@ What this costs a general user:
 
 ## Performance
 
-Three figures track how fast bridge32 runs guest code: integer code, a Lua script, and a floating-point game frame in its x87 and SSE builds. Each is the time through bridge32 divided by the time of the same source built as native 64-bit code, so 1x would mean no cost at all. The target is at most 2x. When the performance work is finished, that state becomes version 1.0; the code style pass comes after it.
+bridge32 is for DLLs that cannot be rebuilt, so the question it has to answer is: how much slower does this 32-bit binary run through bridge32 than it would run natively in a 32-bit process? That is the ratio in the table. 1x would mean no cost at all, and the target is at most 2x. When the performance work is finished, that state becomes version 1.0; the code style pass comes after it.
 
-The table walks from the state before any performance work to today. Every row after the baseline is the merge commit of one pull request, and all of them were built and timed again on one machine in one session, so the rows can be compared with each other. The time through bridge32 is in brackets.
+Three figures are tracked: integer code, a Lua script, and a floating-point game frame in its x87 and SSE builds. The table walks from the state before any performance work to today. Every row after the baseline is the merge commit of one pull request, and all of them were built and timed again on one machine in one session, so the rows can be compared with each other. Each cell is the slowdown against the same 32-bit code run natively, with the time through bridge32 in brackets.
 
-| State | Integer | Lua | Game frame, x87 | Game frame, SSE |
-|---|---:|---:|---:|---:|
-| Native 64-bit build (the 1x reference) | 8.6 ms | 27 ms | 0.82 µs | 0.82 µs |
-| **Baseline:** interpreter with the exact software float core (`ec0476b`) | 32x (280 ms) | 60x (1630 ms) | 128x (105 µs) | 171x (142 µs) |
-| Float fast paths: SSE and x87 arithmetic on the host's float units ([#13](https://github.com/isnotnullable/bridge32/pull/13)) | 31x (273 ms) | 61x (1640 ms) | 93x (78 µs) | 59x (49 µs) |
-| JIT, integer core ([#14](https://github.com/isnotnullable/bridge32/pull/14)) | 7.0x (60 ms) | 12.4x (337 ms) | 93x (77 µs) | 58x (48 µs) |
-| JIT, SSE inline ([#15](https://github.com/isnotnullable/bridge32/pull/15)) | 7.2x (62 ms) | 12.1x (330 ms) | 95x (78 µs) | 8.7x (7.2 µs) |
-| JIT, x87 inline, plus `inc`/`dec` and `mov` immediate ([#16](https://github.com/isnotnullable/bridge32/pull/16)) | 3.1x (26 ms) | 8.3x (230 ms) | 12.5x (10.2 µs) | 12.1x (10.0 µs) |
-| Direct C runtime calls, `mul`/`div` inline, x87 transcendentals on the host ([#17](https://github.com/isnotnullable/bridge32/pull/17)) | 3.1x (26 ms) | 7.6x (208 ms) | 9.1x (7.4 µs) | 9.2x (7.6 µs) |
-| Lazy-flag stores left out when the next instruction overwrites them ([#18](https://github.com/isnotnullable/bridge32/pull/18)) | 1.9x (16 ms) | 7.4x (199 ms) | 9.3x (7.6 µs) | 9.1x (7.5 µs) |
-| x87 and MXCSR state checked once per block, `fip`/`fop` stores deferred ([#19](https://github.com/isnotnullable/bridge32/pull/19)) | 1.9x (16 ms) | 7.2x (194 ms) | 7.9x (6.5 µs) | 9.0x (7.4 µs) |
-| **Current `main`** (the same commit as #19, `bb916ad`) | **1.9x** | **7.2x** | **7.9x** | **9.0x** |
-| Target | 2x | 2x | 2x | 2x |
+| State | Integer | Lua | Game frame, x87 | Game frame, SSE | Against a 64-bit rebuild |
+|---|---:|---:|---:|---:|---:|
+| The same 32-bit code run natively (the 1x reference) | 8.4 ms | 37 ms | 2.5 µs | 2.1 µs | |
+| **Baseline:** interpreter with the exact software float core (`ec0476b`) | 33x (281 ms) | 45x (1660 ms) | 42x (105 µs) | 68x (142 µs) | 32x / 62x / 128x / 173x |
+| Float fast paths: SSE and x87 arithmetic on the host's float units ([#13](https://github.com/isnotnullable/bridge32/pull/13)) | 33x (275 ms) | 45x (1650 ms) | 31x (79 µs) | 23x (49 µs) | 31x / 60x / 95x / 59x |
+| JIT, integer core ([#14](https://github.com/isnotnullable/bridge32/pull/14)) | 7.1x (60 ms) | 9.0x (333 ms) | 31x (78 µs) | 23x (48 µs) | 6.9x / 12.3x / 95x / 58x |
+| JIT, SSE inline ([#15](https://github.com/isnotnullable/bridge32/pull/15)) | 7.6x (64 ms) | 9.4x (346 ms) | 31x (79 µs) | 3.4x (7.1 µs) | 7.4x / 12.6x / 96x / 8.6x |
+| JIT, x87 inline, plus `inc`/`dec` and `mov` immediate ([#16](https://github.com/isnotnullable/bridge32/pull/16)) | 3.2x (27 ms) | 6.4x (235 ms) | 4.0x (10.2 µs) | 4.8x (10.0 µs) | 3.1x / 8.5x / 12.4x / 12.1x |
+| Direct C runtime calls, `mul`/`div` inline, x87 transcendentals on the host ([#17](https://github.com/isnotnullable/bridge32/pull/17)) | 3.2x (27 ms) | 5.6x (209 ms) | 2.9x (7.4 µs) | 3.7x (7.7 µs) | 3.2x / 7.6x / 9.0x / 9.3x |
+| Lazy-flag stores left out when the next instruction overwrites them ([#18](https://github.com/isnotnullable/bridge32/pull/18)) | 1.9x (16 ms) | 5.4x (200 ms) | 3.0x (7.6 µs) | 3.5x (7.4 µs) | 1.9x / 7.2x / 9.3x / 9.0x |
+| x87 and MXCSR state checked once per block, `fip`/`fop` stores deferred ([#19](https://github.com/isnotnullable/bridge32/pull/19)) | 1.9x (16 ms) | 5.5x (202 ms) | 2.6x (6.6 µs) | 3.5x (7.5 µs) | 1.9x / 7.3x / 8.1x / 9.1x |
+| **Latest measured** (#19, `bb916ad`) | **1.9x** | **5.5x** | **2.6x** | **3.5x** | |
+| Target | 2x | 2x | 2x | 2x | |
 
-<!-- Later performance pull requests each add a row above "Current main", measured with tools/perf_history.py on the machine described below, and update the "Current main" row. If the machine changes, measure every row again. -->
+<!-- Later performance pull requests each add a row above "Latest measured", measured with tools/perf_history.py (with --native32) on the machine described below, and update the "Latest measured" row. If the machine changes, measure every row again. -->
+
+The last column is a different question: how the same run compares with the source rebuilt as native 64-bit code, in the order integer / Lua / x87 frame / SSE frame. It is there for hosts that do have the source and are weighing a port. It is not bridge32's cost and not the target: a 64-bit compiler uses SSE registers and vectorises the frame, so the rebuilt frame (0.82 µs) is about 3x faster than the 32-bit x87 code before bridge32 is involved at all, and rebuilt Lua (28 ms) is 1.3x faster. Integer code runs at the same speed either way.
 
 What the columns are:
 
@@ -116,17 +120,17 @@ What the columns are:
 
 Three things the table does not show on its own:
 
-* **The x87 frame is slow before any emulation.** The 64-bit reference build uses SSE registers and the compiler vectorises it. The guest's 32-bit code, run natively on the same machine, takes 2.5 µs per x87 frame and 2.1 µs per SSE frame, which is 3.1x and 2.6x the 64-bit build. Against that 32-bit code, bridge32 is at 2.6x on the x87 frame and 3.5x on the SSE frame. Integer code runs at the same speed in both native builds (8.6 ms), so 1.9x is bridge32's own cost there.
-* **The SSE frame got slower in #16** (7.2 µs to 10.0 µs) and #17 took most of that back. The frame calls `atan2` and `asin`, which are x87 code in the guest's C runtime, so the SSE frame also depends on how x87 code is handled. The cause of the step in #16 was not investigated here.
-* **zlib**, the other real-world library in the benchmark, went from 21x to 3.0x compressing and from 23x to 3.1x decompressing. Nearly all of that came with the JIT's integer core in #14 (3.2x and 3.6x); unlike the integer kernel, it did not gain from #16 or #18.
+* **The 32-bit reference is the same source and flags, not the same file.** The machine is Linux, which cannot load the DLLs natively, so the reference is the kernels and Lua built as 32-bit Linux code by the same GCC version with the guest DLL's flags (`tests/bench/native32.c`). For Lua that also means glibc in place of the C runtime bridge32 provides.
+* **The SSE frame got slower in #16** (7.1 µs to 10.0 µs) and #17 took most of that back. The frame calls `atan2` and `asin`, which are x87 code in the guest's C runtime, so the SSE frame also depends on how x87 code is handled. The cause of the step in #16 was not investigated here.
+* **zlib**, the other real-world library in the benchmark, has no 32-bit native reference yet. Against a 64-bit rebuild it went from 21x to 3.0x compressing and from 23x to 3.1x decompressing, nearly all of it with the JIT's integer core in #14.
 
-Per-step detail, the profile, larger entity counts and the plan for the remaining steps are in [PERFORMANCE.md](PERFORMANCE.md).
+Per-step detail, the profile, larger entity counts and the plan for the remaining steps are in [PERFORMANCE.md](PERFORMANCE.md). Its tables give the ratio against a 64-bit build first, as they were written.
 
 ### How these were measured
 
-* **Machine:** a cloud VM with 4 vCPUs of an Intel Xeon at 2.3 GHz (family 6, model 173), Linux 6.18, GCC 13.3. It is a shared host, but the runs were steady: the seven timings of each figure in the table lie within 5% of their median, apart from one outlier in one run.
-* **Builds:** the library and benchmark with GCC in CMake's Release mode. The guest DLLs (`bench.dll`, zlib 1.3.1, Lua 5.4.7) were built once by MinGW GCC 13 (`-O2 -march=pentium3` for `bench.dll`) and used for every row, so every row runs the same guest code. The benchmark's kernels have not changed since they were added.
-* **Runs:** `b32_bench` pinned to one core. It reports the best of three runs for each figure, and the table gives the median of seven such reports, with the commits interleaved. #18 and #19 merged while the first six rows were being measured. They were timed in a second pass right afterwards, together with the baseline, #16 and #17 again, and those three came out within 2% of the first pass.
+* **Machine:** a cloud VM with 4 vCPUs of an Intel Xeon at 2.3 GHz (family 6, model 173), Linux 6.18, GCC 13.3. It is a shared host, but the runs were steady: an earlier session on the same machine gave medians within 5% of these for every figure in the table.
+* **Builds:** the library and benchmark with GCC in CMake's Release mode. The guest DLLs (`bench.dll`, zlib 1.3.1, Lua 5.4.7) were built once by MinGW GCC 13 (`-O2 -march=pentium3` for `bench.dll`) and used for every row, so every row runs the same guest code. The benchmark's kernels have not changed since they were added. The 32-bit native reference is the kernels built by GCC 13.3 with `-m32 -O2 -march=pentium3` (x87 or SSE2 as in the DLL), and Lua with `-m32 -O3`.
+* **Runs:** `b32_bench` and the 32-bit native program pinned to one core. Each reports the best of three runs for each figure, and the table gives the median of seven such reports, with the commits interleaved in every round.
 * **Baseline:** `ec0476b` is the commit that added the benchmark. Its library sources are those of the commit before it, which is the state before any performance work.
 * **Windows:** not measured here. MSVC builds of the host and the guest will give somewhat different figures.
 
@@ -148,10 +152,11 @@ python3 tools/perf_history.py --cpu 2 \
     --bench-dll build-bench/bench.dll \
     --zlib-dll build-zlib32/libzlib.dll --zlib-source zlib-native-src \
     --lua-dll build-lua32/lua54.dll --lua-source lua-src \
+    --native32 tests/bench/b32_bench_native32 \
     ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904 41af043 bb916ad
 ```
 
-The script prints one table row per commit, with every workload `b32_bench` has. The 32-bit native figures come from `tests/bench/native32.c`; the commands to build it are at the top of that file. For a single run of the current tree, and for Windows, see [PERFORMANCE.md](PERFORMANCE.md).
+The script prints two rows per commit, against 32-bit native code and against the 64-bit build, with every workload `b32_bench` has. `--native32` names the 32-bit native program built from `tests/bench/native32.c`; the commands to build it, with Lua, are at the top of that file and need `gcc-multilib`. For a single run of the current tree, and for Windows, see [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Building
 
@@ -180,6 +185,8 @@ cmake --build build32 --config Release
 ```
 
 On Linux, build the generator with `CFLAGS=-m32` (this needs `gcc-multilib`). `tests/insn/vectors/golden.b32v` is a checked-in set recorded on real hardware, so hosts that can't run 32-bit code still get checked. CI records a fresh set on each runner's own CPU on every push.
+
+`b32_insntest` checks the interpreter by default. With `-jit` each case runs as the first instruction of a translated block, with `-run` through the interpreter's run loop, and with `-soft` on the software float core only. `ctest` runs the golden set all four ways.
 
 The unit tests (`b32_unit`) cover what single instructions can't: loops, recursion, long `rep` runs, segment bases, faults and restarts, self-modifying code, the run loop's exits, HLE calls, the loader (on images built byte by byte), the typed bridge and the Windows layer. Their guest programs are NASM sources in `tests/unit/progs`, assembled into the committed `tests/unit/progs.h` by `tools/mkprogs.py`.
 
