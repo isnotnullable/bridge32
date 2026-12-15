@@ -6,8 +6,9 @@
  * (native32.c is the same idea for hosts that cannot load a DLL: it
  * compiles the kernels' source as 32-bit code instead.)
  *
- * Not part of the CMake build (the library needs a 64-bit host); build it
- * by hand with a 32-bit compiler, MinGW i686 or MSVC x86:
+ * Not part of the main CMake build (the library needs a 64-bit host).
+ * tests/bench/native32_dll/CMakeLists.txt builds it in a 32-bit configure
+ * of its own, as CI does; or by hand, with MinGW i686 or MSVC x86:
  *
  *   gcc -O2 native32_dll.c -o b32_bench_native32_dll.exe
  *   cl /O2 native32_dll.c /Fe:b32_bench_native32_dll.exe
