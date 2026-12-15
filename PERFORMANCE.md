@@ -152,6 +152,39 @@ The "native" column above is the kernels compiled as 64-bit host code. That is t
 
 So the 32-bit x87 game code itself is 2x to 3x slower than the 64-bit build, before any emulation. bridge32 adds 3x to 7x on top. That is what the next steps attack. The SSE frame pays most, because guest `xmm` registers live in memory and every SSE instruction loads and stores them. Counting handler calls shows almost none left in these loops. The remaining cost is the translated code: lazy-flag stores, page checks, the instruction count at each block boundary and short blocks that end at every conditional jump.
 
+## Step 2, part 4: calls into the C runtime, `mul`/`div`, x87 transcendentals (December 2026)
+
+The owner asked whether common C runtime routines (`memcpy`, `memset`, `strlen`, the math functions) could run as native host code. They already do. The built-in msvcrt implements them in C on the host (`src/win32`), so `memcpy` is the host's `memmove` and `sin` is the host's libm. The question became how much a call costs. Counting calls and cycles per built-in function on the benchmarks showed:
+
+* **zlib** makes almost no calls: 411 `memcpy` calls per compression run. The library does its own copying, so nothing here moves it.
+* **Lua** makes about 1.7 million calls per run. The busiest are `strcoll` (300,000), `memcpy` (130,000), `EnterCriticalSection`/`LeaveCriticalSection` (190,000 each, and both do nothing single-threaded), `strspn`, `strchr`, `strlen`, `realloc`, `memcmp` and `memset`. Together with the way each call is made, they took about 10% of the run.
+* **The game frame** calls `asin` and `atan2` once per entity, and the host's trace every fourth entity. MinGW's `atan2` is the guest's own `fpatan`, which still went through its handler.
+
+Changes:
+
+* **Direct calls.** Built-in functions that never run guest code, never end the run and never change guest memory mappings are marked as leaf functions (`leaf_names` in `src/win32/win32.c`). Translated code calls them without returning to the run loop. It then runs the thunk's `ret` inline and continues through the eip table. The run loop's own checks (an exit request, a flush, a changed mapping) still send control back to it. Everything else takes the general path, as before.
+* **Cheaper argument passing.** The call bridge reads a call's whole argument area with one mapping check instead of one per argument.
+* **Page-at-a-time strings.** `strlen` and the `str*cmp` family check each page once and then scan it, instead of checking every byte.
+* **`mul`, `imul`, `div`, `idiv` (32-bit).** These still went through their handler. Lua made 1.2 million such calls per run. They now run on the host, and any division that would fault goes to the handler, which raises `#DE`.
+* **x87 transcendentals on the host.** `fsin`, `fcos`, `fsincos`, `fptan`, `fpatan`, `f2xm1`, `fyl2x`, `fyl2xp1`, `fprem`, `fprem1`, `fscale` and `fxtract` now run on the host's x87 in translated code. This follows the backlog rule that the host's answer wins where CPUs disagree. The interpreter's software versions agree with Intel CPUs to about 50 bits, as before.
+
+All of these give the same results as before. Nothing is approximated: the C runtime functions are the same host code, and the instructions run on the same hardware the tests compare against. The golden and live vectors pass in `-jit` mode. A deliberately wrong `div` result makes 25 golden and 1,339 live cases fail, which shows the tests do reach the new code.
+
+This machine ran about 1.35x slower than for part 3, so the ratios below were measured afresh, with each workload's best of five runs pinned to one core. "Before" is part 3's code timed in the same session.
+
+| Workload | Native (64-bit) | Before (part 3) | Now | vs 32-bit native |
+|---|---:|---:|---:|---:|
+| Integer | 10.8 ms | 34.5 ms (3.2x) | 35.3 ms (**3.3x**) | 3.2x |
+| zlib compress | 62 ms | 204 ms (3.3x) | 201 ms (**3.2x**) | |
+| zlib uncompress | 4.0 ms | 14.4 ms (3.6x) | 14.2 ms (**3.5x**) | |
+| Lua | 35.9 ms | 312 ms (8.7x) | 273 ms (**7.6x**) | |
+| Game frame, 16 entities, x87 | 1.05 µs | 13.6 µs (13x) | 9.6 µs (**9.1x**) | 3.0x |
+| Game frame, 64 entities, x87 | 8.3 µs | 93 µs (11x) | 77 µs (**9.3x**) | 3.7x |
+| Game frame, 256 entities, x87 | 0.10 ms | 0.97 ms (9.6x) | 0.90 ms (**8.9x**) | 4.3x |
+| Game frame, 256 entities, SSE | 0.10 ms | 0.89 ms (8.8x) | 0.82 ms (**8.1x**) | 6.6x |
+
+No AVX-specific code was added. bridge32 already hands bulk work to the host's C library, which picks AVX where the CPU has it. Translated guest code is 32-bit SSE2 at most, so wider host vectors have nothing to map onto, except perhaps runs of `rep movs`/`rep stos`, which are left for step 4.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
@@ -159,6 +192,7 @@ So the 32-bit x87 game code itself is 2x to 3x slower than the 64-bit build, bef
    * **Integer core: done** (see above).
    * **SSE inline: done** (see above).
    * **x87 inline: done** (see above).
+   * **Calls into the C runtime, `mul`/`div`, transcendentals: done** (see above).
    * **Less overhead per instruction.** Keep guest `xmm` registers in host `xmm` registers, skip lazy-flag stores that a later instruction overwrites, check the instruction count only on backward jumps and dynamic exits, continue a block across the not-taken side of a conditional jump, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
    * **Benchmark against the same 32-bit code natively** in CI, so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
    * An ARM64 backend would come later.

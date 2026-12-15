@@ -1335,9 +1335,8 @@ void b32_x87_select(b32_insn *in, unsigned opcode, unsigned m)
  * which it does only while the guest masks every exception: the hardware
  * then produces the same results, status word and stack faults as the
  * handlers here. 0: leave it to the handler. Otherwise B32_X87J_* bits,
- * with the memory operand's size in bits 8..15. Transcendentals, BCD,
- * fprem/fscale/fxtract, fisttp (SSE3), finit and the environment
- * instructions stay with the handlers. */
+ * with the memory operand's size in bits 8..15. BCD, fisttp (SSE3), finit
+ * and the environment instructions stay with the handlers. */
 unsigned b32_x87_jit_class(const b32_insn *in)
 {
     static const uint8_t amem[4] = { 4, 4, 8, 2 };          /* by MF32 MI32 MF64 MI16 */
@@ -1351,7 +1350,9 @@ unsigned b32_x87_jit_class(const b32_insn *in)
     if (f == x_arith_reg || f == x_fcom_misc || f == x_fld_st || f == x_fst_st || f == x_fxch ||
         f == x_fldconst || f == x_ffree || f == x_incdec || f == x_fnop)
         return B32_X87J_OK;
-    if (f == x_unary) return in->op <= U_RNDINT ? B32_X87J_OK : 0;
+    /* transcendentals too: where CPUs disagree in the last bits, the
+     * host's answer is the one to give (the handlers agree to ~50 bits) */
+    if (f == x_unary || f == x_binary || f == x_push2) return B32_X87J_OK;
     if (f == x_fcmov) return B32_X87J_FCMOV;
     if (f == x_fcomi) return B32_X87J_FCOMI;
     if (f == x_fnclex) return B32_X87J_CTRL;

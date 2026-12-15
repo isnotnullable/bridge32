@@ -217,7 +217,9 @@ struct b32_cpu {
     uint16_t host_cw;     /* ... from this, put back when a run ends      */
     union { uint8_t b[16]; uint32_t d[4]; uint64_t q[2]; } xmm[8];
 
-    struct b32_hle_entry { b32_hle_fn fn; void *user; } *hle;
+    /* leaf: the function never runs guest code and never ends the run, so
+     * translated code may call it directly (jit.c) */
+    struct b32_hle_entry { b32_hle_fn fn; void *user; int leaf; } *hle;
     int hle_count, hle_cap;
     int hle_cur;              /* HLE function running now, or -1          */
 };
