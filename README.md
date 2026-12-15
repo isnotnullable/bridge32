@@ -1,7 +1,7 @@
 # bridge32
 
 > [!WARNING]
-> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, the host and guest can call each other with typed signatures, and a built-in kernel32 and C runtime let unmodified DLLs run (unmodified zlib and Lua DLLs match native builds). Structured exceptions and C++ exceptions work within a call, and guests are single-threaded. The API will change without notice, and nothing here is ready for production use.
+> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, translated to host code on x86-64 hosts and interpreted elsewhere. The host and guest can call each other with typed signatures, and a built-in kernel32 and C runtime let unmodified DLLs run (unmodified zlib and Lua DLLs match native builds). Structured exceptions and C++ exceptions work within a call, and guests are single-threaded. The API will change without notice, and nothing here is ready for production use.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
@@ -9,7 +9,7 @@ It is for DLLs you cannot change or rebuild: the licence doesn't allow it, the s
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 to 5 are done: the integer interpreter, guest memory, the hardware-checked test harness, the PE loader, x87, MMX, SSE and SSE2, the typed call bridge, the built-in kernel32 and C runtime, and structured and C++ exceptions. The real-world suite runs unmodified zlib and Lua DLLs and matches native builds. Milestones 6 and 7 (Quake 2) happen in the consumer's repository. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 5 are done: the integer interpreter, guest memory, the hardware-checked test harness, the PE loader, x87, MMX, SSE and SSE2, the typed call bridge, the built-in kernel32 and C runtime, and structured and C++ exceptions. The real-world suite runs unmodified zlib and Lua DLLs and matches native builds. The performance work is in progress: a translator (JIT) for x86-64 hosts, with a target of at most 2x slower than the same 32-bit code run natively (see [Performance](#performance)). Its end state becomes version 1.0. Milestones 6 and 7 (Quake 2) happen in the consumer's repository. See [ROADMAP.md](ROADMAP.md).
 
 ## Feature status
 
@@ -50,12 +50,12 @@ Several open-source projects run Windows or x86 code somewhere it doesn't run na
 | [Speakeasy](https://github.com/mandiant/speakeasy) | Emulates Windows binaries and shellcode in a modelled Windows runtime, for malware analysis | MIT | A Python framework built on Unicorn (GPL-2.0), made for analysis rather than speed or embedding. |
 | [Qiling](https://github.com/qilingframework/qiling) | A Python binary emulation framework for many OSes and CPUs, also built on Unicorn | GPL-2.0 | Analysis-oriented, Python and GPL. |
 
-bridge32 aims at the space between these: a C11 library with no dependencies, MIT-licensed, which a 64-bit host (Windows first) links in to load a 32-bit DLL and call it through declared signatures. The CPU is a cached interpreter with a JIT on x86-64 hosts (the target is at most 2x slower than native; see [PERFORMANCE.md](PERFORMANCE.md)), and the hardware-differential tests check both against real CPUs. None of the projects above contributed code. THIRD_PARTY.md lists which ones may be studied.
+bridge32 aims at the space between these: a C11 library with no dependencies, MIT-licensed, which a 64-bit host (Windows first) links in to load a 32-bit DLL and call it through declared signatures. On x86-64 hosts the CPU is a translator (JIT) from x86-32 to x86-64, with an interpreter as its reference and as the fallback on other hosts. The target is at most 2x slower than the same 32-bit code run natively (see [Performance](#performance)), and the hardware-differential tests check both against real CPUs. None of the projects above contributed code. THIRD_PARTY.md lists which ones may be studied.
 
 ## How it works
 
 * **Guest memory** is a 4 GiB host reservation. A guest address `a` lives at `base + a`, so guest pointers stay plain 32-bit values. Pages are committed on demand, and guest permissions are checked in software, one flag byte per 4 KiB page. That makes faults precise and portable, with no host signal handlers. Page 0 is never mapped.
-* **The CPU** decodes guest code once into blocks of `b32_insn` records, each pointing at a specialised handler, and caches the blocks by address. On x86-64 hosts a JIT translates each block to host code: integer, x87 and SSE instructions inline, with the guest registers in host registers and the guest's x87 state in the host's x87, and everything else as a call to the record's handler. Elsewhere, or with `b32_cpu_set_jit(cpu, 0)`, the handlers run as a threaded interpreter. A write to a page that holds translated code invalidates the cache, so code the guest patches is decoded again.
+* **The CPU** decodes guest code once into blocks of `b32_insn` records, each pointing at a specialised handler, and caches the blocks by address. On x86-64 hosts a JIT translates each block to host code: integer, x87 and SSE instructions inline, with the guest registers in host registers and the guest's x87 state in the host's x87, and everything else as a call to the record's handler. Elsewhere, or with `b32_cpu_set_jit(cpu, 0)` or `BRIDGE32_JIT=0` in the environment, the handlers run as a threaded interpreter. A write to a page that holds translated code invalidates the cache, so code the guest patches is decoded again.
 * **Flags** are evaluated lazily. Arithmetic records its operands and the six status flags are worked out only when something reads them.
 * **Faults** (page faults, divide errors, invalid opcodes) stop the run with the guest state as it was before the faulting instruction, so the host can fix the cause and resume.
 * **Host functions** are reached through a trap: `0F 3F` and a 32-bit index, an opcode no x86 CPU defines, followed by `ret` or `ret n`. The loader points each import the host provides at such a thunk. A host function can call back into the guest, to any depth.
@@ -185,6 +185,8 @@ cmake --build build32 --config Release
 ```
 
 On Linux, build the generator with `CFLAGS=-m32` (this needs `gcc-multilib`). `tests/insn/vectors/golden.b32v` is a checked-in set recorded on real hardware, so hosts that can't run 32-bit code still get checked. CI records a fresh set on each runner's own CPU on every push.
+
+`b32_insntest` checks the interpreter by default. With `-jit` each case runs as the first instruction of a translated block, with `-run` through the interpreter's run loop, and with `-soft` on the software float core only. `ctest` runs the golden set all four ways.
 
 The unit tests (`b32_unit`) cover what single instructions can't: loops, recursion, long `rep` runs, segment bases, faults and restarts, self-modifying code, the run loop's exits, HLE calls, the loader (on images built byte by byte), the typed bridge and the Windows layer. Their guest programs are NASM sources in `tests/unit/progs`, assembled into the committed `tests/unit/progs.h` by `tools/mkprogs.py`.
 
