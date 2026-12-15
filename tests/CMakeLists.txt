@@ -72,3 +72,38 @@ if(BRIDGE32_ZLIB_DLL)
   add_test(NAME zlib_dll COMMAND b32_zlibtest ${BRIDGE32_ZLIB_DLL})
   set_tests_properties(zlib_dll PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "BRIDGE32_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/zlibtest-root")
 endif()
+
+# Real-world exception check: a DLL built by 32-bit MSVC from
+# tests/realworld/eh (BRIDGE32_EH_DLL).
+set(BRIDGE32_EH_DLL "" CACHE FILEPATH "The exception test DLL built from tests/realworld/eh")
+add_executable(b32_ehtest realworld/ehtest.c)
+target_link_libraries(b32_ehtest PRIVATE bridge32)
+target_compile_options(b32_ehtest PRIVATE ${B32_WARN})
+if(BRIDGE32_EH_DLL)
+  add_test(NAME eh_dll COMMAND b32_ehtest ${BRIDGE32_EH_DLL})
+  set_tests_properties(eh_dll PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# Real-world DLL check: Lua built as a 32-bit DLL from tests/realworld/lua
+# (BRIDGE32_LUA_DLL). With BRIDGE32_LUA_SOURCE, the same sources are also
+# built for the host and the results are compared.
+set(BRIDGE32_LUA_DLL "" CACHE FILEPATH "A 32-bit Lua DLL built from tests/realworld/lua")
+set(BRIDGE32_LUA_SOURCE "" CACHE PATH "Lua's sources, to build natively for comparison")
+add_executable(b32_luatest realworld/luatest.c)
+target_link_libraries(b32_luatest PRIVATE bridge32)
+target_compile_options(b32_luatest PRIVATE ${B32_WARN})
+if(BRIDGE32_LUA_SOURCE)
+  file(GLOB b32_lua_native_c "${BRIDGE32_LUA_SOURCE}/l*.c")
+  list(FILTER b32_lua_native_c EXCLUDE REGEX "/(lua|luac|ltests|onelua)\\.c$")
+  add_library(b32_lua_native STATIC ${b32_lua_native_c})
+  target_include_directories(b32_lua_native PUBLIC ${BRIDGE32_LUA_SOURCE})
+  if(NOT WIN32)
+    target_link_libraries(b32_lua_native PUBLIC m)
+  endif()
+  target_link_libraries(b32_luatest PRIVATE b32_lua_native)
+  target_compile_definitions(b32_luatest PRIVATE B32_HAVE_NATIVE_LUA)
+endif()
+if(BRIDGE32_LUA_DLL)
+  add_test(NAME lua_dll COMMAND b32_luatest ${BRIDGE32_LUA_DLL})
+  set_tests_properties(lua_dll PROPERTIES SKIP_RETURN_CODE 77)
+endif()

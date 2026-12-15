@@ -377,7 +377,7 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
     c->r[B32_ESP] = sp;
     c->eip = fn;
 
-    r = b32_cpu_run(c, 0, &local);
+    r = b32_proc_run_call(p, sp, &local);
     if (r == B32_EXIT_SENTINEL) {
         r = B32_EXIT_NONE;
         local.reason = B32_EXIT_NONE;

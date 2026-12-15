@@ -56,6 +56,7 @@ add_library(bridge32
   src/win32/msvcrt_stdio.c
   src/win32/msvcrt_math.c
   src/win32/misc.c
+  src/win32/seh.c
 )
 target_include_directories(bridge32
   PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
