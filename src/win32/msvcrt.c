@@ -179,16 +179,20 @@ FN(c_strncat)
 
 static int cmp_n(b32_win32 *w, uint32_t x, uint32_t y, uint32_t n, int icase)
 {
-    uint32_t i;
+    uint32_t i = 0;
     const uint8_t *base = w->p->mem->base;
-    for (i = 0; i < n; i++) {
-        int c1, c2;
-        if (!w32_rd(w, x + i, 1) || !w32_rd(w, y + i, 1)) return 0;
-        c1 = base[x + i];
-        c2 = base[y + i];
-        if (icase) { c1 = tolower(c1); c2 = tolower(c2); }
-        if (c1 != c2) return c1 < c2 ? -1 : 1;
-        if (!c1) return 0;
+    while (i < n) {
+        /* the bytes up to the nearer page end of either string */
+        uint32_t ax = x + i, ay = y + i, k = n - i, kx = 0x1000u - (ax & 0xFFFu), ky = 0x1000u - (ay & 0xFFFu);
+        if (!w32_rd(w, ax, 1) || !w32_rd(w, ay, 1)) return 0;
+        if (k > kx) k = kx;
+        if (k > ky) k = ky;
+        for (; k; k--, i++) {
+            int c1 = base[x + i], c2 = base[y + i];
+            if (icase) { c1 = tolower(c1); c2 = tolower(c2); }
+            if (c1 != c2) return c1 < c2 ? -1 : 1;
+            if (!c1) return 0;
+        }
     }
     return 0;
 }

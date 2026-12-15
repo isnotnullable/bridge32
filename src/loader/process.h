@@ -38,6 +38,7 @@ typedef struct b32_import_entry {
     void    *user;
     uint16_t pop_bytes;
     uint32_t thunk;        /* guest address once built, else 0 */
+    uint8_t  leaf;         /* fn never runs guest code: see b32_hle_entry */
 } b32_import_entry;
 
 struct b32_module {
@@ -99,6 +100,10 @@ void b32_norm_dll(const char *in, char *out);
 /* Registers an import (process.c); the latest registration of a name wins. */
 b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
                                b32_hle_fn fn, void *user, uint16_t pop_bytes);
+/* Marks the import registered last as a leaf function: it never runs
+ * guest code, never ends the run and never changes guest memory mappings,
+ * so translated code may call it without leaving host code. */
+void b32_proc_last_import_leaf(b32_process *p);
 /* A data import: the import resolves to addr itself. */
 b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char *name, uint32_t addr);
 /* Like b32_proc_resolve but returns 0 instead of making a stub, and never

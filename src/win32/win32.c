@@ -68,6 +68,20 @@ long w32_strlen(b32_win32 *w, uint32_t a, int wide)
     b32_mem *m = w->p->mem;
     uint32_t at = a, ok_page = 0xFFFFFFFFu, step = wide ? 2u : 1u;
     long n = 0;
+    if (!wide) {
+        /* a page at a time */
+        for (;;) {
+            uint8_t f = m->pflags[at >> 12];
+            uint32_t k = 0x1000u - (at & 0xFFFu);
+            const uint8_t *q = m->base + at, *z;
+            if (!(f & B32_PF_MAPPED) || !(f & B32_PF_R)) { w32_fault(w, at, 0); return -1; }
+            z = (const uint8_t *)memchr(q, 0, k);
+            if (z) return n + (long)(z - q);
+            n += (long)k;
+            at += k;
+            if (at == 0) { w32_fault(w, 0, 0); return -1; }
+        }
+    }
     for (;;) {
         uint32_t pg0 = at >> 12, pg1 = (uint32_t)((uint64_t)at + step - 1) >> 12, pg;
         const uint8_t *q;
@@ -153,19 +167,63 @@ void w32_set_errno(b32_win32 *w, int e)
 
 /* ---- registration ------------------------------------------------------------------ */
 
+/* Built-in functions that translated code may call without leaving host
+ * code (b32_proc_last_import_leaf): they never call guest code, never end
+ * the run and never map, unmap or protect guest memory. Hot ones in real
+ * DLLs first; anything not listed takes the general path, which is always
+ * correct. */
+static const char *const leaf_names[] = {
+    /* msvcrt: memory and strings */
+    "memcpy", "memmove", "memset", "memcmp", "memchr", "_memicmp", "memicmp",
+    "strlen", "wcslen", "strcpy", "strncpy", "strcat", "strncat", "strcmp", "strncmp", "strcoll",
+    "_stricmp", "_strcmpi", "stricmp", "strcmpi", "_stricoll", "_strnicmp", "strnicmp",
+    "strchr", "strrchr", "strstr", "strspn", "strcspn", "strpbrk", "strtok",
+    "_strdup", "strdup", "_strlwr", "strlwr", "_strupr", "strupr", "_strrev",
+    "strtol", "strtoul", "strtod", "atoi", "atol", "atof",
+    /* character classes */
+    "isalpha", "isupper", "islower", "isdigit", "isxdigit", "isspace", "ispunct", "isalnum",
+    "isprint", "isgraph", "iscntrl", "isascii", "toupper", "tolower",
+    /* heap, errno, locale, small integer helpers */
+    "malloc", "calloc", "realloc", "free", "_msize", "_errno", "setlocale", "localeconv",
+    "abs", "labs", "rand", "srand",
+    /* math */
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10",
+    "sqrt", "floor", "ceil", "fabs", "atan2", "pow", "fmod", "_hypot", "hypot", "ldexp", "frexp",
+    "modf", "fabsf", "_isnan", "_finite",
+    "_CIsin", "_CIcos", "_CItan", "_CIasin", "_CIacos", "_CIatan", "_CIsinh", "_CIcosh", "_CItanh",
+    "_CIexp", "_CIlog", "_CIlog10", "_CIsqrt", "_CIatan2", "_CIpow", "_CIfmod",
+    /* kernel32 */
+    "EnterCriticalSection", "LeaveCriticalSection", "TryEnterCriticalSection",
+    "InitializeCriticalSection", "DeleteCriticalSection",
+    "TlsGetValue", "TlsSetValue", "GetLastError", "SetLastError", "GetCurrentThreadId",
+    "InterlockedIncrement", "InterlockedDecrement", "InterlockedExchange",
+    "InterlockedExchangeAdd", "InterlockedCompareExchange", "GetTickCount", "QueryPerformanceCounter"
+};
+
+static int is_leaf(const char *name)
+{
+    size_t i;
+    for (i = 0; i < sizeof leaf_names / sizeof leaf_names[0]; i++)
+        if (!strcmp(leaf_names[i], name)) return 1;
+    return 0;
+}
+
 void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n)
 {
     size_t i;
     for (i = 0; i < n; i++) {
         b32_status s = b32_process_add_import_sig(w->p, dll, t[i].name, t[i].cc, t[i].sig, t[i].fn, w);
         if (s != B32_OK) b32_proc_log(w->p, B32_LOG_ERROR, "built-in %s!%s: bad table entry", dll, t[i].name);
+        else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p);
     }
 }
 
 void w32_register_raw(b32_win32 *w, const char *dll, const w32_raw *t, size_t n)
 {
     size_t i;
-    for (i = 0; i < n; i++) b32_proc_add_import(w->p, dll, t[i].name, 0, t[i].fn, w, 0);
+    for (i = 0; i < n; i++)
+        if (b32_proc_add_import(w->p, dll, t[i].name, 0, t[i].fn, w, 0) == B32_OK && is_leaf(t[i].name))
+            b32_proc_last_import_leaf(w->p);
 }
 
 void w32_register_data(b32_win32 *w, const char *dll, const char *name, uint32_t addr)

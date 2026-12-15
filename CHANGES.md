@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #17: Performance: direct C runtime calls, mul/div and x87 transcendentals (branch `crt-fast`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | JIT: leaf built-ins called directly, faster call bridge and string scans, 32-bit mul/div and x87 transcendentals inline; docs |
+
 ### PR #16: Performance: the JIT, part 3: x87 inline (branch `jit-x87`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| c3dd4cc | 2026-12-15 04:05 | isnotnullable (Opus 5.5) | Merge PR #16 into main |
+| b6f6e4f | 2026-12-15 04:05 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 011a093 | 2026-12-15 04:02 | isnotnullable (Opus 5.5) | JIT: x87 on the host's x87; inc/dec and mov-immediate register forms inline; docs |
 
 ### PR #15: Performance: the JIT, part 2: SSE inline (branch `jit-sse`)
