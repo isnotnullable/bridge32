@@ -15,6 +15,8 @@ Nothing. The library depends only on the C standard library (including libm, for
 | MinGW-w64 (GCC, binutils) | building the test DLLs in `tests/dll` on Linux. Only the `kernel32` import library is linked in, no runtime; the built DLLs are not committed | GCC: GPL-3.0 with the runtime library exception; binutils: GPL-3.0; mingw-w64 import libraries: ZPL-2.1 and public domain |
 | MSVC | building the test DLLs on Windows; no Microsoft runtime is linked into them | Microsoft licence |
 | zlib 1.3.1 | the real-world DLL check (`tests/realworld/zlibtest.c`). CI clones it at the `v1.3.1` tag and builds it as a 32-bit DLL and natively; none of it is committed | zlib licence |
+| Lua 5.4.7 | the real-world DLL check (`tests/realworld/luatest.c`). CI clones it at the `v5.4.7` tag and builds it as a 32-bit DLL and natively; none of it is committed | MIT |
+| MSVC C++ compiler | building the exception test DLL `tests/realworld/eh` (guest test input; the library is C) | Microsoft licence |
 | GitHub Actions `actions/checkout` | CI | MIT |
 
 ## Documentation consulted
@@ -24,7 +26,7 @@ The instruction semantics are written from vendor documentation:
 * Intel 64 and IA-32 Architectures Software Developer's Manual, volumes 1-3
 * AMD64 Architecture Programmer's Manual, volumes 1-3
 
-The Windows layer (`src/win32`) is written from Microsoft's documentation of the kernel32 and C runtime functions it implements, including the msvcrt specifics it describes (text mode, `_snprintf` truncation, the `_controlfp` bits).
+The Windows layer (`src/win32`) is written from Microsoft's documentation of the kernel32 and C runtime functions it implements, including the msvcrt specifics it describes (text mode, `_snprintf` truncation, the `_controlfp` bits). Exception dispatch (`src/win32/seh.c`) follows Microsoft's documentation of `EXCEPTION_RECORD`, `CONTEXT`, `RaiseException` and `RtlUnwind`, and the published descriptions of the frame layout MSVC's `_except_handler3` uses.
 
 The PE loader is written from Microsoft's PE/COFF specification (the "PE Format" page of the Windows documentation). The few TEB and PEB fields it fills in (the `NT_TIB` header, the TLS array pointer and the image base) follow Microsoft's published documentation.
 

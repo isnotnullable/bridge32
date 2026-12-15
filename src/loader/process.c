@@ -122,6 +122,7 @@ b32_process *b32_process_create(const b32_process_config *cfg)
      * there; reaching it as eip ends a host call. */
     if (b32_mem_map(p->mem, B32_SENTINEL_PAGE, B32_PAGE_SIZE, B32_PROT_NONE) != B32_OK) goto fail;
     b32_cpu_set_sentinel(p->cpu, B32_SENTINEL_PAGE);
+    p->call_floor = 0xFFFFFFFFu;
 
     if (b32_mem_map(p->mem, teb, B32_PAGE_SIZE, B32_PROT_RW) != B32_OK ||
         b32_mem_map(p->mem, peb, B32_PAGE_SIZE, B32_PROT_RW) != B32_OK) goto fail;
@@ -360,6 +361,26 @@ b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char 
 
 /* ---- host-to-guest calls ------------------------------------------------- */
 
+b32_exit b32_proc_run_call(b32_process *p, uint32_t ret_slot, b32_exit_info *info)
+{
+    uint32_t saved = p->call_floor, chain = 0;
+    b32_exit r;
+    b32_mem_read(p->mem, B32_TEB_ADDR, &chain, 4);
+    p->call_floor = ret_slot;
+    for (;;) {
+        r = b32_cpu_run(p->cpu, 0, info);
+        if (r == B32_EXIT_SENTINEL || !p->fault_hook) break;
+        if (r != B32_EXIT_PAGE_FAULT && r != B32_EXIT_DE && r != B32_EXIT_UD && r != B32_EXIT_GP &&
+            r != B32_EXIT_INT && r != B32_EXIT_FPU && r != B32_EXIT_SIMD)
+            break;
+        if (!p->fault_hook(p, info)) break;
+    }
+    /* a call that did not return leaves no exception handlers behind */
+    if (r != B32_EXIT_SENTINEL) b32_mem_write(p->mem, B32_TEB_ADDR, &chain, 4);
+    p->call_floor = saved;
+    return r;
+}
+
 b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
                           const uint32_t *args, unsigned nargs,
                           uint32_t *ret, b32_exit_info *info)
@@ -388,7 +409,7 @@ b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
     b32_cpu_set_reg(c, B32_ESP, sp);
     b32_cpu_set_eip(c, fn);
 
-    r = b32_cpu_run(c, 0, &local);
+    r = b32_proc_run_call(p, sp, &local);
     if (r == B32_EXIT_SENTINEL) {
         if (ret) *ret = b32_cpu_get_reg(c, B32_EAX);
         r = B32_EXIT_NONE;
