@@ -660,6 +660,60 @@ static unsigned src_bytes(const b32_insn *in)
     return (in->imm2 & V_SCAL) ? ((in->imm2 & V_DBL) ? 8 : 4) : 16;
 }
 
+#if B32_HOST_SSE
+#include <emmintrin.h>
+
+/*
+ * The host's SSE unit runs the same instruction on the same bits, so
+ * results, NaNs, DAZ, FTZ and the exception flags are those of the real
+ * CPU. Only used while the guest masks every exception, as code nearly
+ * always does: an unmasked underflow is detected differently (even when
+ * exact), and an unmasked exception must not reach the host. The host's
+ * sticky flags may keep flags the guest raised.
+ */
+static void host_farith(b32_cpu *c, const b32_insn *in, const vec *dv, const vec *vv, vec *rv)
+{
+    unsigned host = _mm_getcsr(), want = c->mxcsr & 0xFFFFu, scal = (in->imm2 & V_SCAL) != 0, restore = 0;
+    /* The host's control bits must be the guest's, and the host's sticky
+     * flags a subset of the guest's, so the flags after the operation are
+     * exactly what to merge. Usually both already hold (default control
+     * word, and PE set on both sides), which avoids reloading MXCSR. */
+    if ((host & 0xFFC0u) != (want & 0xFFC0u)) {
+        _mm_setcsr(want);
+        restore = 1;
+    } else if (host & ~want & 0x3Fu) {
+        _mm_setcsr(want);
+    }
+    if (in->imm2 & V_DBL) {
+        __m128d d = _mm_loadu_pd((const double *)dv->q), v = _mm_loadu_pd((const double *)vv->q), r;
+        switch (in->op) {
+        case F_ADD: r = scal ? _mm_add_sd(d, v) : _mm_add_pd(d, v); break;
+        case F_SUB: r = scal ? _mm_sub_sd(d, v) : _mm_sub_pd(d, v); break;
+        case F_MUL: r = scal ? _mm_mul_sd(d, v) : _mm_mul_pd(d, v); break;
+        case F_DIV: r = scal ? _mm_div_sd(d, v) : _mm_div_pd(d, v); break;
+        case F_MIN: r = scal ? _mm_min_sd(d, v) : _mm_min_pd(d, v); break;
+        case F_MAX: r = scal ? _mm_max_sd(d, v) : _mm_max_pd(d, v); break;
+        default:    r = scal ? _mm_sqrt_sd(d, v) : _mm_sqrt_pd(v); break;
+        }
+        _mm_storeu_pd((double *)rv->q, r);
+    } else {
+        __m128 d = _mm_loadu_ps((const float *)dv->d), v = _mm_loadu_ps((const float *)vv->d), r;
+        switch (in->op) {
+        case F_ADD: r = scal ? _mm_add_ss(d, v) : _mm_add_ps(d, v); break;
+        case F_SUB: r = scal ? _mm_sub_ss(d, v) : _mm_sub_ps(d, v); break;
+        case F_MUL: r = scal ? _mm_mul_ss(d, v) : _mm_mul_ps(d, v); break;
+        case F_DIV: r = scal ? _mm_div_ss(d, v) : _mm_div_ps(d, v); break;
+        case F_MIN: r = scal ? _mm_min_ss(d, v) : _mm_min_ps(d, v); break;
+        case F_MAX: r = scal ? _mm_max_ss(d, v) : _mm_max_ps(d, v); break;
+        default:    r = scal ? _mm_move_ss(d, _mm_sqrt_ss(v)) : _mm_sqrt_ps(v); break;
+        }
+        _mm_storeu_ps((float *)rv->d, r);
+    }
+    c->mxcsr |= _mm_getcsr() & 0x3Fu;
+    if (restore) _mm_setcsr(host);
+}
+#endif
+
 /* add sub mul div min max sqrt rcp rsqrt, ps pd ss sd */
 static void h_farith(b32_cpu *c, const b32_insn *in)
 {
@@ -669,6 +723,13 @@ static void h_farith(b32_cpu *c, const b32_insn *in)
     unsigned i, n = lanes(in);
     src_get(c, in, &v, src_bytes(in));
     x_get(c, in->reg, &d);
+#if B32_HOST_SSE
+    if (!c->soft_fp && in->op <= F_SQRT && (c->mxcsr & 0x1F80u) == 0x1F80u) {
+        host_farith(c, in, &d, &v, &r);
+        x_set(c, in->reg, &r);
+        return;
+    }
+#endif
     sse_begin(c, &s);
     r = d;
     for (i = 0; i < n; i++) {

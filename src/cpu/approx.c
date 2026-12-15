@@ -72,3 +72,13 @@ void b32_cpu_set_fp_model(b32_cpu *cpu, b32_fp_model model)
 }
 
 b32_fp_model b32_cpu_get_fp_model(const b32_cpu *cpu) { return (b32_fp_model)cpu->fp_model; }
+
+int b32_cpu_set_soft_fp(b32_cpu *cpu, int soft)
+{
+    cpu->soft_fp = (uint8_t)(soft != 0);
+#if B32_HOST_SSE
+    return 1;
+#else
+    return 0;
+#endif
+}

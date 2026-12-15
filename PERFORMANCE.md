@@ -52,9 +52,31 @@ The native game frame is also helped by the host compiler vectorising the 64-bit
 * **Integer code runs at 20x to 30x.** That is about 7 host cycles per guest instruction, which is normal for a threaded interpreter. Reaching 2x needs translation (a JIT), not tuning.
 * **Calls across the bridge cost about 40 to 50 ns.** A few thousand calls a frame add a fraction of a millisecond.
 
+## Step 1 done: hardware float fast paths
+
+On x86-64 hosts, guest SSE arithmetic (`add`, `sub`, `mul`, `div`, `min`, `max` and `sqrt`, in packed and scalar forms) runs on the host's SSE unit with the guest's rounding, DAZ and FTZ. With GCC and Clang, x87 `+ - * /` runs on the host's x87 with the guest's precision and rounding control.
+
+* Both paths are used only while the guest masks every exception, as code nearly always does. Otherwise the software core runs and produces the exact fault.
+* Reloading MXCSR or the x87 control word, and clearing the x87 flags, cost more than the soft-float operation itself. The control word therefore stays loaded until the run ends, and the sticky flags are cleared only when the host holds one the guest lacks.
+* The live CPU comparisons (700,000 random cases) and the golden vectors pass bit for bit both with and without the fast paths. `b32_cpu_set_soft_fp` forces the software core, and CI runs the instruction tests both ways.
+
+| Workload | Before | After |
+|---|---:|---:|
+| Game frame, 16 entities, x87 | 126x (99 µs) | 93x (73 µs) |
+| Game frame, 16 entities, SSE | 170x (133 µs) | 58x (45 µs) |
+| Game frame, 64 entities, x87 | 170x (1.18 ms) | 108x (0.78 ms) |
+| Game frame, 64 entities, SSE | 231x (1.62 ms) | 69x (0.51 ms) |
+| Game frame, 256 entities, x87 | 221x | 130x |
+| Game frame, 256 entities, SSE | 305x | 88x |
+
+What is left is the interpreter itself: the per-instruction work of the x87 handlers (stack tags, status word, instruction pointers), `fld`/`fst` conversions, compares and dispatch. A JIT removes that.
+
+* MSVC hosts get the SSE path; an x87 path needs an assembly file, because MSVC has no inline assembly for x64. That is the next step.
+* ARM64 hosts keep the software core.
+
 ## Plan towards 2x
 
-1. **Hardware float fast paths (no JIT).**
+1. **Hardware float fast paths (no JIT), done for SSE on x86-64 hosts and for x87 with GCC and Clang (see above).**
    * On x86-64 hosts, run guest SSE arithmetic on the host's SSE with the guest's MXCSR loaded. It is the same instruction set, so results, flags, NaNs, DAZ and FTZ are bit-exact.
    * Run the x87 on the host's x87 (`long double` with GCC and Clang, an assembly file for MSVC).
    * Keep the software core for ARM64 hosts and for hosts without an x87, as the backlog requires.

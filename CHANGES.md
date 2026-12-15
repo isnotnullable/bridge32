@@ -6,11 +6,12 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #13: Performance: benchmark, profile and the plan towards 2x (branch `perf-bench`)
+### PR #13: Performance: benchmark, profile, hardware float fast paths (branch `perf-bench`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | PERFORMANCE.md: baseline, profile and plan; the 2x target in README and ROADMAP |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Hardware float fast paths for SSE and x87, bit-exact; `-soft` instruction tests; PERFORMANCE.md results |
+| 01bedaf | 2026-12-15 02:47 | isnotnullable (Opus 5.5) | PERFORMANCE.md: baseline, profile and plan; the 2x target in README and ROADMAP |
 | ec0476b | 2026-12-15 02:47 | isnotnullable (Opus 5.5) | Benchmark: emulated against native |
 
 ### PR #12: Milestone 5, part 3: structured exceptions, C++ throws and the Lua check (branch `m5-seh`)

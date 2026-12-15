@@ -22,6 +22,9 @@ target_compile_options(b32_unit PRIVATE ${B32_WARN})
 add_test(NAME unit COMMAND b32_unit)
 add_test(NAME insn_golden
   COMMAND b32_insntest ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
+# the same vectors through the software float core only
+add_test(NAME insn_golden_soft
+  COMMAND b32_insntest -soft ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
 
 # Loader test on real DLLs. They need a 32-bit Windows compiler, so they are
 # built separately from tests/dll; point BRIDGE32_TEST_DLL_DIR at the result.
