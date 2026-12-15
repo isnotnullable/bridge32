@@ -16,7 +16,8 @@
 
 * **Real-world DLL suite, growing.** Beyond Quake 2 mods: unmodified 32-bit DLLs built from open-source libraries (zlib, Lua, SQLite and similar, with MSVC and MinGW), plus other plugin-style DLLs, run through bridge32 and compared against the same calls made natively in a 32-bit process. The open-source ones are built from source in CI; anything copyrighted is read from a local path and never committed. zlib (PR #11) and Lua (PR #12) are in; SQLite and others can follow the same pattern.
 * **M6 and M7: Quake 2 bring-up and full support, in the GPL consumer repository.** The library side only provides what those need.
-* **M8: mods smoke suite, profiling, and a JIT decision.**
+* **Performance: at most 2x slower than native** (owner's target, replacing the brief's 2 ms per frame). The plan is in [PERFORMANCE.md](PERFORMANCE.md): hardware float fast paths first, then an x86-32 to x86-64 JIT.
+* **M8: mods smoke suite and profiling of real mods.**
 * **Cleanup pass, once feature complete.** Remove code that nothing needs (dead paths, unused helpers, API that no consumer uses) and make the coding style consistent across the tree, then write the style down so later changes follow it.
 
 ## Backlog
