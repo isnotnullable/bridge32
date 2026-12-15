@@ -37,6 +37,7 @@ endif()
 
 add_library(bridge32
   src/mem.c
+  src/host.c
   src/cpu/cpu.c
   src/cpu/decode.c
   src/cpu/flags.c
@@ -51,6 +52,7 @@ add_library(bridge32
   src/loader/heap.c
   src/loader/bridge.c
   src/loader/format.c
+  src/loader/thread.c
   src/win32/win32.c
   src/win32/kernel32.c
   src/win32/msvcrt.c
@@ -58,6 +60,7 @@ add_library(bridge32
   src/win32/msvcrt_math.c
   src/win32/misc.c
   src/win32/seh.c
+  src/win32/thread.c
 )
 # MSVC x64 has no inline assembly: the host x87 primitives come from MASM
 if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
@@ -78,6 +81,9 @@ endif()
 if(NOT WIN32)
   target_link_libraries(bridge32 PUBLIC m)   # libm for the x87 transcendentals
 endif()
+# guest threads are host threads (src/host.c)
+find_package(Threads REQUIRED)
+target_link_libraries(bridge32 PUBLIC Threads::Threads)
 if(BUILD_SHARED_LIBS)
   target_compile_definitions(bridge32 PUBLIC BRIDGE32_SHARED PRIVATE BRIDGE32_BUILDING)
   set_target_properties(bridge32 PROPERTIES C_VISIBILITY_PRESET hidden)

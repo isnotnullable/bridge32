@@ -248,7 +248,7 @@ int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *o)
         case 0x65: p.seg_ovr = B32_GS; continue;
         case 0x66: p.osz = 2; continue;
         case 0x67: p.asz16 = 1; continue;
-        case 0xF0: continue;                 /* lock: single-threaded guest */
+        case 0xF0: continue;                 /* lock: guest threads take turns (loader/thread.c) */
         case 0xF2: rep = 2; continue;
         case 0xF3: rep = 1; continue;
         default: break;

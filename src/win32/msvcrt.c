@@ -253,21 +253,21 @@ FN(c_strtok)
     const char *str, *delim;
     size_t skip, len;
     USE;
-    s = a[0].p ? a[0].p : w->strtok_next;
+    s = a[0].p ? a[0].p : p->cur->strtok_next;
     if (!s) return;
     str = w32_str(w, s);
     delim = str ? w32_str(w, a[1].p) : NULL;
     if (!delim) return;
     skip = strspn(str, delim);
-    if (!str[skip]) { w->strtok_next = 0; return; }
+    if (!str[skip]) { p->cur->strtok_next = 0; return; }
     len = strcspn(str + skip, delim);
     r->u = s + (uint32_t)skip;
     if (str[skip + len]) {
         uint8_t *q = w32_wr(w, s + (uint32_t)(skip + len), 1);
         if (q) *q = 0;
-        w->strtok_next = s + (uint32_t)(skip + len + 1);
+        p->cur->strtok_next = s + (uint32_t)(skip + len + 1);
     } else {
-        w->strtok_next = 0;
+        p->cur->strtok_next = 0;
     }
 }
 FN(c_strdup)
@@ -849,10 +849,10 @@ FN(c_p_environ) { USE; r->u = w->environ_addr; }
 FN(c_p_acmdln) { USE; r->u = w->acmdln; }
 FN(c_p_fmode) { USE; r->u = w->fmode; }
 FN(c_p_commode) { USE; r->u = w->commode; }
-FN(c_errno) { USE; r->u = w->errno_addr; }
-FN(c_doserrno) { USE; r->u = w->doserrno_addr; }
+FN(c_errno) { USE; r->u = w32_errno_addr(w); }
+FN(c_doserrno) { USE; r->u = w32_errno_addr(w) + 4; }
 FN(c_set_errno) { USE; w32_set_errno(w, a[0].i); r->i = 0; }
-FN(c_get_errno) { USE; w32_wr32(w, a[0].p, w32_rd32(w, w->errno_addr)); r->i = 0; }
+FN(c_get_errno) { USE; w32_wr32(w, a[0].p, w32_rd32(w, w32_errno_addr(w))); r->i = 0; }
 FN(c_nothing) { USE; }
 FN(c_zero) { USE; r->u = 0; }
 
@@ -927,8 +927,6 @@ FN(c_purecall) { USE; fatal(w, "_purecall (a pure virtual function)"); }
 FN(c_handler) { USE; r->i = 1; }    /* ExceptionContinueSearch */
 FN(c_signal) { USE; r->u = 0; }     /* SIG_DFL */
 FN(c_raise) { char b[64]; USE; snprintf(b, sizeof b, "raise(%d)", a[0].i); fatal(w, b); }
-FN(c_beginthread) { USE; b32_proc_log(p, B32_LOG_WARN, "the guest tried to start a thread; guests are single-threaded"); r->i = -1; }
-FN(c_beginthreadex) { USE; b32_proc_log(p, B32_LOG_WARN, "the guest tried to start a thread; guests are single-threaded"); r->u = 0; }
 FN(c_getenv) { USE; r->u = 0; }
 FN(c_putenv) { USE; r->i = 0; }
 FN(c_system) { USE; w32_set_errno(w, E_NOENT); r->i = -1; }
@@ -1017,7 +1015,6 @@ static const w32_export crt[] = {
     { "__CxxFrameHandler", "i(pppp)", C, c_handler }, { "__CxxFrameHandler3", "i(pppp)", C, c_handler },
     { "_XcptFilter", "i(up)", C, c_zero }, { "__CppXcptFilter", "i(up)", C, c_zero },
     { "signal", "p(ip)", C, c_signal }, { "raise", "i(i)", C, c_raise },
-    { "_beginthread", "i(pup)", C, c_beginthread }, { "_beginthreadex", "u(pupppp)", C, c_beginthreadex },
     { "getenv", "p(p)", C, c_getenv }, { "_putenv", "i(p)", C, c_putenv }, { "system", "i(p)", C, c_system },
     { "_getpid", "i()", C, c_getpid },
     { "setlocale", "p(ip)", C, c_setlocale }, { "localeconv", "p()", C, c_localeconv },

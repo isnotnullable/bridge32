@@ -363,6 +363,56 @@ B32_API b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
                                   uint32_t *ret, b32_exit_info *info);
 
 /* ------------------------------------------------------------------------ */
+/* Threads                                                                  */
+/* ------------------------------------------------------------------------ */
+
+/* A process starts single-threaded and stays so, at no cost, until a
+ * second thread appears: the guest calls CreateThread or _beginthread(ex)
+ * (with b32_process_add_win32), or a host thread attaches. From then on
+ * the process is multithreaded for good. Each thread has its own CPU
+ * state, guest stack, TEB and TLS, and the threads take turns: one at a
+ * time runs guest code or is inside a b32_process_* call, and the others
+ * wait for it to block (Sleep, WaitForSingleObject, a critical section
+ * that is taken), to use up its time slice, or to return to the host. So
+ * guest threads do not run in parallel, an instruction is never
+ * interrupted half way, and host functions the guest calls never run two
+ * at a time.
+ *
+ * Threads the guest made keep running after the host's call returns,
+ * whenever no other thread holds the process. They call host functions
+ * (imports, callbacks, the log, find_dll, the Windows layer's output and
+ * clocks) from their own host threads: never two at a time, but not on
+ * the thread that made the process. b32_process_destroy ends them.
+ *
+ * A host that calls into one process from several of its own threads
+ * attaches each of them first, except the one thread that uses the process
+ * unattached (it runs the guest's first thread). An attached thread's
+ * calls run on its own guest thread; DLLs get DLL_THREAD_ATTACH and
+ * DLL_THREAD_DETACH for it. Attach to a process that is still
+ * single-threaded only while no other thread is inside a call into it.
+ * Detach before the host thread ends and before b32_process_destroy.
+ *
+ * In a multithreaded process, b32_process_call, b32_process_call_sig,
+ * b32_process_load, b32_module_init and the b32_process_malloc family take
+ * the calling thread's turn themselves. Anything else that touches the
+ * process (b32_mem_*, b32_cpu_* on b32_process_cpu, registering imports)
+ * is safe from a host function the guest called, and otherwise only while
+ * no guest thread can run. b32_process_cpu returns the CPU of the thread
+ * whose turn it is: inside a host function, the calling guest thread's. */
+B32_API b32_status b32_process_thread_attach(b32_process *p);
+B32_API void       b32_process_thread_detach(b32_process *p);
+
+/* 1 once the process has had a second thread. */
+B32_API int b32_process_threaded(const b32_process *p);
+
+/* For a host function the guest called that waits for something (a lock of
+ * the host's, I/O, another thread): between begin and end the other guest
+ * threads may run. Do not touch the process in between. They nest, and do
+ * nothing in a single-threaded process. */
+B32_API void b32_process_blocking_begin(b32_process *p);
+B32_API void b32_process_blocking_end(b32_process *p);
+
+/* ------------------------------------------------------------------------ */
 /* Typed calls: signatures, callbacks both ways, varargs                    */
 /* ------------------------------------------------------------------------ */
 

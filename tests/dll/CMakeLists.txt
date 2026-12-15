@@ -62,8 +62,12 @@ target_link_libraries(testdll PRIVATE ${HOSTAPI_LIB} kernel32)
 test_dll(helperdll helperdll.c helperdll.def)
 target_link_libraries(helperdll PRIVATE testdll)
 
-# Put both DLLs in one directory for the loader test.
-set_target_properties(testdll helperdll PROPERTIES
+# Guest threads (tests/dlltest/threadtest.c).
+test_dll(threaddll threaddll.c threaddll.def)
+target_link_libraries(threaddll PRIVATE kernel32)
+
+# Put the DLLs in one directory for the tests.
+set_target_properties(testdll helperdll threaddll PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/out
   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/out
   RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/out
