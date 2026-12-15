@@ -6,11 +6,29 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #21: JIT: guest memory, flags and xmm registers in the host's; direct operands and block exits (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Docs for PR #21: README (how it works, change of direction, performance rows for each step, measured again with the #19 commit), PERFORMANCE part 7 and plan, ROADMAP (ARM64 backend after 1.0), `b32_cpu_run` budget wording; CHANGES |
+| 1583f57 | 2026-12-15 19:31 | isnotnullable (Fable 5.2) | Software x87: `fyl2xp1` with x <= -1 and a zero or infinite y gives the zero or infinity real CPUs give (found by CI's live comparison on an AMD EPYC, same on an Intel Xeon) |
+| 6af5e52 | 2026-12-15 19:27 | isnotnullable (Fable 5.2) | CI: drop the temporary step that dumped the MSVC-built DLLs |
+| 3d2f2ca | 2026-12-15 19:27 | isnotnullable (Fable 5.2) | Merge main (PR #22 to PR #25) |
+| 462737b | 2026-12-15 19:27 | isnotnullable (Fable 5.2) | JIT: a second eip table for blocks whose slot is taken; call bridge: arguments read in place (no store-forwarding stall), short path for 32-bit arguments and results |
+| 1ad8c64 | 2026-12-15 19:13 | isnotnullable (Fable 5.2) | JIT: `bt`/`bts`/`btr`/`btc`, `bsf`/`bsr`, `shld`/`shrd`, `xlat` and `stmxcsr` inline; jitdiff covers them |
+| b494595 | 2026-12-15 19:10 | isnotnullable (Fable 5.2) | JIT: guest `xmm` registers and MXCSR live in the host's; SSE and SSE2 instructions are emitted as they are; decoder records the F2/F3 prefix of SIMD records; jitdiff: SSE programs, random MXCSR, misaligned operands |
+| 98ead21 | 2026-12-15 19:01 | isnotnullable (Fable 5.2) | JIT: guest flags live in the host's flags (lazy kind `B32_CC_LAHF` when spilled), operands used in place, blocks jump straight to each other, inline eip table for indirect jumps, budget polled on a countdown, one pass; jitdiff: byte/16-bit/high-byte forms, shifts, mul/div, loops, calls and returns, cross-page accesses, instruction count |
+| 18005b7 | 2026-12-15 18:19 | isnotnullable (Fable 5.2) | One 32-bit native baseline program: main's `native32.c`, built by CMake and CI |
+| 6ee5e7d | 2026-12-15 18:19 | isnotnullable (Fable 5.2) | Merge main (PR #20) |
+| 0b25629 | 2026-12-15 18:19 | isnotnullable (Fable 5.2) | JIT: the instruction count lives in a host register |
+| 2597258 | 2026-12-15 18:05 | isnotnullable (Fable 5.2) | JIT: guest memory through a second, host-protected view; no page checks; fault handlers (vectored exception handler, `SIGSEGV`/`SIGBUS`); `BRIDGE32_FASTMEM=0`; CI runs the tests both ways |
+
 ### PR #25: Windows: performance against the DLL files loaded natively; GCC 16 build (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| b71a221 | 2026-12-15 19:04 | isnotnullable | Merge PR #25 into main |
+| 56687f2 | 2026-12-15 19:04 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
 | 2082e95 | 2026-12-15 19:01 | isnotnullable (Fable 5.2) | Update CHANGES |
 | 3410560 | 2026-12-15 19:01 | isnotnullable | `tests/bench/native32_dll.c`: the guest DLLs loaded natively by a 32-bit Windows process; README: Windows figures from a Threadripper 2990WX; GCC 16 `-Werror` fixes in `cpu.c` and `tests/insn/spec.c` |
 
@@ -52,7 +70,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| bb916ad | 2026-12-15 17:41 | isnotnullable (Opus 5.5) | Merge PR #19 into main |
+| 762fd2d | 2026-12-15 17:41 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 86682ac | 2026-12-15 17:38 | isnotnullable (Opus 5.5) | Docs for PR #19; CHANGES |
 | beb912f | 2026-12-15 17:36 | isnotnullable (Opus 5.5) | jitdiff: x87 programs and FXSAVE state, -x HEX; interpreter: fld st(i) underflow keeps C1 clear |
 | b644b1b | 2026-12-15 17:33 | isnotnullable (Opus 5.5) | JIT: check the x87 and MXCSR state once per block, defer fip/fop stores |

@@ -223,8 +223,11 @@ B32_API int b32_cpu_set_soft_fp(b32_cpu *cpu, int soft);
 B32_API int b32_cpu_set_jit(b32_cpu *cpu, int enable);
 
 /* Runs until an exit. `budget` caps the instructions executed (0 means no
- * cap); the cap is checked between translated blocks, so a run may retire a
- * few more instructions than asked. Faults leave eip at the faulting
+ * cap). Translated code checks the cap now and then (at backward and
+ * indirect jumps, not at each one), so a run usually retires somewhat more
+ * instructions than asked: use it as a time slice, not as an exact count.
+ * The interpreter stops at the first block boundary past the cap, and
+ * b32_cpu_step is exact. Faults leave eip at the faulting
  * instruction with no architectural state changed by it. */
 B32_API b32_exit b32_cpu_run(b32_cpu *cpu, uint64_t budget, b32_exit_info *info);
 
