@@ -11,6 +11,7 @@ Nothing. The library depends only on the C standard library (including libm, for
 | What | Used for | Licence |
 |---|---|---|
 | CMake | build system | BSD-3-Clause |
+| Python 3 | the scripts in `tools/` (generated test programs and tables, and the performance history); not needed to build | PSF-2.0 |
 | NASM | assembling the unit-test guest programs into `tests/unit/progs.h` (only when they change) | BSD-2-Clause |
 | MinGW-w64 (GCC, binutils) | building the test DLLs in `tests/dll` on Linux. Only the `kernel32` import library is linked in, no runtime; the built DLLs are not committed | GCC: GPL-3.0 with the runtime library exception; binutils: GPL-3.0; mingw-w64 import libraries: ZPL-2.1 and public domain |
 | MSVC | building the test DLLs on Windows; no Microsoft runtime is linked into them | Microsoft licence |
@@ -40,6 +41,6 @@ The `printf` formatting rules (`b32_format`) follow Microsoft's documentation of
 
 ## Policy
 
-* Studying and borrowing from these is fine (MIT, ISC or similar, checked per use): box86/box64 (MIT), FEX-Emu (MIT), Blink (ISC), Zydis (MIT), iced-x86 (MIT), Agner Fog's tables.
-* Never copy, translate or port code from GPL or LGPL projects: Unicorn, QEMU, Wine, Bochs, DOSBox, Hangover, loadlibrary, Qiling, or Quake 2 itself. Reading them for general understanding is fine; transcribing them is not.
+* Studying and borrowing from these is fine (MIT, ISC or similar, checked per use): box86/box64 (MIT), FEX-Emu (MIT), Blink (ISC), DynamoRIO (BSD), wibo (MIT; its own sources only, not the LGPL Wine C runtime DLLs it can embed), N64Recomp (MIT), XenonRecomp (MIT), Zydis (MIT), iced-x86 (MIT), Agner Fog's tables.
+* Never copy, translate or port code from GPL, LGPL or AGPL projects: Unicorn, QEMU, Wine, Bochs, DOSBox, Hangover, loadlibrary, Qiling, winevdm, rev.ng, McSema, or Quake 2 itself. Intel Pin is proprietary and equally off limits. Reading them for general understanding is fine; transcribing them is not.
 * No game data, third-party binaries or copyrighted test DLLs go into the repository. Tests that need a real DLL read it from a path on the developer's machine.

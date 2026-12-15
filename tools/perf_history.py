@@ -6,15 +6,23 @@
 # interleaved, and each figure is the median over the rounds of b32_bench's
 # own best-of-three.
 #
+# The headline ratio is against the same 32-bit code run natively, from
+# b32_bench_native32 (tests/bench/native32.c, built by hand: see its header),
+# given with --native32. The ratio against b32_bench's own native column,
+# the kernels built as 64-bit code, is printed as a second row per commit:
+# it is what recompiling the source for 64-bit would get.
+#
 #   tools/perf_history.py --bench-dll build-bench/bench.dll \
 #       --zlib-dll build-zlib32/libzlib.dll --zlib-source zlib-native-src \
 #       --lua-dll build-lua32/lua54.dll --lua-source lua-src \
+#       --native32 tests/bench/b32_bench_native32 \
 #       ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904 41af043 bb916ad
 #
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 isnotnullable
 import argparse, os, re, shutil, statistics, subprocess, sys
 
+N32 = re.compile(r"^(.*?)\s+native32\s+([\d.]+) ms")
 LINE = re.compile(r"^(.*?)\s+native\s+([\d.]+) ms\s+emulated\s+([\d.]+) ms")
 PER = {"game frame": 100, "calls": 200000}          # b32_bench's counts without --quick
 
@@ -38,6 +46,7 @@ def main():
     ap.add_argument("--bench-dll", required=True)
     ap.add_argument("--zlib-dll"); ap.add_argument("--zlib-source")
     ap.add_argument("--lua-dll"); ap.add_argument("--lua-source")
+    ap.add_argument("--native32", help="b32_bench_native32, for the ratios against 32-bit native code")
     ap.add_argument("--rounds", type=int, default=7)
     ap.add_argument("--work", default="build-perf", help="directory for worktrees and builds")
     ap.add_argument("--cpu", help="pin the runs to this CPU with taskset")
@@ -66,7 +75,14 @@ def main():
         exe[c] = found[0]
 
     times = {c: {} for c in a.commits}
+    n32 = {}
     for r in range(a.rounds):
+        if a.native32:
+            out = subprocess.run(run + [os.path.abspath(a.native32)], capture_output=True, text=True).stdout
+            for line in out.splitlines():
+                m = N32.match(line)
+                if m:
+                    n32.setdefault(m.group(1).strip(), []).append(float(m.group(2)))
         for c in a.commits:
             out = subprocess.run(run + [exe[c]] + tail, capture_output=True, text=True).stdout
             if "different results" in out:
@@ -78,17 +94,20 @@ def main():
         print("round %d of %d done" % (r + 1, a.rounds), file=sys.stderr)
 
     names = list(times[a.commits[0]])
-    print("| Commit | " + " | ".join(names) + " |")
-    print("|---|" + "---:|" * len(names))
+    med = statistics.median
+    print("| Commit | Against | " + " | ".join(names) + " |")
+    print("|---|---|" + "---:|" * len(names))
     for c in a.commits:
-        cells = []
-        for n in names:
-            nat = statistics.median(t[0] for t in times[c][n])
-            emu = statistics.median(t[1] for t in times[c][n])
-            cells.append("%.3gx (%s)" % (emu / nat, fmt(emu, n)))
-        print("| %s | %s |" % (c, " | ".join(cells)))
+        emu = {n: med(t[1] for t in times[c][n]) for n in names}
+        if n32:
+            cells = ["%.3gx (%s)" % (emu[n] / med(n32[n]), fmt(emu[n], n)) if n in n32 else "" for n in names]
+            print("| %s | 32-bit native | %s |" % (c, " | ".join(cells)))
+        cells = ["%.3gx (%s)" % (emu[n] / med(t[0] for t in times[c][n]), fmt(emu[n], n)) for n in names]
+        print("| %s | 64-bit build | %s |" % (c, " | ".join(cells)))
+    if n32:
+        print("| native, 32-bit | | " + " | ".join(fmt(med(n32[n]), n) if n in n32 else "" for n in names) + " |")
     c = a.commits[-1]
-    print("| native, 64-bit | " + " | ".join(fmt(statistics.median(t[0] for t in times[c][n]), n) for n in names) + " |")
+    print("| native, 64-bit build | | " + " | ".join(fmt(med(t[0] for t in times[c][n]), n) for n in names) + " |")
 
 
 if __name__ == "__main__":

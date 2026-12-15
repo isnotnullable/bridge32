@@ -6,11 +6,44 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #20: README: performance history, baseline to main; the change of direction (branch `claude/project-thread-udb7d0`)
+### PR #25: Windows: performance against the DLL files loaded natively; GCC 16 build (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 2082e95 | 2026-12-15 19:01 | isnotnullable (Fable 5.2) | Update CHANGES |
+| 3410560 | 2026-12-15 19:01 | isnotnullable | `tests/bench/native32_dll.c`: the guest DLLs loaded natively by a 32-bit Windows process; README: Windows figures from a Threadripper 2990WX; GCC 16 `-Werror` fixes in `cpu.c` and `tests/insn/spec.c` |
+
+### PR #22: Docs: corrections from the survey of existing translators (branch `claude/project-thread-0kk9wt`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| ba54dbd | 2026-12-15 18:54 | isnotnullable | Merge PR #22 into main |
+| 273a11f | 2026-12-15 18:52 | isnotnullable (Fable 5.2) | Merge main (PR #23, PR #24); the corrected paragraphs keep main's current figures |
+| cdbdc45 | 2026-12-15 18:25 | isnotnullable (Fable 5.2) | README: published translator speeds as their sources give them, and why bridge32 does not run the guest natively; THIRD_PARTY: more projects on the study and no-copy lists |
+
+### PR #24: Docs: stale information in the README and the other docs (branch `claude/project-thread-udb7d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 21edd68 | 2026-12-15 18:45 | isnotnullable | Merge PR #24 into main |
+| 730788d | 2026-12-15 18:44 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 24e161d | 2026-12-15 18:42 | isnotnullable (Fable 5.2) | README: translator-first wording in the notice, status and overview, `b32_insntest` modes, `BRIDGE32_JIT`; ROADMAP: current figures against 32-bit native; THIRD_PARTY: Python |
+
+### PR #23: README: native 32-bit code as the performance baseline (branch `claude/project-thread-udb7d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| d8362c7 | 2026-12-15 18:41 | isnotnullable (Fable 5.2) | Merge PR #23 into main |
+| f16d6df | 2026-12-15 18:40 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| f3d4943 | 2026-12-15 18:38 | isnotnullable (Fable 5.2) | README: the premise (DLLs that cannot be rebuilt); performance table against the same 32-bit code run natively, every row measured again; `native32.c` times Lua; `perf_history.py --native32` |
+
+### PR #20: README: performance history, baseline to main; the change of direction (branch `claude/project-thread-udb7d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 8364322 | 2026-12-15 18:12 | isnotnullable (Fable 5.2) | Merge PR #20 into main |
+| 3d54a09 | 2026-12-15 18:12 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
 | b47dade | 2026-12-15 18:08 | isnotnullable (Fable 5.2) | README: the change of direction from an interpreter to a translator, and why |
 | b16ae39 | 2026-12-15 17:50 | isnotnullable (Opus 5.5) | Merge main (PR #18, PR #19); README rows for both, measured on the same machine |
 | 389b227 | 2026-12-15 17:45 | isnotnullable (Opus 5.5) | README: performance history from the baseline to main, measured on one machine; `tools/perf_history.py`, `tests/bench/native32.c`; docs |
