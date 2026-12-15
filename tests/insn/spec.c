@@ -71,8 +71,9 @@ static void add(const char *name, const char *enc, int osz, int kind, int sub, u
     tmpl *t;
     if (nT >= MAX_T) return;
     t = &T[nT++];
-    snprintf(t->name, sizeof t->name, "%s", name);
-    snprintf(t->enc, sizeof t->enc, "%s", enc);
+    /* the precision says the cut is meant (GCC 16 warns about "%s" here) */
+    snprintf(t->name, sizeof t->name, "%.*s", (int)sizeof t->name - 1, name);
+    snprintf(t->enc, sizeof t->enc, "%.*s", (int)sizeof t->enc - 1, enc);
     t->osz = osz; t->kind = kind; t->sub = sub; t->flags = flags;
 }
 
