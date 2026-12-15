@@ -440,6 +440,46 @@ B32_API uint32_t b32_process_strdup(b32_process *p, const char *s);
  * including its terminator. Valid until that memory is unmapped. */
 B32_API const char *b32_process_str(b32_process *p, uint32_t addr);
 
+/* ------------------------------------------------------------------------ */
+/* Built-in Windows imports: kernel32, msvcrt and friends                   */
+/* ------------------------------------------------------------------------ */
+
+/* Settings for b32_process_add_win32. Zero-filled is a valid config with no
+ * file access. */
+typedef struct b32_win32_config {
+    /* Host directory the guest's files live in. Guest paths are confined to
+     * it: relative paths, and absolute ones under guest_dir, map inside it
+     * (matching names without regard to case on case-sensitive hosts);
+     * anything else fails with ERROR_ACCESS_DENIED. NULL: no file access. */
+    const char *root;
+    /* The guest-visible path of root, which is also the guest's current
+     * directory and where its modules appear to be loaded from (for
+     * GetModuleFileNameA). NULL means "C:\bridge32". */
+    const char *guest_dir;
+    int read_only;              /* refuse every write, create and delete */
+    /* GetCommandLineA and the CRT's argv. NULL means "bridge32.exe". */
+    const char *command_line;
+    /* Text the guest writes to stdout (stream 1) or stderr (2), and
+     * OutputDebugStringA (0), with \r\n line ends turned into \n. NULL:
+     * stdout and stderr go to the host's, debug output to the process log. */
+    void (*output)(void *user, int stream, const char *text, size_t len);
+    /* Clocks, for reproducible runs. now_us: wall clock in microseconds
+     * since 1970 (time, GetSystemTimeAsFileTime, ...). ticks_us: a
+     * monotonic clock in microseconds (GetTickCount, QueryPerformanceCounter,
+     * clock, timeGetTime). NULL uses the host's. */
+    uint64_t (*now_us)(void *user);
+    uint64_t (*ticks_us)(void *user);
+    void *user;
+} b32_win32_config;
+
+/* Registers built-in implementations of the kernel32 and C runtime
+ * functions that DLLs of the msvcrt.dll era import: kernel32, msvcrt (also
+ * answering to msvcrtd, msvcr70 and msvcr71), ntdll, user32 and winmm
+ * basics. Memory comes from the guest heap; files from cfg->root. Imports
+ * it does not know still become stubs that name themselves when called.
+ * Register host overrides after this call. cfg may be NULL. */
+B32_API b32_status b32_process_add_win32(b32_process *p, const b32_win32_config *cfg);
+
 #ifdef __cplusplus
 }
 #endif
