@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #22: Docs: corrections from the survey of existing translators (branch `claude/project-thread-0kk9wt`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | README: published translator speeds as their sources give them, and why bridge32 does not run the guest natively; THIRD_PARTY: more projects on the study and no-copy lists |
+
 ### PR #20: README: performance history, baseline to main; the change of direction (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 8364322 | 2026-12-15 18:12 | isnotnullable | Merge PR #20 into main |
+| 3d54a09 | 2026-12-15 18:12 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
 | b47dade | 2026-12-15 18:08 | isnotnullable (Fable 5.2) | README: the change of direction from an interpreter to a translator, and why |
 | b16ae39 | 2026-12-15 17:50 | isnotnullable (Opus 5.5) | Merge main (PR #18, PR #19); README rows for both, measured on the same machine |
 | 389b227 | 2026-12-15 17:45 | isnotnullable (Opus 5.5) | README: performance history from the baseline to main, measured on one machine; `tools/perf_history.py`, `tests/bench/native32.c`; docs |
