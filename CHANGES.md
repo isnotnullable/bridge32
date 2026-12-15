@@ -10,7 +10,9 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Docs: the JIT in PERFORMANCE, README, ROADMAP and THIRD_PARTY |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 528bbcc | 2026-12-15 03:34 | isnotnullable (Opus 5.5) | JIT: build with windows.h |
+| ed9ad47 | 2026-12-15 03:32 | isnotnullable (Opus 5.5) | Docs: the JIT in PERFORMANCE, README, ROADMAP and THIRD_PARTY |
 | 751abd5 | 2026-12-15 03:32 | isnotnullable (Opus 5.5) | JIT: translate the integer core to x86-64 |
 
 ### PR #13: Performance: benchmark, profile, hardware float fast paths (branch `perf-bench`)
