@@ -208,10 +208,11 @@ typedef enum {
 B32_API void         b32_cpu_set_fp_model(b32_cpu *cpu, b32_fp_model model);
 B32_API b32_fp_model b32_cpu_get_fp_model(const b32_cpu *cpu);
 
-/* On x86-64 hosts, SSE arithmetic runs on the host's own SSE unit, which
- * gives the same results and flags much faster. soft = 1 forces the
- * portable software float core everywhere (for testing it, or for results
- * that must not depend on the host). Returns 1 when the host path exists. */
+/* On x86-64 hosts, SSE arithmetic and x87 + - * / run on the host's own
+ * units while the guest masks every floating-point exception, which gives
+ * the same results and flags much faster. soft = 1 forces the portable
+ * software float core everywhere (for testing it, or for results that must
+ * not depend on the host). Returns 1 when the host paths exist. */
 B32_API int b32_cpu_set_soft_fp(b32_cpu *cpu, int soft);
 
 /* Runs until an exit. `budget` caps the instructions executed (0 means no
