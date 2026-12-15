@@ -25,6 +25,13 @@
 #  define B32_HOST_X87 0
 #  define B32_HOST_X87_ASM 0
 #endif
+/* ... and translate guest code to host code (src/cpu/jit.c) */
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC) && \
+    (defined(_WIN32) || defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__))
+#  define B32_HOST_JIT 1
+#else
+#  define B32_HOST_JIT 0
+#endif
 
 #include "bridge32/bridge32.h"
 #include "cpu/f80.h"
@@ -101,7 +108,10 @@ enum {
     B32_CC_SBB   = 4 << 2,
     B32_CC_LOGIC = 5 << 2,
     B32_CC_INC   = 6 << 2,
-    B32_CC_DEC   = 7 << 2
+    B32_CC_DEC   = 7 << 2,
+    /* cc_res holds the host's own EFLAGS after the same operation (the JIT
+     * runs shifts and multiplies natively); its status bits are the flags */
+    B32_CC_HOST  = 8 << 2
 };
 
 #define B32_NOREG 8   /* index of the always-zero pseudo register */
@@ -111,7 +121,7 @@ typedef struct b32_block b32_block;
 typedef void (*b32_handler)(b32_cpu *cpu, const b32_insn *in);
 
 /* One decoded instruction. The decoder fills this in once; the handler runs
- * it each time. A future JIT reads the same records. */
+ * it each time, and the JIT (jit.c) translates from the same records. */
 struct b32_insn {
     b32_handler fn;
     uint32_t addr;     /* guest eip of the instruction                        */
@@ -134,6 +144,20 @@ struct b32_insn {
     uint8_t  two_byte; /* 1 for 0F xx opcodes                                 */
 };
 
+/* A decoded block (cpu.c). The JIT keeps its host code in `jit`. */
+struct b32_block {
+    uint32_t   eip;
+    uint32_t   end;          /* address just past the last instruction      */
+    b32_block *hnext;        /* hash chain                                  */
+    b32_block *succ[2];      /* cached successors                           */
+    uint32_t   succ_eip[2];
+    uint32_t   n;            /* records, including a trailing goto          */
+    uint32_t   real;         /* guest instructions (n without the goto)     */
+    void      *jit;          /* host code, or NULL                          */
+    uint32_t   jit_tried;    /* translation was attempted                   */
+    b32_insn   insn[1];      /* n entries                                   */
+};
+
 struct b32_cpu {
     uint32_t r[9];        /* eax ecx edx ebx esp ebp esi edi, then a zero    */
     uint32_t eip;
@@ -149,6 +173,8 @@ struct b32_cpu {
     uint8_t *pflags;      /* mem->pflags, cached                             */
 
     const b32_insn *cur;  /* instruction being executed, for fault eip       */
+    const b32_insn *cur_first; /* first record of cur's block not yet counted
+                                  as retired, for the count after a fault  */
     jmp_buf *jb;          /* where faults unwind to                          */
     b32_exit_info exit;   /* filled in by whatever ends the run              */
     volatile int stop_req;
@@ -158,6 +184,15 @@ struct b32_cpu {
 
     struct b32_cache *cache;
     b32_cpu_stats stats;
+
+    /* JIT (jit.c). Translated code runs until stats.instructions reaches
+     * jit_limit; anything that needs the run loop's attention (a stop, a
+     * write to translated code) sets it to 0. */
+    uint64_t jit_limit;
+    void *jit_tab;            /* eip -> host code, direct mapped          */
+    struct b32_jit *jit;      /* NULL when the JIT is off                 */
+    uint8_t jit_off;          /* the user turned the JIT off              */
+    uint8_t flush_req;        /* translated code assumed something that changed */
 
     /* x87: physical registers; st(i) is st[(top + i) & 7] */
     struct b32_fpu {

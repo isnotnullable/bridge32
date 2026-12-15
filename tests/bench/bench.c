@@ -4,8 +4,9 @@
  * guest DLL (tests/bench/dll) and into this program; zlib and Lua DLLs
  * from the real-world suite can be timed too.
  *
- * Usage: b32_bench BENCH-DLL [--zlib ZLIB-DLL] [--lua LUA-DLL] [--quick] [--soft-fp]
+ * Usage: b32_bench BENCH-DLL [--zlib ZLIB-DLL] [--lua LUA-DLL] [--quick] [--soft-fp] [--no-jit]
  * --soft-fp: the software float core only, as on hosts without x86 SSE/x87.
+ * --no-jit: the interpreter only, as on hosts without the JIT.
  * Exits 77 (skipped) when no DLL is given.
  *
  * Every result is the best of several runs. Checksums are compared so a
@@ -54,7 +55,7 @@ static double now_s(void)
 #include "lualib.h"
 #endif
 
-static int quick, soft, failures;
+static int quick, soft, nojit, failures;
 static b32_process *P;
 
 static void *read_file(const char *path, size_t *n)
@@ -379,9 +380,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--lua") && i + 1 < argc) lua = argv[++i];
         else if (!strcmp(argv[i], "--quick")) quick = 1;
         else if (!strcmp(argv[i], "--soft-fp")) soft = 1;
+        else if (!strcmp(argv[i], "--no-jit")) nojit = 1;
     }
     P = new_process();
     if (soft) b32_cpu_set_soft_fp(b32_process_cpu(P), 1);
+    printf("JIT: %s\n", b32_cpu_set_jit(b32_process_cpu(P), !nojit) ? "on" : "off");
     bench_kernels(argv[1]);
     if (zlib && *zlib) bench_zlib(zlib);
     if (lua && *lua) bench_lua(lua);

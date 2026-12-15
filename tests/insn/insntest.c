@@ -4,12 +4,15 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 isnotnullable
  *
- * Usage: b32_insntest [-v] [-max-fail N] [-only SUBSTRING] FILE...
+ * Usage: b32_insntest [-v] [-soft] [-run | -jit] [-max-fail N] [-only SUBSTRING] FILE...
  * Each line of a vector file (written by b32_refgen) holds one instruction,
  * the input state and the state the real CPU produced. This program sets the
  * same state up in guest memory, executes the instruction with
  * b32_cpu_step, and compares registers, eip, the defined status flags, DF,
  * the data window, the live part of the stack window and any fault.
+ * -run executes it with b32_cpu_run instead, as the first instruction of a
+ * block that a hlt ends, using the interpreter; -jit does the same with the
+ * JIT, so the translated form of every instruction is checked as well.
  */
 #include "bridge32/bridge32.h"
 #include "spec.h"
@@ -235,7 +238,7 @@ static const char *exit_fault(b32_exit e)
 
 static const char *regname[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
 
-typedef struct { b32_mem *mem; b32_cpu *cpu; } emu;
+typedef struct { b32_mem *mem; b32_cpu *cpu; int run; } emu;
 
 /* Returns 1 on match. Prints the differences when `report` is set. */
 static int run_vec(emu *e, const vec *v, int report)
@@ -247,7 +250,7 @@ static int run_vec(emu *e, const vec *v, int report)
     const char *got_fault;
     int ok = 1, i;
 
-    memset(code, 0xCC, sizeof code);
+    memset(code, e->run ? 0xF4 : 0xCC, sizeof code);   /* hlt ends the block in -run */
     memcpy(code, v->insn, (size_t)v->len);
     b32_mem_write(e->mem, SPEC_INSN_ADDR, code, sizeof code);
     b32_mem_write(e->mem, SPEC_DATA_LO, v->in_data, SPEC_DATA_WIN);
@@ -263,11 +266,14 @@ static int run_vec(emu *e, const vec *v, int report)
         b32_cpu_set_fxstate(c, fx);
     }
 
-    b32_cpu_step(c, &info);
+    if (e->run) b32_cpu_run(c, 1, &info);
+    else b32_cpu_step(c, &info);
 
     for (i = 0; i < 8; i++) got_regs[i] = b32_cpu_get_reg(c, (b32_reg)i);
     got_flags = b32_cpu_get_eflags(c);
     got_eip = b32_cpu_get_eip(c);
+    if (e->run && info.reason == B32_EXIT_HLT && got_eip == SPEC_INSN_ADDR + (uint32_t)v->len)
+        info.reason = B32_EXIT_BUDGET;   /* reached the hlt after the instruction */
     got_fault = exit_fault(info.reason);
     b32_mem_read(e->mem, SPEC_DATA_LO, data, SPEC_DATA_WIN);
     b32_mem_read(e->mem, SPEC_STACK_LO, stack, SPEC_STACK_WIN);
@@ -349,12 +355,20 @@ int main(int argc, char **argv)
         return 1;
     }
     e.cpu = b32_cpu_create(e.mem);
+    e.run = 0;
+    b32_cpu_set_jit(e.cpu, 0);
 
     for (i = 1; i < argc; i++) {
         FILE *f;
         long lineno = 0;
         if (!strcmp(argv[i], "-v")) { verbose = 1; continue; }
         if (!strcmp(argv[i], "-soft")) { b32_cpu_set_soft_fp(e.cpu, 1); continue; }
+        if (!strcmp(argv[i], "-run")) { e.run = 1; b32_cpu_set_jit(e.cpu, 0); continue; }
+        if (!strcmp(argv[i], "-jit")) {
+            e.run = 1;
+            if (!b32_cpu_set_jit(e.cpu, 1)) { printf("no JIT on this host; -jit runs the interpreter\n"); }
+            continue;
+        }
         if (!strcmp(argv[i], "-max-fail") && i + 1 < argc) { max_fail = atoi(argv[++i]); continue; }
         if (!strcmp(argv[i], "-only") && i + 1 < argc) { only = argv[++i]; continue; }
         f = fopen(argv[i], "r");
@@ -383,7 +397,7 @@ int main(int argc, char **argv)
         fclose(f);
     }
     if (files == 0) {
-        fprintf(stderr, "usage: b32_insntest [-v] [-max-fail N] [-only SUBSTRING] FILE...\n");
+        fprintf(stderr, "usage: b32_insntest [-v] [-soft] [-run | -jit] [-max-fail N] [-only SUBSTRING] FILE...\n");
         return 2;
     }
     printf("%ld cases, %ld passed, %ld failed\n", total, total - failed, failed);
