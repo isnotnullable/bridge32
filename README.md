@@ -61,6 +61,31 @@ bridge32 aims at the space between these: a C11 library with no dependencies, MI
 * **The Windows layer** (`b32_process_add_win32`) implements the kernel32 and C runtime functions DLLs of the msvcrt.dll era import, on top of the typed bridge and a guest heap whose bookkeeping lives on the host. Files are confined to one host directory, the guest sees it as `C:\bridge32`, and clocks and console output can come from the host for reproducible runs.
 * **The loader** maps a PE32 DLL from memory: sections and protections, base relocations, imports and delay-load imports (bound at load time), forwarded exports, static TLS and `DllMain`. Dependencies the host doesn't provide are asked for through a callback. An import nobody provides becomes a stub that stops the run with its name, so a missing API shows up as a clear error instead of a crash.
 
+## Change of direction: from an interpreter to a translator
+
+bridge32 began as an interpreter and is now a dynamic binary translator with an interpreter beside it. This is why.
+
+* **The original plan** was a cached threaded interpreter. The reasoning was that Quake 2 game code is light, so the goal was a server frame under 2 ms, with a JIT as an optional last step to be decided after profiling.
+* **The target changed.** A native server frame takes microseconds, so 2 ms allowed a slowdown of a hundred times or more. The owner replaced it with: at most 2x slower than native.
+* **The measurements settled it.** The interpreter ran integer code about 30x slower than native, Lua 60x, and the float game frames 130x to 170x (the baseline row in the table below). About 7 host cycles per guest instruction is normal for a threaded interpreter, and tuning one does not bring 30x down to 2x.
+* **So the main path is now translation**, from x86-32 to x86-64 (`src/cpu/jit.c`). A 32-bit DLL differs from 64-bit code mostly in pointer size and instruction encoding. Nearly every guest instruction has a host instruction that does the same thing, so translating a block should be close to encoding it again. The cost is in the glue around those instructions: a permission check for each memory access, the lookup for indirect jumps and returns, and guest registers and flags stored to memory at block ends.
+* **The remaining work is removing that glue.** Done so far: integer, SSE and x87 instructions inline, guest integer registers and the x87 state held in the host's, direct calls into the built-in C runtime, and fewer flag stores and state checks. In progress: mapping the guest's 4 GiB with host page protection, so loads and stores need no check ([#21](https://github.com/isnotnullable/bridge32/pull/21), not merged yet). Still to do: guest `xmm` registers in host registers, cheaper block entries and longer blocks, and predicted `ret` targets.
+* **What to expect.** Mature translators such as FEX, Box64 and Rosetta 2 are reported at very roughly 1.3x to 2x of native on CPU-bound work, varying a lot by workload ([Box86's own comparison](https://box86.org/2022/03/box86-box64-vs-qemu-vs-fex-vs-rosetta2/) is one source). Those translate between different CPU families, which is harder than x86 to x86. bridge32 is at 1.9x on integer code today and 7x to 9x on Lua and the float frames.
+
+Why not run the 32-bit code natively, as Wine does on x86? Because the DLL has to live inside a 64-bit host process, share its address space, and call and be called by its functions. A 64-bit Windows process cannot load a 32-bit DLL.
+
+What the interpreter is now:
+
+* **The reference.** Every instruction has one definition, its interpreter handler, checked against real Intel and AMD CPUs. The translator is tested against it: `b32_jitdiff` runs random programs through both and compares the whole state, and the hardware vectors run in both modes.
+* **The fallback.** Hosts without a JIT backend interpret: ARM64 today, and any platform that forbids generated code. `b32_cpu_set_jit(cpu, 0)` or `BRIDGE32_JIT=0` selects it anywhere. Expect about 30x and up.
+* **The slow path.** Translated code calls the handler for any instruction it does not translate inline, and for accesses that fault.
+
+What this costs a general user:
+
+* **x86-64 hosts only, for speed.** An ARM64 backend is on the roadmap for after 1.0.
+* **Self-modifying code is handled but not free.** A write to a page that holds translated code throws those blocks away, and they are translated again.
+* **Float results follow the host CPU in translated code.** x87 and SSE instructions run on the host's own units, so where CPUs differ (transcendentals, `rcpps`/`rsqrtps`) the guest gets this CPU's answer. `b32_cpu_set_soft_fp` sends float instructions back to the exact software core, which gives the same results on any host.
+
 ## Performance
 
 Three figures track how fast bridge32 runs guest code: integer code, a Lua script, and a floating-point game frame in its x87 and SSE builds. Each is the time through bridge32 divided by the time of the same source built as native 64-bit code, so 1x would mean no cost at all. The target is at most 2x. When the performance work is finished, that state becomes version 1.0; the code style pass comes after it.
