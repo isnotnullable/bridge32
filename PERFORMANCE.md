@@ -1,6 +1,6 @@
 # Performance
 
-Target, set by the owner: **at most 2x slower than native, lower if possible.** Absolute times matter too: a slowdown on work that takes microseconds natively may not matter.
+Target, set by the owner: **at most 2x slower than the same 32-bit code run natively, lower if possible.** bridge32 is for DLLs that cannot be rebuilt, so that is the comparison that counts; the README's table uses it. Most tables below were written with the ratio against a 64-bit build of the same source first, which is a different question (what a port would get), and give the 32-bit ratio in a separate column or table. Absolute times matter too: a slowdown on work that takes microseconds natively may not matter.
 
 The [Performance section of the README](README.md#performance) has the short version: one table from the state before any performance work to current `main`, with every step measured again on one machine. This file is the detail behind it. Its tables were written step by step, on cloud hosts whose speed varied, so compare figures within one table here and use the README's table to compare steps.
 

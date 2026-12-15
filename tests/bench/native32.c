@@ -11,7 +11,15 @@
  *   gcc -m32 -O2 -march=pentium3 -msse2 -mfpmath=sse -c vec_sse.c
  *   gcc -m32 -O2 -march=pentium3 native32.c kernels.o vec_x87.o vec_sse.o -lm -o b32_bench_native32
  *
- * Counts and entity set-up match bench.c. Each figure is the best of three.
+ * With Lua's sources the Lua benchmark is timed as well. Build them as
+ * 32-bit code with the flags the guest DLL gets (CMake's Release mode):
+ *
+ *   gcc -m32 -O3 -DNDEBUG -c $(ls LUA/l*.c | grep -v -E '/(lua|luac|ltests|onelua)\.c$')
+ *   gcc -m32 -O2 -march=pentium3 -DB32_HAVE_NATIVE_LUA -ILUA native32.c *.o -lm -o b32_bench_native32
+ *
+ * Counts, entity set-up, the Lua script and the workload names match
+ * bench.c, and tools/perf_history.py pairs the two outputs by name. Each
+ * figure is the total time of the best of three runs.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 isnotnullable
@@ -23,6 +31,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef B32_HAVE_NATIVE_LUA
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+
+/* the same script as in bench.c */
+static const char lua_script[] =
+    "local N = 25\n"
+    "local function fib(n) if n < 2 then return n end return fib(n - 1) + fib(n - 2) end\n"
+    "local t = {} for i = 1, 20000 do t[i] = string.format('%05d:%s', (i * 7919) % 20011, tostring(i / 3)) end\n"
+    "table.sort(t)\n"
+    "local s = 0 for i = 1, #t, 97 do s = s + #t[i] end\n"
+    "local v = 0.0 for i = 1, 200000 do v = v + math.sqrt(i) * 0.5 end\n"
+    "return tostring(fib(N)) .. ' ' .. s .. ' ' .. string.format('%.3f', v)\n";
+#endif
 
 static double now_s(void)
 {
@@ -57,10 +81,11 @@ int main(void)
     volatile unsigned ru = 0;
     volatile float rf = 0;
     double best, t0, d;
+    char name[64];
     int r, c, v;
 
     for (best = 1e30, r = 0; r < 3; r++) { t0 = now_s(); ru = bk_int(200); d = now_s() - t0; if (d < best) best = d; }
-    printf("integer (crc, sort, hash)      %9.3f ms\n", best * 1e3);
+    printf("%-30s native32 %9.3f ms\n", "integer (crc, sort, hash)", best * 1e3);
     for (c = 0; c < 3; c++) {
         int n = counts[c], frames = 100;
         bk_entity *ents = (bk_entity *)malloc(sizeof *ents * (size_t)n);
@@ -72,10 +97,28 @@ int main(void)
                 d = now_s() - t0;
                 if (d < best) best = d;
             }
-            printf("game frame, %3d ents, %s      %9.3f us per frame\n", n, v ? "SSE" : "x87", best / frames * 1e6);
+            snprintf(name, sizeof name, "game frame, %d ents, %s", n, v ? "SSE" : "x87");
+            printf("%-30s native32 %9.3f ms   (%.3f us per frame)\n", name, best * 1e3, best / frames * 1e6);
         }
         free(ents);
     }
+#ifdef B32_HAVE_NATIVE_LUA
+    {
+        lua_State *L = luaL_newstate();
+        luaL_openlibs(L);
+        for (best = 1e30, r = 0; r < 3; r++) {
+            t0 = now_s();
+            luaL_loadstring(L, lua_script);
+            lua_pcall(L, 0, 1, 0);
+            snprintf(name, sizeof name, "%s", lua_tostring(L, -1));
+            lua_settop(L, 0);
+            d = now_s() - t0;
+            if (d < best) best = d;
+        }
+        lua_close(L);
+        printf("%-30s native32 %9.3f ms   (%s)\n", "Lua (fib, strings, sort, math)", best * 1e3, name);
+    }
+#endif
     (void)ru; (void)rf;
     return 0;
 }
