@@ -144,7 +144,8 @@ typedef enum b32_exit {
     B32_EXIT_SENTINEL,    /* eip reached the sentinel address                  */
     B32_EXIT_UNIMPLEMENTED, /* the guest called an import nobody implements     */
     B32_EXIT_HOST,        /* an HLE callback asked to stop with this reason    */
-    B32_EXIT_FPU          /* x87 error (#MF): an unmasked exception is pending */
+    B32_EXIT_FPU,         /* x87 error (#MF): an unmasked exception is pending */
+    B32_EXIT_SIMD         /* SSE error (#XM): an unmasked MXCSR exception      */
 } b32_exit;
 
 typedef struct b32_exit_info {

@@ -46,6 +46,7 @@ typedef struct {
     unsigned osz;      /* 2 or 4 */
     int asz16;
     int seg_ovr;       /* -1 or segment index */
+    int rep;           /* 0, 1 = F3, 2 = F2 */
 } pfx_t;
 
 static void modrm(fetch_t *f, b32_insn *o, const pfx_t *p)
@@ -133,6 +134,13 @@ static int decode_two(fetch_t *f, b32_insn *o, const pfx_t *p)
         modrm(f, o, p);
         o->fn = T->nop;
         return 0;
+    }
+
+    if (b32_simd_opcode(op)) {
+        unsigned pfx = p->rep == 1 ? 3 : p->rep == 2 ? 2 : p->osz == 2 ? 1 : 0;
+        if (op != 0x77) modrm(f, o, p);              /* emms has no ModRM */
+        if (b32_simd_has_imm8(op)) o->imm = fb(f);
+        return b32_simd_select(o, op, pfx);
     }
 
     switch (op) {
@@ -226,7 +234,7 @@ int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *o)
     o->index = B32_NOREG;
     o->seg = B32_DS;
     f.c = c; f.start = eip; f.pos = eip; f.fault = 0; f.fault_addr = 0;
-    p.osz = 4; p.asz16 = 0; p.seg_ovr = -1;
+    p.osz = 4; p.asz16 = 0; p.seg_ovr = -1; p.rep = 0;
 
     for (;;) {
         op = fb(&f);
@@ -255,6 +263,7 @@ int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *o)
     if (p.seg_ovr >= 0) o->seg = (uint8_t)p.seg_ovr;
 
     if (op == 0x0F) {
+        p.rep = rep;
         end = decode_two(&f, o, &p);
         goto done;
     }

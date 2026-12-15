@@ -69,8 +69,9 @@ static uint8_t g_fx_in[512] __attribute__((aligned(16)));
 static uint8_t g_fx_out[SPEC_FX_SIZE];
 static uint32_t g_entry;
 
-enum { F_NONE = 0, F_DE, F_UD, F_GP, F_TRAP, F_OTHER };
-static const char *fault_name[] = { "-", "DE", "UD", "GP", "TRAP", "OTHER" };
+enum { F_NONE = 0, F_DE, F_UD, F_GP, F_TRAP, F_OTHER, F_MF };
+/* MF: an x87 (#MF) or SSE (#XM) floating-point error */
+static const char *fault_name[] = { "-", "DE", "UD", "GP", "TRAP", "OTHER", "MF" };
 
 static uint8_t *code_page;
 static uint8_t *region;
@@ -136,6 +137,11 @@ static LONG CALLBACK veh(PEXCEPTION_POINTERS ep)
     case EXCEPTION_ACCESS_VIOLATION:
     case EXCEPTION_PRIV_INSTRUCTION:       g_fault = F_GP; break;
     case EXCEPTION_BREAKPOINT:             g_fault = F_TRAP; break;
+    case EXCEPTION_FLT_DENORMAL_OPERAND: case EXCEPTION_FLT_DIVIDE_BY_ZERO:
+    case EXCEPTION_FLT_INEXACT_RESULT: case EXCEPTION_FLT_INVALID_OPERATION:
+    case EXCEPTION_FLT_OVERFLOW: case EXCEPTION_FLT_STACK_CHECK:
+    case EXCEPTION_FLT_UNDERFLOW: case 0xC00002B4: case 0xC00002B5:
+                                           g_fault = F_MF; break;
     default:                               g_fault = F_OTHER; break;
     }
     g_out_regs[0] = x->Eax; g_out_regs[1] = x->Ecx; g_out_regs[2] = x->Edx; g_out_regs[3] = x->Ebx;
@@ -221,7 +227,7 @@ static void on_signal(int sig, siginfo_t *si, void *ctx)
         return;                       /* next rep iteration; TF is still set */
     switch (sig) {
     case SIGTRAP: g_fault = (gr[REG_TRAPNO] == 1) ? F_NONE : F_TRAP; break;
-    case SIGFPE:  g_fault = F_DE; break;
+    case SIGFPE:  g_fault = gr[REG_TRAPNO] == 0 ? F_DE : F_MF; break;
     case SIGILL:  g_fault = F_UD; break;
     case SIGSEGV: case SIGBUS: g_fault = F_GP; break;
     default:      g_fault = F_OTHER; break;
