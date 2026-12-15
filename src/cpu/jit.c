@@ -8,9 +8,12 @@
  * Microsoft's x64 ABI documentation (calling convention, unwind data).
  *
  *   - A decoded block (b32_insn records, cpu.c) becomes one run of host
- *     code. Integer instructions are translated inline; every other record
- *     calls the interpreter's handler, so coverage is complete from the
- *     start and both paths share one definition of each instruction.
+ *     code. Integer, SSE and x87 instructions are translated inline; every
+ *     other record calls the interpreter's handler, so coverage is complete
+ *     and both paths share one definition of each instruction.
+ *   - Guest SSE and x87 arithmetic runs on the host's own units, with the
+ *     guest's MXCSR and x87 state loaded while host code runs, and only
+ *     while the guest masks every exception.
  *   - The guest registers live in host registers while host code runs:
  *     eax..edi in r8 r9 r10 r11 rsi rdi r14 r15. rbx holds the b32_cpu,
  *     r12 the page flags, r13 the host address of guest address 0; rax rcx
@@ -93,7 +96,7 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
-enum { ST_SLOW, ST_SLOW_EXIT, ST_XCHK, ST_STOP, ST_MX };
+enum { ST_SLOW, ST_SLOW_EXIT, ST_XCHK, ST_STOP, ST_MX, ST_X87 };
 typedef struct { int type, lab, back, i, remat, areg, nbytes, slow; } stub;
 
 typedef struct jc {
@@ -117,7 +120,7 @@ typedef struct jc {
 struct b32_jit {
     uint8_t *mem;
     size_t used, base_used;
-    uint8_t *enter, *exit, *exit_eip, *dispatch, *link, *call_fn, *mat_dyn, *mx_load;
+    uint8_t *enter, *exit, *exit_eip, *dispatch, *link, *call_fn, *mat_dyn, *mx_load, *x87_load;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -889,6 +892,66 @@ static int emit_sse(jc *j, const b32_insn *in)
     return 0;
 }
 
+/* ---- x87 ------------------------------------------------------------------ */
+
+#define O_FPU(f) (OFF(fpu) + (int32_t)offsetof(struct b32_fpu, f))
+
+/* x87 instructions run inline only while the host's x87 holds the guest's
+ * state, which x87_load arranges when the guest masks every exception. It
+ * goes back to the b32_cpu before any handler runs and when host code
+ * exits. */
+static void need_x87(jc *j)
+{
+    stub *s = stub_new(j, ST_X87);
+    s->slow = slow_label(j);
+    s->back = lab_new(j);
+    alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
+    jcc_l(j, 4, s->lab);                      /* je: not loaded */
+    lab_bind(j, s->back);
+    clobber(j);
+}
+
+/* Runs the guest's x87 instruction itself: the same opcode and ModRM,
+ * with a memory operand moved to its host address. */
+static int emit_x87(jc *j, const b32_insn *in)
+{
+    unsigned k, n, x = (in->imm2 >> 8) & 7, mrm = in->imm2 & 0xFF;
+    if (j->c->soft_fp) return 0;
+    k = b32_x87_jit_class(in);
+    if (!k) return 0;
+    n = (k >> 8) & 0xFF;
+    if (in->mem && (!(k & (B32_X87J_RD | B32_X87J_WR)) || in->asz16)) return 0;
+    need_x87(j);                           /* first: loading it calls into C */
+    if (in->mem) {
+        ea(j, in);
+        guard(j, RDX, (int)n, (k & B32_X87J_WR) ? GW : GR);
+    }
+    if (in->opcode == 0x9B) return 1;      /* fwait: nothing can be pending */
+    if (!(k & B32_X87J_CTRL)) {
+        mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
+        mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
+        if (in->mem) {
+            uint32_t base = j->c->seg_base[in->seg];
+            if (base) { lea(j, 4, RAX, M(RDX, -(int32_t)base)); mov_mr(j, 4, CPU(O_FPU(fdp)), RAX); }
+            else mov_mr(j, 4, CPU(O_FPU(fdp)), RDX);
+        }
+    }
+    if (k & B32_X87J_FLDCW) {
+        /* a control word that unmasks an exception is the handler's */
+        movzx_rm(j, RAX, GMEM(RDX), 2);
+        alu_ri(j, 4, 4, RAX, 0x3F);
+        alu_ri(j, 4, 7, RAX, 0x3F);
+        jcc_l(j, 5, slow_label(j));
+        clobber(j);
+    }
+    if (k & B32_X87J_FCMOV) need_cc(j, in->op);
+    if (in->mem) { mop m = GMEM(RDX); O(j, 4, 0xD8u | x, 1, (int)(mrm >> 3) & 7, -1, &m, 0); }
+    else { eb(j, 0xD8u | x); eb(j, mrm); }
+    if (k & B32_X87J_FCOMI) cc_store_host(j);
+    if (k & B32_X87J_SWAX) mov_rr(j, 2, G[B32_EAX], RAX);
+    return 1;
+}
+
 /* Translates one non-terminating record. Returns 0, having emitted
  * nothing, when it must go to its handler. */
 static int emit_insn(jc *j, const b32_insn *in)
@@ -897,6 +960,8 @@ static int emit_insn(jc *j, const b32_insn *in)
     int m = in->mem;
     opd rm = m ? o_mem() : o_reg(in->rm);
 
+    if (!in->two_byte && ((op >= 0xD8 && op <= 0xDF) || op == 0x9B))
+        return emit_x87(j, in);
     if (in->two_byte) {
         if (emit_sse(j, in)) return 1;
         if (op >= 0x40 && op <= 0x4F && in->fn == T->cmovcc[v][m]) {
@@ -1116,6 +1181,19 @@ static int emit_insn(jc *j, const b32_insn *in)
         }
         emit_shift(j, in, s, rm);
         return 1;
+    case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47:
+    case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C: case 0x4D: case 0x4E: case 0x4F:
+        if (in->fn != (op < 0x48 ? T->inc_r[v] : T->dec_r[v])) return 0;
+        emit_incdec(j, op >= 0x48, v, o_reg(in->reg));
+        return 1;
+    case 0xB0: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7:
+        if (in->fn != T->mov_r_i[0]) return 0;
+        emit_mov_imm(j, o_reg(in->reg), in->imm, 0);
+        return 1;
+    case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBC: case 0xBD: case 0xBE: case 0xBF:
+        if (in->fn != T->mov_r_i[v]) return 0;
+        emit_mov_imm(j, o_reg(in->reg), in->imm, v);
+        return 1;
     case 0xFC: case 0xFD:
         if (in->fn != (op == 0xFC ? T->cld : T->std_)) return 0;
         if (op == 0xFC) alu_mi(j, 4, 4, CPU(OFF(eflags)), ~(uint32_t)B32_FLAG_DF);
@@ -1277,6 +1355,12 @@ static void emit_stubs(jc *j)
             jcc_l(j, 4, s->slow);                /* still not loaded: handler */
             jmp_l(j, s->back);
             break;
+        case ST_X87:
+            call_cont(j, j->J->x87_load);
+            alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
+            jcc_l(j, 4, s->slow);
+            jmp_l(j, s->back);
+            break;
         default:   /* ST_STOP */
             mov_ri(j, RAX, j->b->eip);
             jmp_a(j, j->J->exit_eip);
@@ -1370,6 +1454,31 @@ static void mx_sync(jc *j)
     lab_bind(j, skip);
 }
 
+/* rax = fn(rbx, &the x87 image): a call into C with the guest registers
+ * already in the b32_cpu */
+static void call_img(jc *j, const void *fn)
+{
+    mov_rr(j, 8, ARG1, RBX);
+    lea(j, 8, ARG2, CPU(OFF(jit_x87_img)));
+    mov_ri64(j, RAX, (uint64_t)(uintptr_t)fn);
+    O(j, 4, 0xFF, 1, 2, RAX, NULL, 0);                            /* call rax */
+}
+
+/* Takes the guest's x87 state back from the host's and gives the host its
+ * control word again. The guest registers must be in the b32_cpu; uses
+ * the C caller-saved registers. */
+static void x87_sync(jc *j)
+{
+    int skip = lab_new(j);
+    alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
+    jcc_l(j, 4, skip);
+    { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xDD, 1, 6, -1, &m, 0); }   /* fnsave */
+    { mop m = CPU(OFF(jit_host_fcw)); O(j, 4, 0xD9, 1, 5, -1, &m, 0); }  /* fldcw */
+    mov_mi(j, 1, CPU(OFF(jit_x87_live)), 0);
+    call_img(j, (const void *)b32_x87_from_image);
+    lab_bind(j, skip);
+}
+
 static void gen_shared(jc *j, struct b32_jit *J)
 {
     int k, ltab, leager;
@@ -1387,6 +1496,7 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_rm(j, 8, R13, CPU(OFF(mbase)));
     reload(j);
     mov_mi(j, 1, CPU(OFF(jit_mx_live)), 0);
+    mov_mi(j, 1, CPU(OFF(jit_x87_live)), 0);
     jmp_r(j, RAX);
 
     /* exit: rax is the return value */
@@ -1394,6 +1504,9 @@ static void gen_shared(jc *j, struct b32_jit *J)
     j->nlab = j->nfix = 0;
     spill(j);
     mx_sync(j);
+    mov_rr(j, 8, RBP, RAX);
+    x87_sync(j);
+    mov_rr(j, 8, RAX, RBP);
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xC4); eb(j, 0x28);          /* add rsp, 40 */
     eb(j, 0x41); eb(j, 0x5F); eb(j, 0x41); eb(j, 0x5E);          /* pop r15 r14 */
     eb(j, 0x41); eb(j, 0x5D); eb(j, 0x41); eb(j, 0x5C);          /* pop r13 r12 */
@@ -1437,6 +1550,8 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_mr(j, 8, CPU(OFF(cur)), RAX);
     mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
     mx_sync(j);
+    x87_sync(j);
+    mov_rm(j, 8, RAX, CPU(OFF(cur)));
     mov_rr(j, 8, ARG1, RBX);
     mov_rr(j, 8, ARG2, RAX);
     call_m(j, M(RAX, 0));                                         /* call [rax]: fn */
@@ -1455,6 +1570,23 @@ static void gen_shared(jc *j, struct b32_jit *J)
         { mop m = CPU(OFF(mxcsr)); O(j, 4, 0x0FAE, 2, 2, -1, &m, 0); }         /* ldmxcsr */
         mov_mi(j, 1, CPU(OFF(jit_mx_live)), 1);
         lab_bind(j, out);
+        jmp_r(j, RBP);
+    }
+
+    /* x87_load: gives the host's x87 the guest's state when the guest
+     * masks every exception and none is pending */
+    J->x87_load = j->p;
+    {
+        int out = lab_new(j);
+        spill(j);
+        call_img(j, (const void *)b32_x87_to_image);
+        test_rr(j, 4, RAX, RAX);
+        jcc_l(j, 4, out);
+        { mop m = CPU(OFF(jit_host_fcw)); O(j, 4, 0xD9, 1, 7, -1, &m, 0); }   /* fnstcw */
+        { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xDD, 1, 4, -1, &m, 0); }    /* frstor */
+        mov_mi(j, 1, CPU(OFF(jit_x87_live)), 1);
+        lab_bind(j, out);
+        reload(j);
         jmp_r(j, RBP);
     }
 

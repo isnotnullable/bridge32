@@ -109,13 +109,57 @@ SSE and SSE2 moves, `add`/`sub`/`mul`/`div`/`min`/`max`/`sqrt` in scalar and pac
 
 The x87 version of the same kernel is unchanged (about 100x), because x87 instructions still go through the handlers. Quake 2-era game code is compiled for the x87, so that is the next step.
 
+## Step 2, part 3: x87 inline (December 2026)
+
+The x87 instructions that MSVC- and GCC-era game code uses now run on the host's own x87 unit. These are loads and stores of float, double, extended and integers, `+ - * /`, compares (`fcomi` and `fcmov` included), `fxch`, `fld`/`fst` between registers, the constants, `fchs`/`fabs`/`fsqrt`/`frndint`, and the control word and status word moves. Translated code re-emits the guest's own opcode, with a memory operand moved to its host address, so the results, the status word and stack faults are the hardware's. This follows the backlog rule that the host's answer wins where CPUs disagree.
+
+* The guest's x87 state is loaded into the host's x87 with `frstor` when translated code first needs it, and only while the guest masks every exception. It goes back to the `b32_cpu` with `fnsave` before any handler runs and when host code exits, and the host's control word is restored then. An `fldcw` that unmasks an exception goes to the handler, which keeps the exact `#MF` behaviour.
+* The instruction and operand pointers that `fnstenv` reports are kept up to date by the translated code.
+* Transcendentals, BCD, `fprem`, `fscale`, `fxtract`, `fisttp`, `finit` and the environment instructions still go through the handlers. So does everything in software-float mode.
+
+The same pass found that step 1 had missed two common one-byte forms: `inc`/`dec` of a register (`40`-`4F`) and `mov` of an immediate to a register (`B0`-`BF`). Both went through the handlers. The integer benchmark ran 19.6 million `dec eax` calls that way. Both are now inline.
+
+The vector tests in `-jit` mode check the x87 forms too: the golden set and the 700,000 live cases match.
+
+| Workload | Native (64-bit build) | Before (part 2) | Now |
+|---|---:|---:|---:|
+| Integer (CRC, insertion sort, hashing) | 8.0 ms | 59 ms (7.3x) | 24.6 ms (**3.1x**) |
+| zlib compress, 2 MB, level 6 | 45.7 ms | 140 ms (3.2x) | 136 ms (**3.0x**) |
+| zlib uncompress, 2 MB | 3.1 ms | 10.7 ms (3.5x) | 10.0 ms (**3.3x**) |
+| Lua script (fib, strings, sort, math) | 25.6 ms | 302 ms (12.0x) | 212 ms (**8.3x**) |
+| Game frame, 16 entities, x87 | 0.8 µs | 22.5 µs (30x) | 9.6 µs (**12.5x**) |
+| Game frame, 64 entities, x87 | 7.0 µs | 118 µs (17x) | 67 µs (**9.6x**) |
+| Game frame, 256 entities, x87 | 75 µs | 0.91 ms (12x) | 0.71 ms (**9.5x**) |
+| Game frame, 16 entities, SSE | 0.8 µs | 12.2 µs (16x) | 9.5 µs (**12x**) |
+| Game frame, 64 entities, SSE | 6.9 µs | 77 µs (11x) | 66 µs (**9.7x**) |
+| Game frame, 256 entities, SSE | 76 µs | 0.70 ms (9.4x) | 0.64 ms (**8.5x**) |
+
+The "before" column was measured again on the same machine for this table. The SSE frame times differ from part 2's table, which came from an earlier run on a different cloud host.
+
+### A second baseline: the same 32-bit code on real hardware
+
+The "native" column above is the kernels compiled as 64-bit host code. That is the fair comparison for a user deciding between bridge32 and a rebuild, but it is not the emulator's own overhead: the 64-bit compiler uses SSE registers and vectorises, while the guest DLL holds x87 or 32-bit SSE2 code. Built as 32-bit code with the guest DLL's flags (`gcc -m32 -O2 -march=pentium3`, x87 or SSE2) and run natively on the same machine, the kernels take:
+
+| Workload | 32-bit native | bridge32 | Overhead |
+|---|---:|---:|---:|
+| Integer | 7.8 ms | 24.6 ms | **3.1x** |
+| Game frame, 16 entities, x87 | 2.4 µs | 9.6 µs | **4.0x** |
+| Game frame, 64 entities, x87 | 16 µs | 67 µs | **4.2x** |
+| Game frame, 256 entities, x87 | 0.155 ms | 0.71 ms | **4.6x** |
+| Game frame, 16 entities, SSE | 1.9 µs | 9.5 µs | **4.9x** |
+| Game frame, 64 entities, SSE | 11 µs | 66 µs | **5.8x** |
+| Game frame, 256 entities, SSE | 0.093 ms | 0.64 ms | **6.9x** |
+
+So the 32-bit x87 game code itself is 2x to 3x slower than the 64-bit build, before any emulation. bridge32 adds 3x to 7x on top. That is what the next steps attack. The SSE frame pays most, because guest `xmm` registers live in memory and every SSE instruction loads and stores them. Counting handler calls shows almost none left in these loops. The remaining cost is the translated code: lazy-flag stores, page checks, the instruction count at each block boundary and short blocks that end at every conditional jump.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
 2. **A JIT from x86-32 to x86-64**, in steps:
    * **Integer core: done** (see above).
    * **SSE inline: done** (see above).
-   * **x87 inline.** The x87 needs its register stack, tags and status word kept consistent with the handlers; the plan is to load the guest's x87 state into the host's x87 while translated code runs, as is done for MXCSR.
-   * **Less overhead per instruction.** Skip lazy-flag stores that a later instruction overwrites, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
+   * **x87 inline: done** (see above).
+   * **Less overhead per instruction.** Keep guest `xmm` registers in host `xmm` registers, skip lazy-flag stores that a later instruction overwrites, check the instruction count only on backward jumps and dynamic exits, continue a block across the not-taken side of a conditional jump, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
+   * **Benchmark against the same 32-bit code natively** in CI, so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
    * An ARM64 backend would come later.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.
