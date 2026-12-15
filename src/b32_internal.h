@@ -196,6 +196,7 @@ struct b32_cpu {
      * jit_limit; anything that needs the run loop's attention (a stop, a
      * write to translated code) sets it to 0. */
     uint64_t jit_limit;
+    uint64_t jit_end;         /* the count at which r12 reaches 0 (jit.c) */
     void *jit_tab;            /* eip -> host code, direct mapped          */
     uint8_t *jit_mbase;       /* guest memory as host code reaches it     */
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
