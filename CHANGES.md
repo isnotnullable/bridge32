@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #11: Milestone 5, part 2: the built-in kernel32 and C runtime, and the zlib check (branch `m5-win32`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Docs: the Windows layer and the real-world check in README, ROADMAP and THIRD_PARTY |
+| a77133b | 2026-12-15 02:07 | isnotnullable (Opus 5.5) | A built-in kernel32 and C runtime, and the zlib real-world check |
+
 ### PR #10: Milestone 5, part 1: the typed call bridge, guest heap and printf formatting (branch `m5-bridge`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| b1052fd | 2026-12-15 01:55 | isnotnullable (Opus 5.5) | Merge PR #10 into main |
+| a3bb73b | 2026-12-15 01:55 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 2f05b16 | 2026-12-15 01:53 | isnotnullable (Opus 5.5) | Docs: remove stale statements from the README warning, describe typed calls, update THIRD_PARTY |
 | ceba1be | 2026-12-15 01:29 | isnotnullable (Opus 5.5) | Typed calls both ways, host callbacks, varargs formatting and a guest heap |
 
