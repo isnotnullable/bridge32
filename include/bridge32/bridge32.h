@@ -192,6 +192,22 @@ B32_API void b32_cpu_set_sentinel(b32_cpu *cpu, uint32_t addr);
 B32_API void       b32_cpu_get_fxstate(const b32_cpu *cpu, uint8_t out[512]);
 B32_API b32_status b32_cpu_set_fxstate(b32_cpu *cpu, const uint8_t in[512]);
 
+/* Whose results to give where Intel and AMD CPUs differ. Today that is the
+ * rcpps/rcpss/rsqrtps/rsqrtss approximations. HOST (the default) uses the
+ * host's own instruction on x86 hosts, so a guest gets what native code on
+ * the same machine gets, and Intel's results on other hosts. INTEL and AMD
+ * give that vendor's results on any host, from tables recorded on real
+ * CPUs; use them when results must not depend on the machine (replays,
+ * comparisons). */
+typedef enum {
+    B32_FPMODEL_HOST = 0,
+    B32_FPMODEL_INTEL,
+    B32_FPMODEL_AMD
+} b32_fp_model;
+
+B32_API void         b32_cpu_set_fp_model(b32_cpu *cpu, b32_fp_model model);
+B32_API b32_fp_model b32_cpu_get_fp_model(const b32_cpu *cpu);
+
 /* Runs until an exit. `budget` caps the instructions executed (0 means no
  * cap); the cap is checked between translated blocks, so a run may retire a
  * few more instructions than asked. Faults leave eip at the faulting

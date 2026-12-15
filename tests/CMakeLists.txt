@@ -42,3 +42,11 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND CMAKE_C_COMP
   target_compile_options(b32_f80test PRIVATE ${B32_WARN})
   add_test(NAME f80_vs_x87 COMMAND b32_f80test -n 50000)
 endif()
+
+# Records the host CPU's rcpss/rsqrtss tables, and checks bridge32's model
+# for its vendor against it (x86 hosts only).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$")
+  add_executable(b32_approxdump approx/approxdump.c)
+  target_compile_options(b32_approxdump PRIVATE ${B32_WARN})
+  target_link_libraries(b32_approxdump PRIVATE bridge32)
+endif()

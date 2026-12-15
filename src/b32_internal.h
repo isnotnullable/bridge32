@@ -141,6 +141,7 @@ struct b32_cpu {
     } fpu;
     /* SSE */
     uint32_t mxcsr;
+    uint8_t  fp_model;    /* b32_fp_model: whose rcpps/rsqrtps results    */
     union { uint8_t b[16]; uint32_t d[4]; uint64_t q[2]; } xmm[8];
 
     struct b32_hle_entry { b32_hle_fn fn; void *user; } *hle;
@@ -253,6 +254,7 @@ int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *out);
 
 /* x87 decoding (ops_fpu.c): picks the handler for opcode D8-DF with the
  * ModRM already in `o`; modrm_byte is the raw byte. */
+uint32_t b32_approx(int model, int rsqrt, uint32_t x);
 int b32_simd_opcode(unsigned op);
 int b32_simd_has_imm8(unsigned op);
 int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx);
