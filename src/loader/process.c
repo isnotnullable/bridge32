@@ -117,7 +117,7 @@ b32_process *b32_process_create(const b32_process_config *cfg)
     p->main_thread.proc = p;
     p->main_thread.state = B32_THREAD_RUNNING;
     p->main_thread.refs = 1;
-    p->main_thread.teb = teb;
+    p->main_thread.teb = p->teb = teb;
     p->main_thread.tid = p->next_tid = 0x1004;
     b32_sched_create(p);
     if (!p->sched) goto fail;
@@ -200,6 +200,7 @@ void b32_process_destroy(b32_process *p)
     if (p->sched && p->mem && p->main_thread.cpu) {
         b32_proc_threads_destroy(p);
         p->cur = &p->main_thread;
+        p->teb = p->main_thread.teb;
         p->cpu = p->main_thread.cpu;
     }
     b32_heap_destroy(p);

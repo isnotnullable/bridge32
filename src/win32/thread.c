@@ -360,13 +360,24 @@ FN(k_InitializeCriticalSection)
     r->i = 1;
 }
 
+/* The section's bytes, when they lie in one page the guest may write and
+ * that holds no translated code: the usual case, without w32_wr's walk. */
+static uint8_t *cs_fast(b32_win32 *w, uint32_t cs)
+{
+    const b32_mem *m = w->p->mem;
+    if ((cs & 0xFFFu) > 0x1000u - CS_SIZE) return NULL;
+    if ((m->pflags[cs >> 12] & (B32_PF_W | B32_PF_CODE)) != B32_PF_W) return NULL;
+    return m->base + cs;
+}
+
 /* 1 when the calling thread owns the section afterwards */
 static int cs_enter(b32_win32 *w, uint32_t cs, int wait)
 {
     b32_process *p = w->p;
     uint32_t me = p->cur->tid;
     for (;;) {
-        uint8_t *q = w32_wr(w, cs, CS_SIZE);
+        uint8_t *q = cs_fast(w, cs);
+        if (!q) q = w32_wr(w, cs, CS_SIZE);
         uint32_t owner;
         if (!q) return 0;
         owner = cs32(q, CS_OWNER);
@@ -397,7 +408,8 @@ FN(k_LeaveCriticalSection)
     uint32_t rec;
     USE;
     if (!p->may_thread) return;
-    q = w32_wr(w, a[0].p, CS_SIZE);
+    q = cs_fast(w, a[0].p);
+    if (!q) q = w32_wr(w, a[0].p, CS_SIZE);
     if (!q || cs32(q, CS_OWNER) != p->cur->tid) return;    /* not its owner: nothing, as before */
     rec = cs32(q, CS_REC) - 1;
     cs_set(q, CS_REC, rec);

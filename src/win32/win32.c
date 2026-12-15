@@ -156,7 +156,7 @@ void w32_wr32(b32_win32 *w, uint32_t a, uint32_t v)
 
 void w32_set_last_error(b32_win32 *w, uint32_t e)
 {
-    b32_mem_write(w->p->mem, w->p->cur->teb + TEB_LAST_ERROR, &e, 4);
+    b32_mem_write(w->p->mem, w->p->teb + TEB_LAST_ERROR, &e, 4);
 }
 
 /* errno, with _doserrno after it: the first thread's are in the CRT's data

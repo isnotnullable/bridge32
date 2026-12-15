@@ -105,6 +105,7 @@ struct b32_process {
      * and cpu are that thread's. */
     b32_thread main_thread;
     b32_thread *cur;
+    uint32_t teb;                /* cur->teb */
     b32_thread *threads;         /* every thread but the main one */
     int mt;
     /* Whether a second thread can be expected: a loaded module imports (or

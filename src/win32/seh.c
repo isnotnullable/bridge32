@@ -55,8 +55,8 @@ enum {
 #define CXX_EXCEPTION               0xE06D7363u
 
 static b32_cpu *cpu_of(b32_win32 *w) { return w->p->cpu; }
-static uint32_t chain_head(b32_win32 *w) { uint32_t v = 0; b32_mem_read(w->p->mem, w->p->cur->teb, &v, 4); return v; }
-static void set_chain_head(b32_win32 *w, uint32_t v) { b32_mem_write(w->p->mem, w->p->cur->teb, &v, 4); }
+static uint32_t chain_head(b32_win32 *w) { uint32_t v = 0; b32_mem_read(w->p->mem, w->p->teb, &v, 4); return v; }
+static void set_chain_head(b32_win32 *w, uint32_t v) { b32_mem_write(w->p->mem, w->p->teb, &v, 4); }
 
 /* A registration the guest may use: on the stack between the lowest
  * address the search started from and the innermost host call. */
