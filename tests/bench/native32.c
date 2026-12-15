@@ -2,8 +2,10 @@
  * b32_bench_native32: the benchmark kernels as native 32-bit code, with the
  * guest DLL's compiler flags. It gives the second baseline in README.md and
  * PERFORMANCE.md: what the same x87 or SSE2 code costs on the real CPU,
- * before any emulation. Not part of the CMake build (the library needs a
- * 64-bit host); build it by hand, on Linux with gcc-multilib:
+ * before any emulation. Not part of the main CMake build (the library
+ * needs a 64-bit host). tests/bench/native32/CMakeLists.txt builds it in a
+ * 32-bit configure of its own, as CI does; or by hand, on Linux with
+ * gcc-multilib:
  *
  *   cd tests/bench
  *   gcc -m32 -O2 -march=pentium3 -c kernels.c
