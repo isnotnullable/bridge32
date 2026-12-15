@@ -269,10 +269,28 @@ static void gen(insn *i, int allow_fault)
     case 39: case 40: case 41: {                                                      /* the rest */
         static const uint8_t k5[5] = { 0, 1, 4, 5, 7 };
         int hard = allow_fault && pick(8) == 0;
-        switch (pick(22)) {
+        switch (pick(24)) {
         case 15: put(i, 0x0F); put(i, 0xA3u + 8u * pick(4)); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;   /* bt.. r, r */
         case 16: put(i, 0x0F); put(i, 0xBA); put(i, 0xC0u | (4u + pick(4)) << 3 | (unsigned)d); put(i, rnd()); break; /* bt.. r, imm */
         case 17: put(i, 0x0F); put(i, 0xBA); memop(i, 4u + pick(4), hard); put(i, rnd()); break;                      /* bt.. [m], imm */
+        case 22: case 23: {
+            /* bt.. [m], r: the register counts bits from the operand, in
+             * either direction and as far as 256 MiB */
+            unsigned d8 = pick(120);
+            int w16 = pick(8) == 0;
+            /* inside the data page (ebx is DATA + 0x100), or at least 1 MiB
+             * away, where nothing is mapped. The 16-bit form reaches 4 KiB
+             * either way and stays inside the page. */
+            uint32_t far = (1u << 23) + rnd() % ((1u << 31) - (1u << 23));
+            int32_t lo = -(int32_t)((0x100 + d8) * 8), hi = (int32_t)((DATA_SIZE - 0x100 - d8 - 4) * 8);
+            uint32_t off = !w16 && allow_fault && pick(6) == 0 ? (pick(2) ? far : 0u - far)
+                         : (uint32_t)(lo + (int32_t)pick((unsigned)(hi - lo)));
+            put(i, 0xB8u + (unsigned)d); put32(i, off);
+            if (w16) put(i, 0x66);
+            put(i, 0x0F); put(i, 0xA3u + 8u * pick(4));
+            put(i, 0x43u | (unsigned)d << 3); put(i, d8);
+            break;
+        }
         case 18: put(i, 0x0F); put(i, 0xBCu + pick(2));                                                               /* bsf / bsr */
                  if (pick(3)) put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); else memop(i, (unsigned)d, hard);
                  break;

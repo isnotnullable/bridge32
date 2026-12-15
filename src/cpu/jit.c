@@ -1197,10 +1197,20 @@ static int emit_insn(jc *j, const b32_insn *in)
             return 1;
         }
         if ((op & 0xE7) == 0xA3 && !m && in->fn == T->bt_rm_r[v][0]) {
-            /* ... r, r. With a memory operand the bit may be anywhere
-             * in memory: the handler's */
+            /* ... r, r */
             keep_begin(j);
             O(j, SZB(v), 0x0F00u | op, 2, G[in->reg], G[in->rm], NULL, 0);
+            keep_end(j, 2, 0);
+            return 1;
+        }
+        if ((op & 0xE7) == 0xA3 && m && v == 2 && j->fast && in->fn == T->bt_rm_r[2][1]) {
+            /* ... [m], r32: the bit is up to 2^31 bits before or after the
+             * operand, which the host instruction works out the same way.
+             * That stays inside the guest view and its two reserved ends
+             * (256 MiB each way), where the page protection decides. */
+            if (!ea(j, in)) return 0;
+            keep_begin(j);
+            O_d(j, 4, 0x0F00u | op, 2, G[in->reg], rm);
             keep_end(j, 2, 0);
             return 1;
         }
