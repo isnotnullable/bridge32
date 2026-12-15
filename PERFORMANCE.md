@@ -185,6 +185,25 @@ This machine ran about 1.35x slower than for part 3, so the ratios below were me
 
 No AVX-specific code was added. bridge32 already hands bulk work to the host's C library, which picks AVX where the CPU has it. Translated guest code is 32-bit SSE2 at most, so wider host vectors have nothing to map onto, except perhaps runs of `rep movs`/`rep stos`, which are left for step 4.
 
+## Step 2, part 5: dead lazy-flag stores (December 2026)
+
+Measured first: translated code that skipped every lazy-flag store (wrong, but a bound) ran the integer benchmark a third faster. Each `add`, `sub` or `cmp` stored up to four values (`cc_a`, `cc_b`, `cc_res`, `cc_op`) so that a handler, a fault or the next block could rebuild the flags. Most are never read, because the next arithmetic instruction overwrites them first.
+
+The translator now makes two passes over a block. The first records, for each instruction, whether it stores the lazy flags and whether anything could look at them in memory: a handler call, a slow path that may fault, rebuilding the host flags, or the block's exit. The second pass leaves out the stores of an instruction when the next instruction that touches the lazy flags overwrites them before anything can look. Reads that the host flags answer directly (`cmp` + `jcc`, `adc`, `setcc`) need no stores. A fault in the middle of a block still sees exact flags, because any instruction that can fault counts as a look.
+
+The vector tests run one instruction per block, so they cannot check this. A new test does: `b32_jitdiff` (`tests/jitdiff`) generates random programs of up to 40 instructions and runs each through the interpreter and through the JIT, comparing the exit, eip, registers, flags, memory and stack. The programs use conditional jumps, `adc`/`sbb`, `setcc`, `cmovcc`, `pushf`, memory reads and writes, and loads that fault mid-block. CI runs 20,000 programs; 200,000 passed locally. A deliberately wrong version, one that drops stores even when a look comes first, failed 14,851 of 20,000 programs and none of the 7,032 golden vectors.
+
+Same machine and method as part 4 (best of five, one core):
+
+| Workload | Native (64-bit) | Before | Now | vs 32-bit native |
+|---|---:|---:|---:|---:|
+| Integer | 10.8 ms | 35.3 ms (3.3x) | 24.7 ms (**2.3x**) | 2.2x |
+| Lua | 35.9 ms | 273 ms (7.6x) | 270 ms (**7.5x**) | |
+| zlib compress | 62 ms | 201 ms (3.2x) | 198 ms (**3.2x**) | |
+| Game frame, 256 entities, x87 | 0.10 ms | 0.90 ms (8.9x) | 0.90 ms (**8.9x**) | 4.3x |
+
+Integer code gains most. The other workloads spend their time on memory checks, block boundaries and, for SSE, guest `xmm` registers kept in memory. Those are the next parts.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
@@ -193,7 +212,7 @@ No AVX-specific code was added. bridge32 already hands bulk work to the host's C
    * **SSE inline: done** (see above).
    * **x87 inline: done** (see above).
    * **Calls into the C runtime, `mul`/`div`, transcendentals: done** (see above).
-   * **Less overhead per instruction.** Keep guest `xmm` registers in host `xmm` registers, skip lazy-flag stores that a later instruction overwrites, check the instruction count only on backward jumps and dynamic exits, continue a block across the not-taken side of a conditional jump, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
+   * **Less overhead per instruction.** Lazy-flag stores that a later instruction overwrites: **done** (see above). Next: keep guest `xmm` registers in host `xmm` registers, check the instruction count only on backward jumps and dynamic exits, continue a block across the not-taken side of a conditional jump, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
    * **Benchmark against the same 32-bit code natively** in CI, so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
    * An ARM64 backend would come later.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.
