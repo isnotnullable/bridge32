@@ -609,31 +609,12 @@ static int nan2(sse_env *s, int dbl, uint64_t a, uint64_t b, uint64_t *r)
 
 enum { F_ADD, F_SUB, F_MUL, F_DIV, F_MIN, F_MAX, F_SQRT, F_RCP, F_RSQRT };
 
-static uint32_t approx(int op, uint32_t x)
-{
-    /* rcp and rsqrt: about 12 bits; this gives the exact value rounded to
-     * single (hardware tables differ between vendors anyway) */
-    uint32_t sg = x & 0x80000000u, mag = x & 0x7FFFFFFFu;
-    float f;
-    double d;
-    if (mag > 0x7F800000u) return x | 0x400000u;
-    if (mag < 0x00800000u) return sg | 0x7F800000u;              /* zero or denormal */
-    if (op == F_RSQRT && sg) return 0xFFC00000u;
-    if (mag == 0x7F800000u) return sg;
-    memcpy(&f, &x, 4);
-    d = op == F_RCP ? 1.0 / (double)f : 1.0 / sqrt((double)f);
-    if (fabs(d) < 1.17549435082228750797e-38) return sg;        /* flushed */
-    f = (float)d;
-    memcpy(&x, &f, 4);
-    return x;
-}
-
-static uint64_t farith(sse_env *s, int op, int dbl, uint64_t a, uint64_t b)
+static uint64_t farith(b32_cpu *c, sse_env *s, int op, int dbl, uint64_t a, uint64_t b)
 {
     f80_env e;
     b32_f80 r;
     uint64_t n;
-    if (op == F_RCP || op == F_RSQRT) return approx(op, (uint32_t)b);
+    if (op == F_RCP || op == F_RSQRT) return b32_approx(c->fp_model, op == F_RSQRT, (uint32_t)b);
     if (op == F_SQRT) {
         if (is_nan(dbl, b)) { if (is_snan(dbl, b)) s->exc |= MX_IE; return quiet(dbl, b); }
         b = operand(s, dbl, b);
@@ -693,7 +674,7 @@ static void h_farith(b32_cpu *c, const b32_insn *in)
     for (i = 0; i < n; i++) {
         sse_env l = s;
         l.exc = 0;
-        set_lane(&r, dbl, i, farith(&l, in->op, dbl, lane(&d, dbl, i), lane(&v, dbl, i)));
+        set_lane(&r, dbl, i, farith(c, &l, in->op, dbl, lane(&d, dbl, i), lane(&v, dbl, i)));
         if (l.exc & (MX_IE | MX_ZE)) l.exc &= ~(unsigned)MX_DE;   /* as on the x87 */
         s.exc |= l.exc;
     }
