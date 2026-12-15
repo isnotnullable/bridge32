@@ -99,7 +99,10 @@ enum { EV_W = 1, EV_O = 2 };
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
 enum { ST_SLOW, ST_SLOW_EXIT, ST_XCHK, ST_STOP, ST_MX, ST_X87 };
-typedef struct { int type, lab, back, i, remat, areg, nbytes, slow; } stub;
+/* ST_SLOW: x87 / mx say the host's x87 / MXCSR must hold the guest's
+ * again after the handler; fpend is the record whose fip and fop are not
+ * yet in the b32_cpu, or -1. */
+typedef struct { int type, lab, back, i, remat, areg, nbytes, slow, x87, mx, fpend; } stub;
 
 typedef struct jc {
     b32_cpu *c;
@@ -114,6 +117,10 @@ typedef struct jc {
     int term;             /* it ends the block */
     int slow;             /* its slow-path stub, or -1 */
     int nlab, nfix, nstub;
+    /* Known at this point in the block: the host's x87 holds the guest's
+     * (x87k) and the host's MXCSR the guest's (mxk). fpend is the last x87
+     * record whose fip and fop are not yet stored, or -1. */
+    int x87k, mxk, fpend;
     /* Dead lazy-flag stores. The first pass records, per record, whether
      * it stores the lazy flags (EV_W) or may look at them in memory
      * (EV_O: a handler call, a slow path, rebuilding the host flags, the
@@ -508,6 +515,7 @@ static int slow_label(jc *j)
     if (j->slow < 0) {
         stub *s = stub_new(j, j->term ? ST_SLOW_EXIT : ST_SLOW);
         s->i = j->cur;
+        s->fpend = j->fpend;
         if (!j->term) s->back = lab_new(j);
         j->slow = (int)(s - j->st);
     }
@@ -818,7 +826,10 @@ static void movups_st(jc *j, mop m, int x) { sse(j, 0, 0x11, x, -1, &m, 0); }
  * (otherwise the handler must produce the exact fault). */
 static void need_mx(jc *j)
 {
-    stub *s = stub_new(j, ST_MX);
+    stub *s;
+    if (j->mxk) return;
+    j->mxk = 1;
+    s = stub_new(j, ST_MX);
     s->slow = slow_label(j);
     s->back = lab_new(j);
     alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
@@ -970,13 +981,31 @@ static int emit_sse(jc *j, const b32_insn *in)
 
 #define O_FPU(f) (OFF(fpu) + (int32_t)offsetof(struct b32_fpu, f))
 
+/* Stores fip and fop of record i, as the interpreter's begin() does.
+ * Translated code leaves that to the last x87 record before anything can
+ * look: a handler, a slow path or the block's exit. */
+static void store_fip(jc *j, int i)
+{
+    const b32_insn *in = &j->b->insn[i];
+    mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
+    mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
+}
+static void flush_fip(jc *j)
+{
+    if (j->fpend >= 0) store_fip(j, j->fpend);
+    j->fpend = -1;
+}
+
 /* x87 instructions run inline only while the host's x87 holds the guest's
  * state, which x87_load arranges when the guest masks every exception. It
  * goes back to the b32_cpu before any handler runs and when host code
  * exits. */
 static void need_x87(jc *j)
 {
-    stub *s = stub_new(j, ST_X87);
+    stub *s;
+    if (j->x87k) return;
+    j->x87k = 1;
+    s = stub_new(j, ST_X87);
     s->slow = slow_label(j);
     s->back = lab_new(j);
     alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
@@ -1002,8 +1031,7 @@ static int emit_x87(jc *j, const b32_insn *in)
     }
     if (in->opcode == 0x9B) return 1;      /* fwait: nothing can be pending */
     if (!(k & B32_X87J_CTRL)) {
-        mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
-        mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
+        j->fpend = j->cur;                 /* fip and fop: see flush_fip */
         if (in->mem) {
             uint32_t base = j->c->seg_base[in->seg];
             if (base) { lea(j, 4, RAX, M(RDX, -(int32_t)base)); mov_mr(j, 4, CPU(O_FPU(fdp)), RAX); }
@@ -1369,6 +1397,7 @@ static void emit_term(jc *j, const b32_insn *in)
 {
     uint32_t next = in->addr + in->len;
     ev(j, EV_O);
+    flush_fip(j);
     if ((uint32_t)j->cur >= j->b->real) { exit_static(j, in->imm); return; }
     if (in->fn == T->jmp) { exit_static(j, in->imm); return; }
     if (in->fn == T->hle) { emit_leaf_hle(j, in); return; }
@@ -1466,11 +1495,36 @@ static void emit_stubs(jc *j)
         lab_bind(j, s->lab);
         switch (s->type) {
         case ST_SLOW:
+            if (s->fpend >= 0) store_fip(j, s->fpend);
             call_handler(j, s->i);
+            if (s->x87 || s->mx) {
+                /* the handler took the guest's x87 / MXCSR back, and the
+                 * rest of the block expects them on the host; when they
+                 * can't go there, leave after this record */
+                int bail = lab_new(j);
+                if (s->x87) {
+                    call_cont(j, j->J->x87_load);
+                    alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
+                    jcc_l(j, 4, bail);
+                }
+                if (s->mx) {
+                    call_cont(j, j->J->mx_load);
+                    alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
+                    jcc_l(j, 4, bail);
+                }
+                if (s->remat) call_cont(j, j->J->mat_dyn);
+                jmp_l(j, s->back);
+                lab_bind(j, bail);
+                alu_mi(j, 8, 0, CPU(O_ICOUNT), (uint32_t)s->i + 1);
+                mov_ri(j, RAX, j->b->insn[s->i].addr + j->b->insn[s->i].len);
+                jmp_a(j, j->J->exit_eip);
+                break;
+            }
             if (s->remat) call_cont(j, j->J->mat_dyn);
             jmp_l(j, s->back);
             break;
         case ST_SLOW_EXIT:
+            if (s->fpend >= 0) store_fip(j, s->fpend);
             call_handler(j, s->i);
             mov_rm(j, 4, RAX, CPU(OFF(eip)));
             exit_dyn(j);
@@ -1515,6 +1569,8 @@ static void emit_body(jc *j, uint32_t jn)
     j->sk = -1;
     j->nlab = j->nfix = j->nstub = 0;
     j->cur = -1;
+    j->x87k = j->mxk = 0;
+    j->fpend = -1;
 
     /* stop here when the run loop wants control back */
     stop = stub_new(j, ST_STOP);
@@ -1530,18 +1586,23 @@ static void emit_body(jc *j, uint32_t jn)
         if (j->term) {
             emit_term(j, in);
         } else if (!emit_insn(j, in)) {
+            flush_fip(j);
             call_handler(j, (int)i);
             clobber(j);
             j->sk = -1;
+            j->x87k = j->mxk = 0;          /* call_fn took them back */
         }
         if (j->slow >= 0 && !j->term) {
             stub *s = &j->st[j->slow];
             lab_bind(j, s->back);
             s->remat = j->hf_cf || j->hf_rest;
+            s->x87 = j->x87k;
+            s->mx = j->mxk;
         }
     }
     j->cur = -1;
     if (jn < n) {
+        flush_fip(j);
         /* the run loop executes the last record */
         alu_mi(j, 8, 0, CPU(O_ICOUNT), jn);
         mov_mi(j, 4, CPU(OFF(eip)), b->eip);

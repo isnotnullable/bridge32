@@ -418,9 +418,16 @@ static void x_fld_st(b32_cpu *c, const b32_insn *in)
     b32_f80 v;
     begin(c, in, &e);
     if (is_empty(c, in->rm)) {
+        /* the hardware reports the underflow alone, even when the push
+         * would also overflow: C1 stays clear */
+        unsigned t = (FPU->top - 1) & 7;
         if (stack_underflow(c)) return;
-        v = f80_indefinite;
-    } else v = st(c, in->rm);
+        FPU->top = (uint8_t)t;
+        FPU->st[t] = f80_indefinite;
+        FPU->empty &= (uint8_t)~(1u << t);
+        return;
+    }
+    v = st(c, in->rm);
     FPU->sw &= (uint16_t)~SW_C1;
     push(c, v);
 }

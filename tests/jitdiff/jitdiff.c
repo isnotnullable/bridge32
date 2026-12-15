@@ -13,11 +13,13 @@
  * how a fault in the middle of a block sees the state before it) needs
  * sequences. Each program is up to 40 instructions from a set whose
  * results are fully defined, with conditional jumps, flag reads (adc, sbb,
- * setcc, cmovcc, pushf), memory reads and writes, and sometimes a load from
- * an unmapped page that faults. The comparison covers the exit, eip,
- * registers, eflags (AF aside: shifts leave it undefined and Intel and AMD
- * hosts set it differently, so pushf results are masked in the register and
- * on the stack), the data area and the stack.
+ * setcc, cmovcc, pushf), memory reads and writes, x87 code (which checks
+ * the x87 state the JIT keeps on the host and the fip/fop stores it
+ * defers) and sometimes a load from an unmapped page that faults. The
+ * comparison covers the exit, eip, registers, eflags (AF aside: shifts
+ * leave it undefined and Intel and AMD hosts set it differently, so pushf
+ * results are masked in the register and on the stack), the data area, the
+ * stack and the FXSAVE image.
  */
 #include "bridge32/bridge32.h"
 
@@ -64,7 +66,7 @@ static void gen(insn *i, int allow_fault)
 {
     int d = freg(), s = freg();
     i->n = 0;
-    switch (pick(22)) {
+    switch (pick(30)) {
     case 0: case 1: case 2:                       /* alu r, r */
         put(i, pick(8) << 3 | 1); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;
     case 3: case 4:                               /* alu r, imm8 / imm32 */
@@ -104,6 +106,33 @@ static void gen(insn *i, int allow_fault)
         put(i, 0x0F); put(i, 0xAF); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s);   /* imul: then */
         put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d);                 /* test, as */
         break;                                                                        /* SF ZF PF are undefined */
+    case 22: case 23: {                                                               /* x87 memory */
+        static const uint8_t ops[8][2] = {
+            { 0xD9, 0 }, { 0xDD, 0 },                 /* fld m32 / m64 */
+            { 0xD8, 0 }, { 0xD8, 1 }, { 0xD8, 4 }, { 0xDC, 6 },   /* fadd fmul fsub m32, fdiv m64 */
+            { 0xD9, 3 }, { 0xDD, 2 }                  /* fstp m32, fst m64 */
+        };
+        unsigned k = pick(8), base = 3;               /* [ebx+d8] */
+        if (allow_fault && pick(8) == 0) base = 5;    /* [ebp+d8]: faults */
+        put(i, ops[k][0]); put(i, 0x40u | (unsigned)ops[k][1] << 3 | base); put(i, pick(120));
+        break;
+    }
+    case 24: case 25: {                                                               /* x87 registers */
+        static const uint8_t ops[8] = { 0xC0, 0xC8, 0xE0, 0xF8 };   /* fadd fmul fsub fdivr st, st(i) */
+        switch (pick(6)) {
+        case 0: put(i, 0xD8); put(i, ops[pick(4)] + pick(8)); break;
+        case 1: put(i, 0xDE); put(i, 0xC1); break;                  /* faddp */
+        case 2: put(i, 0xD9); put(i, 0xC8u + pick(8)); break;       /* fxch */
+        case 3: put(i, 0xD9); put(i, 0xC0u + pick(8)); break;       /* fld st(i) */
+        case 4: put(i, 0xDD); put(i, 0xD8u + pick(2)); break;       /* fstp st(0) / st(1) */
+        default: { static const uint8_t c[5] = { 0xE8, 0xEE, 0xE0, 0xE1, 0xFA };   /* fld1 fldz fchs fabs fsqrt */
+            put(i, 0xD9); put(i, c[pick(5)]); break; }
+        }
+        break;
+    }
+    case 26: put(i, pick(2) ? 0xDB : 0xDF); put(i, 0xF0u + pick(8)); break;           /* fcomi / fcomip */
+    case 27: put(i, 0xDF); put(i, 0xE0); break;                                       /* fnstsw ax */
+    case 28: put(i, 0xDA); put(i, 0xC0u + pick(4) * 8 + pick(8)); break;              /* fcmovcc */
     default: put(i, (pick(2) ? 0x11u : 0x19u)); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break; /* adc/sbb */
     }
 }
@@ -111,7 +140,7 @@ static void gen(insn *i, int allow_fault)
 typedef struct {
     b32_exit reason;
     uint32_t eip, regs[8], flags, fault;
-    uint8_t data[DATA_SIZE], stack[256];
+    uint8_t data[DATA_SIZE], stack[256], fx[512];
 } state;
 
 static uint32_t init_regs[8], init_flags;
@@ -134,6 +163,7 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     out->flags = b32_cpu_get_eflags(cpu) & FLAGS_CMP;
     b32_mem_read(mem, DATA, out->data, DATA_SIZE);
     b32_mem_read(mem, STACK + STACK_SIZE - 256, out->stack, 256);
+    b32_cpu_get_fxstate(cpu, out->fx);
 }
 
 static void dump(const uint8_t *code, int len)
@@ -147,6 +177,7 @@ int main(int argc, char **argv)
 {
     long n = 20000, p, failed = 0;
     int verbose = 0, a, have_jit;
+    const char *one = NULL;           /* -x HEX: run this program (from a report) instead */
     b32_mem *mem;
     b32_cpu *cpu;
     static state s1, s2;
@@ -155,7 +186,8 @@ int main(int argc, char **argv)
         if (!strcmp(argv[a], "-n") && a + 1 < argc) n = atol(argv[++a]);
         else if (!strcmp(argv[a], "-seed") && a + 1 < argc) rng ^= strtoull(argv[++a], NULL, 0) * 0x100000001B3ull;
         else if (!strcmp(argv[a], "-v")) verbose = 1;
-        else { fprintf(stderr, "usage: b32_jitdiff [-n PROGRAMS] [-seed S] [-v]\n"); return 2; }
+        else if (!strcmp(argv[a], "-x") && a + 1 < argc) { one = argv[++a]; n = 1; verbose = 1; }
+        else { fprintf(stderr, "usage: b32_jitdiff [-n PROGRAMS] [-seed S] [-v] [-x HEX]\n"); return 2; }
     }
     mem = b32_mem_create();
     if (!mem || b32_mem_map(mem, CODE, CODE_SIZE, B32_PROT_RWX) != B32_OK ||
@@ -174,8 +206,8 @@ int main(int argc, char **argv)
     }
 
     for (p = 0; p < n; p++) {
-        uint8_t code[1024];
-        int len = 0, count = 1 + (int)pick(40), k, r;
+        uint8_t code[1024] = { 0xDB, 0xE3 };                     /* fninit */
+        int len = 2, count = 1 + (int)pick(40), k, r;
         for (k = 0; k < count; k++) {
             insn i;
             gen(&i, 1);
@@ -192,6 +224,13 @@ int main(int argc, char **argv)
             len += i.n;
         }
         code[len++] = 0xF4;                                       /* hlt */
+        if (one) {
+            for (len = 0; one[2 * len] && one[2 * len + 1] && len < (int)sizeof code; len++) {
+                unsigned v;
+                if (sscanf(one + 2 * len, "%2x", &v) != 1) break;
+                code[len] = (uint8_t)v;
+            }
+        }
         b32_mem_write(mem, CODE, code, (size_t)len);
 
         for (r = 0; r < 8; r++) init_regs[r] = rimm();
@@ -205,7 +244,8 @@ int main(int argc, char **argv)
         run(cpu, mem, 1, &s2);
         if (s1.reason != s2.reason || s1.eip != s2.eip || s1.fault != s2.fault ||
             memcmp(s1.regs, s2.regs, sizeof s1.regs) || s1.flags != s2.flags ||
-            memcmp(s1.data, s2.data, sizeof s1.data) || memcmp(s1.stack, s2.stack, sizeof s1.stack)) {
+            memcmp(s1.data, s2.data, sizeof s1.data) || memcmp(s1.stack, s2.stack, sizeof s1.stack) ||
+            memcmp(s1.fx, s2.fx, sizeof s1.fx)) {
             failed++;
             if (failed <= 5 || verbose) {
                 printf("program %ld differs: exit %d/%d eip %08x/%08x flags %03x/%03x\n", p,
@@ -214,6 +254,12 @@ int main(int argc, char **argv)
                     if (s1.regs[r] != s2.regs[r]) printf("  r%d: %08x / %08x\n", r, s1.regs[r], s2.regs[r]);
                 if (memcmp(s1.data, s2.data, sizeof s1.data)) printf("  data differs\n");
                 if (memcmp(s1.stack, s2.stack, sizeof s1.stack)) printf("  stack differs\n");
+                for (r = 0; r < 512; r++)
+                    if (s1.fx[r] != s2.fx[r]) {
+                        printf("  x87/SSE state differs from byte %d: fsw %04x / %04x, ftw %02x / %02x\n", r,
+                               s1.fx[2] | s1.fx[3] << 8, s2.fx[2] | s2.fx[3] << 8, s1.fx[4], s2.fx[4]);
+                        break;
+                    }
                 printf("  code: ");
                 dump(code, len);
             }
