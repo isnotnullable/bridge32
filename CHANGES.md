@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | MMX, SSE and SSE2, checked against real CPUs |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 434523f | 2026-12-15 00:26 | isnotnullable (Opus 5.5) | MMX, SSE and SSE2, checked against real CPUs |
 
 ### PR #6: Milestone 4, part 1: the x87 FPU (branch `m4-fpu-sse`)
 
