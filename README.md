@@ -1,13 +1,13 @@
 # bridge32
 
 > [!WARNING]
-> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, and the host and guest can call each other with typed signatures. There is no Windows API layer yet (kernel32 and the C runtime come next), so a real DLL runs only if the host provides every function it imports. The API will change without notice, and nothing here is ready for production use.
+> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, the host and guest can call each other with typed signatures, and a built-in kernel32 and C runtime let unmodified DLLs run (an unmodified zlib DLL matches native zlib). Structured exceptions and C++ exceptions are not handled yet, and guests are single-threaded. The API will change without notice, and nothing here is ready for production use.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. Milestone 4 (x87, MMX, SSE and SSE2) is done too. Milestone 5 is under way: the typed call bridge is ready, and the kernel32/CRT import layer is next. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. Milestone 4 (x87, MMX, SSE and SSE2) is done too. Milestone 5 is under way: the typed call bridge and the kernel32/CRT layer are ready, and exception dispatch (SEH and C++) is next. See [ROADMAP.md](ROADMAP.md).
 
 ## Feature status
 
@@ -24,7 +24,8 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | MMX | ready | M4 | Shares the x87 registers as on real CPUs (`emms` included). |
 | SSE and SSE2 | ready | M4 | All of SSE and SSE2 except SSE3 and later. MXCSR rounding, DAZ, FTZ and exception flags are exact; an unmasked exception stops the run with `B32_EXIT_SIMD` (like `#XM`), and misaligned 16-byte operands with `B32_EXIT_GP`. `rcpps`/`rsqrtps` differ between Intel and AMD: see the next row. |
 | Vendor differences (`b32_cpu_set_fp_model`) | ready | M4 | Where Intel and AMD give different results, bridge32 follows the CPU it runs on by default; `B32_FPMODEL_INTEL` or `B32_FPMODEL_AMD` give one vendor's results on any host. Covers `rcpps`/`rcpss`/`rsqrtps`/`rsqrtss`, from tables recorded on real CPUs and checked on all 2^32 inputs against two Intel Xeon generations and AMD EPYC Zen 3, Zen 4 and Zen 5 (all agree within each vendor); non-x86 hosts default to Intel. CI checks each runner's CPU. Undefined flags and results elsewhere follow Intel. |
-| msvcrt / kernel32 imports | planned | M5 | Until then the host must provide every import itself. |
+| msvcrt / kernel32 imports | partial | M5 | `b32_process_add_win32`: kernel32, msvcrt (also as msvcrtd, msvcr70, msvcr71 and crtdll), ntdll, user32, winmm and advapi32 basics. Heaps, virtual memory, files confined to a host directory (with msvcrt's text mode), `printf`/`scanf` families, strings, time with host-supplied clocks, math with `_CI*` and `_ftol`, `_controlfp`, `setjmp`/`longjmp`, TLS, critical sections, `LoadLibraryA`/`GetProcAddress`. Not yet: SEH and C++ exceptions (`RaiseException` and `_CxxThrowException` stop the run), threads, `FreeLibrary` unloading. Anything else becomes a stub that names itself. |
+| Real-world DLL check | partial | M5 | zlib 1.3.1, built from source by MinGW (msvcrt) and by MSVC (static CRT), runs unmodified and must match native zlib line for line. More libraries come with the rest of M5. |
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | planned | | Guests are single-threaded. |
@@ -56,6 +57,7 @@ bridge32 aims at the space between these: a C11 library with no dependencies, MI
 * **Faults** (page faults, divide errors, invalid opcodes) stop the run with the guest state as it was before the faulting instruction, so the host can fix the cause and resume.
 * **Host functions** are reached through a trap: `0F 3F` and a 32-bit index, an opcode no x86 CPU defines, followed by `ret` or `ret n`. The loader points each import the host provides at such a thunk. A host function can call back into the guest, to any depth.
 * **Typed calls** cross between host and guest through signature strings such as `"d(dfi)"` (returns a double, takes a double, a float and an int). The bridge lays arguments out the way 32-bit MSVC code expects them and returns results in eax, edx:eax or st(0). A host function can be handed to the guest as a plain function pointer, and variadic functions get the guest address of their arguments, which `b32_format` turns into text with msvcrt's `printf` rules.
+* **The Windows layer** (`b32_process_add_win32`) implements the kernel32 and C runtime functions DLLs of the msvcrt.dll era import, on top of the typed bridge and a guest heap whose bookkeeping lives on the host. Files are confined to one host directory, the guest sees it as `C:\bridge32`, and clocks and console output can come from the host for reproducible runs.
 * **The loader** maps a PE32 DLL from memory: sections and protections, base relocations, imports and delay-load imports (bound at load time), forwarded exports, static TLS and `DllMain`. Dependencies the host doesn't provide are asked for through a callback. An import nobody provides becomes a stub that stops the run with its name, so a missing API shows up as a clear error instead of a crash.
 
 ## Building
@@ -84,7 +86,7 @@ cmake --build build32 --config Release
 
 On Linux, build the generator with `CFLAGS=-m32` (this needs `gcc-multilib`). `tests/insn/vectors/golden.b32v` is a checked-in set recorded on real hardware, so hosts that can't run 32-bit code still get checked. CI records a fresh set on each runner's own CPU on every push.
 
-The unit tests (`b32_unit`) cover what single instructions can't: loops, recursion, long `rep` runs, segment bases, faults and restarts, self-modifying code, the run loop's exits, HLE calls and the loader (on images built byte by byte). Their guest programs are NASM sources in `tests/unit/progs`, assembled into the committed `tests/unit/progs.h` by `tools/mkprogs.py`.
+The unit tests (`b32_unit`) cover what single instructions can't: loops, recursion, long `rep` runs, segment bases, faults and restarts, self-modifying code, the run loop's exits, HLE calls, the loader (on images built byte by byte), the typed bridge and the Windows layer. Their guest programs are NASM sources in `tests/unit/progs`, assembled into the committed `tests/unit/progs.h` by `tools/mkprogs.py`.
 
 ## Testing the loader on real DLLs
 
@@ -99,6 +101,22 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 On Linux, install `gcc-mingw-w64-i686` and configure `tests/dll` with `-DCMAKE_TOOLCHAIN_FILE=tests/dll/toolchain-mingw32.cmake` instead of `-A Win32`.
+
+## Testing with real-world DLLs
+
+`b32_zlibtest` runs an unmodified 32-bit zlib DLL through bridge32 with its built-in kernel32 and C runtime: checksums, `compress2` at every level, streaming `deflate`/`inflate` in every window and strategy, and a gzip file round trip. Given zlib's sources, it also builds zlib natively and the two transcripts must match. Nothing is committed: CI fetches zlib 1.3.1 and builds the DLL with MinGW and with MSVC.
+
+```powershell
+git clone -b v1.3.1 https://github.com/madler/zlib.git zlib-dll-src
+git clone -b v1.3.1 https://github.com/madler/zlib.git zlib-native-src
+cmake -S zlib-dll-src -B build-zlib32 -A Win32 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+cmake --build build-zlib32 --config Release --target zlib
+cmake -S . -B build -A x64 "-DBRIDGE32_ZLIB_DLL=$PWD/build-zlib32/Release/zlib.dll" "-DBRIDGE32_ZLIB_SOURCE=$PWD/zlib-native-src"
+cmake --build build --config Release --target b32_zlibtest
+ctest --test-dir build -C Release -R zlib_dll --output-on-failure
+```
+
+Two clones, because zlib's CMake build renames `zconf.h` in its source tree.
 
 ## Embedding (so far)
 
@@ -144,6 +162,16 @@ b32_val a[3], r;
 a[0].d = 1.5; a[1].f = 2.0f; a[2].i = 3;
 if (b32_process_call_sig(p, b32_module_export(mod, "scale"), B32_CDECL, "d(dfi)", a, &r, NULL) == B32_EXIT_NONE)
     printf("%g\n", r.d);
+```
+
+With the built-in kernel32 and C runtime, a DLL needs no host imports at all. Register them before loading; host imports registered afterwards override them:
+
+```c
+b32_win32_config cfg = { 0 };
+cfg.root = "mods/mymod";            /* the only host directory the guest can touch */
+cfg.command_line = "game.exe";
+b32_process_add_win32(p, &cfg);
+b32_process_load(p, "mod.dll", dll_bytes, dll_size, 0, &mod);
 ```
 
 Running raw code on the CPU without the loader:

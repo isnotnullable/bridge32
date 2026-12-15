@@ -76,6 +76,7 @@ struct b32_process {
     struct missing_import *missing;  /* stubs for unresolved imports */
     struct b32_heap *heap;           /* guest heap (heap.c), made on first use */
     struct b32_bridge *bridges;      /* typed host functions (bridge.c) */
+    struct b32_win32 *win32;         /* built-in Windows imports (src/win32) */
 
     char last_error[256];
 };
@@ -89,6 +90,13 @@ void b32_norm_dll(const char *in, char *out);
 /* Registers an import (process.c); the latest registration of a name wins. */
 b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
                                b32_hle_fn fn, void *user, uint16_t pop_bytes);
+/* A data import: the import resolves to addr itself. */
+b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char *name, uint32_t addr);
+/* Like b32_proc_resolve but returns 0 instead of making a stub, and never
+ * loads anything (GetProcAddress). */
+uint32_t b32_proc_lookup(b32_process *p, const char *dll, const char *name, uint16_t ordinal);
+/* 1 when the host registered imports for this normalised DLL name. */
+int b32_proc_has_dll(const b32_process *p, const char *key);
 /* Builds an HLE thunk in the thunk area; returns its guest address or 0. */
 uint32_t b32_proc_new_thunk(b32_process *p, int hle_index, uint16_t pop_bytes);
 
@@ -112,6 +120,7 @@ long long b32_heap_size(b32_process *p, uint32_t addr);       /* -1: not a heap 
 void      b32_heap_free_all(b32_process *p, unsigned heap_id);
 void      b32_heap_destroy(b32_process *p);
 void      b32_bridge_destroy(b32_process *p);
+void      b32_win32_destroy(b32_process *p);
 
 /* printf formatting (format.c). The format is host text (fmt, fmt_len) or,
  * when fmt is NULL, a guest string at fmt_guest. *va walks the guest
