@@ -236,7 +236,20 @@ static void gen(insn *i, int allow_fault)
     case 39: case 40: case 41: {                                                      /* the rest */
         static const uint8_t k5[5] = { 0, 1, 4, 5, 7 };
         int hard = allow_fault && pick(8) == 0;
-        switch (pick(15)) {
+        switch (pick(22)) {
+        case 15: put(i, 0x0F); put(i, 0xA3u + 8u * pick(4)); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;   /* bt.. r, r */
+        case 16: put(i, 0x0F); put(i, 0xBA); put(i, 0xC0u | (4u + pick(4)) << 3 | (unsigned)d); put(i, rnd()); break; /* bt.. r, imm */
+        case 17: put(i, 0x0F); put(i, 0xBA); memop(i, 4u + pick(4), hard); put(i, rnd()); break;                      /* bt.. [m], imm */
+        case 18: put(i, 0x0F); put(i, 0xBCu + pick(2));                                                               /* bsf / bsr */
+                 if (pick(3)) put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); else memop(i, (unsigned)d, hard);
+                 break;
+        case 19: { unsigned o2 = pick(2) ? 0xA4u : 0xACu, cl = pick(2);                                               /* shld / shrd; then */
+            put(i, 0x0F); put(i, o2 + cl);                                                                            /* OF may be undefined */
+            if (pick(3)) put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); else memop(i, (unsigned)s, hard);
+            if (!cl) put(i, pick(40));
+            put(i, 0x85); put(i, 0xC0); break; }
+        case 20: put(i, 0xD7); break;                                                 /* xlat */
+        case 21: put(i, 0x0F); put(i, 0xAE); memop(i, 3, hard); break;                /* stmxcsr */
         case 0: put(i, 0x9F); put(i, 0x80); put(i, 0xE4); put(i, 0xEF); break;        /* lahf; and ah, ~AF */
         case 1: put(i, 0x9E); break;                                                  /* sahf */
         case 2: put(i, 0x87); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;  /* xchg r, r */
