@@ -200,14 +200,6 @@ jobs:
         run: |
           cmake -S tests/bench/dll -B build-bench -A Win32
           cmake --build build-bench --config Release
-      - name: TEMPORARY dump the MSVC-built DLLs for profiling
-        shell: pwsh
-        run: |
-          foreach ($f in "build-bench/Release/bench.dll", "build-lua32/Release/lua54.dll") {
-            Write-Host "BEGIN-B64 $f"
-            [Convert]::ToBase64String([IO.File]::ReadAllBytes($f), 'InsertLineBreaks')
-            Write-Host "END-B64 $f"
-          }
       - name: Build the exception test DLL (SEH and C++, static CRT)
         run: |
           cmake -S tests/realworld/eh -B build-eh -A Win32
