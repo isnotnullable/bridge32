@@ -694,6 +694,51 @@ static void emit_imul(jc *j, const b32_insn *in, unsigned sz, opd src)
     st_greg(j, in->reg, RAX, sz, RCX);
 }
 
+/* 32-bit mul, imul, div, idiv of edx:eax by the operand (op 4..7). A
+ * division that would fault takes the handler, which raises #DE; nothing
+ * is written before the checks. div leaves the flags alone, as the
+ * handler does; mul and imul take the host's. */
+static void emit_muldiv(jc *j, unsigned op, opd src)
+{
+    int eax = G[B32_EAX], edx = G[B32_EDX];
+    ld_opd(j, RCX, src, 2);
+    if (op < 6) {
+        mov_rr(j, 4, RAX, eax);
+        unary_r(j, 4, (int)op, RCX);                  /* mul / imul ecx */
+        cc_store_host(j);
+        mov_rr(j, 4, eax, RAX);
+        mov_rr(j, 4, edx, RDX);
+        return;
+    }
+    test_rr(j, 4, RCX, RCX);
+    jcc_l(j, 4, slow_label(j));                       /* divide by zero */
+    if (op == 6) {
+        alu_rr(j, 4, 7, edx, RCX);
+        jcc_l(j, 3, slow_label(j));                   /* jae: quotient too big */
+        mov_rr(j, 4, RAX, eax);
+        mov_rr(j, 4, RDX, edx);
+        unary_r(j, 4, 6, RCX);                        /* div ecx */
+    } else {
+        /* a 64-bit idiv cannot overflow once -1 is ruled out; then the
+         * quotient must fit in 32 bits */
+        alu_ri(j, 4, 7, RCX, 0xFFFFFFFFu);
+        jcc_l(j, 4, slow_label(j));
+        mov_rr(j, 4, RAX, edx);
+        shift_ri(j, 8, 4, RAX, 32);
+        mov_rr(j, 4, RDX, eax);
+        alu_rr(j, 8, 1, RAX, RDX);                    /* rax = edx:eax */
+        eb(j, 0x48); eb(j, 0x99);                     /* cqo */
+        O(j, 8, 0x63, 1, RCX, RCX, NULL, 0);          /* movsxd rcx, ecx */
+        unary_r(j, 8, 7, RCX);                        /* idiv rcx */
+        O(j, 8, 0x63, 1, RBP, RAX, NULL, 0);          /* movsxd rbp, eax */
+        alu_rr(j, 8, 7, RBP, RAX);
+        jcc_l(j, 5, slow_label(j));                   /* quotient too big */
+    }
+    mov_rr(j, 4, eax, RAX);
+    mov_rr(j, 4, edx, RDX);
+    clobber(j);
+}
+
 /* mov to an operand from host register t (rax rcx) */
 static void emit_mov_to(jc *j, opd d, int t, unsigned sz)
 {
@@ -1051,6 +1096,11 @@ static int emit_insn(jc *j, const b32_insn *in)
             emit_negnot(j, in->op == 3, s, rm);
             return 1;
         }
+        if (in->op >= 4 && s == 2 && in->fn == T->grp3[2][m]) {
+            if (m) { if (!ea(j, in)) return 0; guard(j, RDX, 4, GR); }
+            emit_muldiv(j, in->op, rm);
+            return 1;
+        }
         return 0;
     case 0xFE: case 0xFF:
         s = op & 1 ? v : 0;
@@ -1232,7 +1282,58 @@ static int term_inline(const b32_cpu *c, const b32_block *b, const b32_insn *in)
     if (in->fn == T->jmp_rm[2][0] || in->fn == T->jmp_rm[2][1]) return in->osz == 4 && !in->asz16;
     if (in->fn == T->call_rm[2][0] || in->fn == T->call_rm[2][1]) return flat && in->osz == 4 && !in->asz16;
     if (in->fn == T->loop) return !in->asz16;
+    if (in->fn == T->hle) return in->imm < (uint32_t)c->hle_count && c->hle[in->imm].leaf;
     return 0;
+}
+
+static void call_handler(jc *j, int i);
+
+/* A call to a leaf host function (b32_hle_entry): its handler runs from
+ * host code, and the thunk's ret, when it follows, runs inline. Whatever
+ * the run loop checks between blocks sends control back to it. */
+static void emit_leaf_hle(jc *j, const b32_insn *in)
+{
+    uint32_t next = in->addr + in->len;
+    const uint8_t *nb = j->c->mem->base + next;
+    int out = lab_new(j), dyn = lab_new(j);
+    int ret_n = -1;
+    if (ss_flat(j) && b32_mem_host_ptr(j->c->mem, next, 3)) {
+        if (nb[0] == 0xC3) ret_n = 0;
+        else if (nb[0] == 0xC2) ret_n = nb[1] | nb[2] << 8;
+    }
+    call_handler(j, j->cur);
+    alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
+    jcc_l(j, 5, out);
+    alu_mi(j, 1, 7, CPU(OFF(flush_req)), 0);
+    jcc_l(j, 5, out);
+    mov_rm(j, 4, RAX, CPU(OFF(code_gen)));
+    mov_rm(j, 8, RCX, CPU(OFF(mem)));
+    alu_rm(j, 4, 7, RAX, M(RCX, (int32_t)offsetof(struct b32_mem, code_gen)));
+    jcc_l(j, 5, out);
+    mov_rm(j, 4, RAX, CPU(OFF(eip)));
+    if (ret_n >= 0) {
+        /* ret [n] at the address the handler returns to */
+        alu_ri(j, 4, 7, RAX, next);
+        jcc_l(j, 5, dyn);
+        mov_rr(j, 4, RAX, RSI);
+        shift_ri(j, 4, 5, RAX, 12);
+        { mop m = MX(R12, RAX, 0, 0); O(j, 1, 0xF6, 1, 0, -1, &m, 0); eb(j, B32_PF_R); }
+        jcc_l(j, 4, dyn);
+        O(j, 1, 0xF6, 1, 0, RSI, NULL, F_BM);                     /* test sil, 3 */
+        eb(j, 3);
+        jcc_l(j, 5, dyn);
+        mov_rm(j, 4, RAX, GMEM(RSI));
+        lea(j, 4, RSI, M(RSI, 4 + ret_n));
+        alu_mi(j, 8, 0, CPU(O_ICOUNT), 1);                        /* the ret */
+        exit_dyn(j);
+        lab_bind(j, dyn);
+        mov_rm(j, 4, RAX, CPU(OFF(eip)));
+    }
+    exit_dyn(j);
+    lab_bind(j, out);
+    alu_mi(j, 8, 0, CPU(O_ICOUNT), j->b->real);
+    mov_rm(j, 4, RAX, CPU(OFF(eip)));
+    jmp_a(j, j->J->exit_eip);
 }
 
 static void emit_term(jc *j, const b32_insn *in)
@@ -1240,6 +1341,7 @@ static void emit_term(jc *j, const b32_insn *in)
     uint32_t next = in->addr + in->len;
     if ((uint32_t)j->cur >= j->b->real) { exit_static(j, in->imm); return; }
     if (in->fn == T->jmp) { exit_static(j, in->imm); return; }
+    if (in->fn == T->hle) { emit_leaf_hle(j, in); return; }
     if (in->fn == T->jcc) {
         int lt = lab_new(j);
         need_cc(j, in->op);

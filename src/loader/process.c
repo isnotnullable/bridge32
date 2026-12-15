@@ -254,13 +254,21 @@ static b32_import_entry *find_import(b32_process *p, const char *key, const char
     return NULL;
 }
 
+void b32_proc_last_import_leaf(b32_process *p)
+{
+    if (p && p->nimports > 0) p->imports[p->nimports - 1].leaf = 1;
+}
+
 /* The guest address of a registered import: its thunk, built on first use,
  * or the address of a data import. */
 static uint32_t import_addr(b32_process *p, b32_import_entry *e)
 {
     if (!e->thunk && e->fn) {
         int idx = b32_cpu_add_hle(p->cpu, e->fn, e->user);
-        if (idx >= 0) e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
+        if (idx >= 0) {
+            p->cpu->hle[idx].leaf = e->leaf;
+            e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
+        }
     }
     return e->thunk;
 }

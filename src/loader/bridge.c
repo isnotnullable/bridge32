@@ -210,12 +210,16 @@ static void dispatch(b32_cpu *c, void *user)
     uint8_t *buf = NULL;
     uint32_t base = c->r[B32_ESP] + c->seg_base[B32_SS] + 4, hidden = 0;
     unsigned i;
+    /* the whole argument area at once when it is mapped (the usual case) */
+    const uint8_t *sp = g->stack_bytes ? (const uint8_t *)b32_mem_host_ptr(c->mem, base, g->stack_bytes) : NULL;
 
     for (i = 0; i < g->nargs; i++) {
         uint64_t raw = 0;
+        size_t n = (g->type[i] == T_I64 || g->type[i] == T_F64) ? 8 : 4;
         if (g->reg[i] >= 0) raw = c->r[(int)g->reg[i]];
         else if (g->type[i] == T_STRUCT) { memset(&args[i], 0, sizeof args[i]); args[i].p = base + g->off[i]; continue; }
-        else b32_mem_read(c->mem, base + g->off[i], &raw, (g->type[i] == T_I64 || g->type[i] == T_F64) ? 8 : 4);
+        else if (sp) memcpy(&raw, sp + g->off[i], n);
+        else b32_mem_read(c->mem, base + g->off[i], &raw, n);
         args[i] = load_scalar(g->type[i], raw);
     }
     memset(&args[g->nargs], 0, sizeof args[0]);

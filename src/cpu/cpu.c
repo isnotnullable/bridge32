@@ -281,6 +281,7 @@ int b32_cpu_add_hle(b32_cpu *c, b32_hle_fn fn, void *user)
     }
     c->hle[c->hle_count].fn = fn;
     c->hle[c->hle_count].user = user;
+    c->hle[c->hle_count].leaf = 0;
     return c->hle_count++;
 }
 
