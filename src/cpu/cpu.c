@@ -189,9 +189,10 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
     c->mbase = mem->base;
     c->pflags = mem->pflags;
     c->code_gen = mem->code_gen;
-    /* CPUID.1:EDX: FPU (0), TSC (4), CX8 (8), CMOV (15), FXSR (24). MMX,
-     * SSE and SSE2 are added as those units land. */
-    c->cpuid_features = (1u << 0) | (1u << 4) | (1u << 8) | (1u << 15) | (1u << 24);
+    /* CPUID.1:EDX: FPU (0), TSC (4), CX8 (8), CMOV (15), MMX (23), FXSR (24),
+     * SSE (25), SSE2 (26) */
+    c->cpuid_features = (1u << 0) | (1u << 4) | (1u << 8) | (1u << 15) | (1u << 23) |
+                        (1u << 24) | (1u << 25) | (1u << 26);
     c->hle_cur = -1;
     b32_cpu_reset(c);
     return c;

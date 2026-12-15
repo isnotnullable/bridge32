@@ -204,6 +204,7 @@ static b32_f80 round_pack(f80_env *e, int sign, int32_t exp, uint64_t sig, uint6
             if (s2 == 0) e2++;
         }
         tiny = e2 < f->emin;
+        if (tiny && ix) e->exc |= F80_WIDE_PE;
         {
             u128 v;
             v.hi = sig; v.lo = extra;
@@ -222,8 +223,10 @@ static b32_f80 round_pack(f80_env *e, int sign, int32_t exp, uint64_t sig, uint6
         if (tiny) e->exc |= F80_UE;
         if (inc) e->exc |= F80_C1;
     }
+    if (tiny) e->exc |= F80_TINY;
     if (exp > f->emax) {
         int to_inf;
+        if (inexact) e->exc |= F80_WIDE_PE;
         e->exc |= F80_OE | F80_PE;
         switch (e->rc) {
         case F80_RN: to_inf = 1; break;
@@ -249,6 +252,7 @@ static b32_f80 fix_ext(b32_f80 r)
 static b32_f80 round_ext(f80_env *e, int sign, int32_t exp, uint64_t sig, uint64_t extra, unsigned p)
 {
     fmt_t f = FMT_EXT;
+    if (e->fmt) return round_pack(e, sign, exp, sig, extra, e->fmt == F80_FMT_SGL ? &FMT_SGL : &FMT_DBL);
     f.p = p;
     return fix_ext(round_pack(e, sign, exp, sig, extra, &f));
 }
@@ -635,7 +639,7 @@ double f80_to_double(b32_f80 a)
     f80_env e;
     uint64_t bits;
     double d;
-    e.rc = F80_RN; e.pc = 64; e.exc = 0;
+    e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
     bits = f80_to_f64(&e, a);
     memcpy(&d, &bits, 8);
     return d;
