@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 25280da | 2026-12-15 02:10 | isnotnullable (Opus 5.5) | Update CHANGES |
 | 83f5e62 | 2026-12-15 02:10 | isnotnullable (Opus 5.5) | Win32 layer: no clashes with windows.h names on MSVC |
 | 3048d59 | 2026-12-15 02:07 | isnotnullable (Opus 5.5) | Docs: the Windows layer and the real-world check in README, ROADMAP and THIRD_PARTY |
 | a77133b | 2026-12-15 02:07 | isnotnullable (Opus 5.5) | A built-in kernel32 and C runtime, and the zlib real-world check |
