@@ -873,7 +873,8 @@ static void make_fpu(gen_t *g, const tmpl *tp)
     if (g->mem && mtype != FM_NONE) {
         uint32_t off = g->target - SPEC_DATA_LO;
         if (!strcmp(tp->name, "fldcw"))
-            put_le(&c->data[off], 0x007Fu | pcs[rnd(rng) % 3] << 8 | (rnd(rng) % 4) << 10 | (rnd(rng) & 0x1000), 2);
+            put_le(&c->data[off], 0x007Fu | pcs[rnd(rng) % 3] << 8 | (rnd(rng) % 4) << 10 | (rnd(rng) & 0x1000) |
+                   (rnd(rng) & 0xE080u) /* bits the x87 does not keep */, 2);
         else fp_mem(rng, mtype, &c->data[off]);
     }
     c->fp = 1;

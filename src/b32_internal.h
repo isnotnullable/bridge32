@@ -79,6 +79,12 @@ enum {
 /* Bytes reserved past 4 GiB, so an access that starts just below 4 GiB and
  * runs over the end stays inside the reservation. Never committed. */
 #define B32_GUARD_SIZE (64u * 1024u)
+/* The guest view (below) also has this much reserved and inaccessible
+ * right below guest address 0. With the guard above 4 GiB, translated code
+ * can address guest memory as view + register + a constant under 32 KiB
+ * either way: a sum that leaves the 4 GiB faults, and the slow path does
+ * the access with the wrap-around it should have. */
+#define B32_GLOW_SIZE  (64u * 1024u)
 
 struct b32_mem {
     uint8_t  *base;       /* host address of guest address 0                */
