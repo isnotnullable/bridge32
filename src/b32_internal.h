@@ -7,6 +7,20 @@
 #ifndef B32_INTERNAL_H
 #define B32_INTERNAL_H
 
+/* x86-64 hosts run guest SSE arithmetic on their own SSE unit */
+#if defined(__x86_64__) || defined(_M_X64)
+#  define B32_HOST_SSE 1
+#else
+#  define B32_HOST_SSE 0
+#endif
+/* ... and their x87 arithmetic on the host's x87, where the compiler has
+ * inline assembly (GCC and Clang; MSVC has none for x64) */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#  define B32_HOST_X87 1
+#else
+#  define B32_HOST_X87 0
+#endif
+
 #include "bridge32/bridge32.h"
 #include "cpu/f80.h"
 
@@ -142,6 +156,9 @@ struct b32_cpu {
     /* SSE */
     uint32_t mxcsr;
     uint8_t  fp_model;    /* b32_fp_model: whose rcpps/rsqrtps results    */
+    uint8_t  soft_fp;     /* 1: never use the host's floating-point unit  */
+    uint8_t  host_cw_saved; /* the host x87 control word was changed ...   */
+    uint16_t host_cw;     /* ... from this, put back when a run ends      */
     union { uint8_t b[16]; uint32_t d[4]; uint64_t q[2]; } xmm[8];
 
     struct b32_hle_entry { b32_hle_fn fn; void *user; } *hle;

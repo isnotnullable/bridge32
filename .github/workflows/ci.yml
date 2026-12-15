@@ -43,6 +43,7 @@ jobs:
           ./build32/b32_refgen -seed ${{ github.run_id }} -per 96 -o live.b32v
           head -3 live.b32v
           ./build/tests/b32_insntest -max-fail 40 live.b32v
+          ./build/tests/b32_insntest -soft -max-fail 40 live.b32v
       - name: Check bridge32's rcp/rsqrt tables against this CPU
         # A CPU generation whose tables differ is reported, not a failure:
         # its tables are printed so they can be added.
@@ -103,6 +104,7 @@ jobs:
           }
           Get-Content live.b32v -TotalCount 3
           ./build/tests/Release/b32_insntest.exe -max-fail 40 live.b32v
+          ./build/tests/Release/b32_insntest.exe -soft -max-fail 40 live.b32v
       - name: Check bridge32's rcp/rsqrt tables against this CPU
         continue-on-error: true
         shell: pwsh

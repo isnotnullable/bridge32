@@ -354,6 +354,7 @@ int main(int argc, char **argv)
         FILE *f;
         long lineno = 0;
         if (!strcmp(argv[i], "-v")) { verbose = 1; continue; }
+        if (!strcmp(argv[i], "-soft")) { b32_cpu_set_soft_fp(e.cpu, 1); continue; }
         if (!strcmp(argv[i], "-max-fail") && i + 1 < argc) { max_fail = atoi(argv[++i]); continue; }
         if (!strcmp(argv[i], "-only") && i + 1 < argc) { only = argv[++i]; continue; }
         f = fopen(argv[i], "r");
