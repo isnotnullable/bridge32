@@ -28,7 +28,7 @@ The instruction semantics are written from vendor documentation:
 
 The Windows layer (`src/win32`) is written from Microsoft's documentation of the kernel32 and C runtime functions it implements, including the msvcrt specifics it describes (text mode, `_snprintf` truncation, the `_controlfp` bits). Exception dispatch (`src/win32/seh.c`) follows Microsoft's documentation of `EXCEPTION_RECORD`, `CONTEXT`, `RaiseException` and `RtlUnwind`, and the published descriptions of the frame layout MSVC's `_except_handler3` uses.
 
-The JIT (`src/cpu/jit.c`) emits x86-64 code from the instruction encodings in the Intel SDM, volume 2, and follows Microsoft's x64 calling convention and unwind-data documentation (`UNWIND_INFO`, `RtlAddFunctionTable`). Its design is the project's own; no other emulator's or JIT's code was read for it.
+The JIT (`src/cpu/jit.c`) emits x86-64 code from the instruction encodings in the Intel SDM, volume 2, and follows Microsoft's x64 calling convention and unwind-data documentation (`UNWIND_INFO`, `RtlAddFunctionTable`). The x87 state it hands to the host's x87 uses the `fnsave`/`frstor` memory layout from the SDM, volume 1, chapter 8. Its design is the project's own; no other emulator's or JIT's code was read for it.
 
 The PE loader is written from Microsoft's PE/COFF specification (the "PE Format" page of the Windows documentation). The few TEB and PEB fields it fills in (the `NT_TIB` header, the TLS array pointer and the image base) follow Microsoft's published documentation.
 

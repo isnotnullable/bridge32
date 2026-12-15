@@ -194,6 +194,9 @@ struct b32_cpu {
     uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */
     uint32_t jit_mx_tmp;
     uint8_t jit_mx_live;      /* host code runs with the guest's MXCSR    */
+    uint8_t jit_x87_live;     /* ... and the guest's x87 state, from:     */
+    uint8_t jit_x87_img[108]; /* the fnsave/frstor image                  */
+    uint16_t jit_host_fcw;    /* the host's x87 control word meanwhile    */
     uint8_t jit_off;          /* the user turned the JIT off              */
     uint8_t flush_req;        /* translated code assumed something that changed */
 
@@ -335,6 +338,20 @@ void b32_fpu_reset(b32_cpu *c);
 int     b32_fpu_push80(b32_cpu *c, b32_f80 v);
 b32_f80 b32_fpu_pop80(b32_cpu *c);
 b32_f80 b32_fpu_st80(const b32_cpu *c, unsigned i);
+/* x87 records the JIT may run on the host's x87 (ops_fpu.c) */
+enum {
+    B32_X87J_OK = 1,      /* runs as is                                  */
+    B32_X87J_CTRL = 2,    /* a control instruction: fip/fop/fdp stay     */
+    B32_X87J_RD = 4,      /* reads its memory operand                    */
+    B32_X87J_WR = 8,      /* writes it                                   */
+    B32_X87J_FCMOV = 16,  /* reads the guest's EFLAGS                    */
+    B32_X87J_FCOMI = 32,  /* writes them                                 */
+    B32_X87J_FLDCW = 64,  /* may unmask an exception                     */
+    B32_X87J_SWAX = 128   /* fnstsw ax                                   */
+};
+unsigned b32_x87_jit_class(const b32_insn *in);
+int  b32_x87_to_image(b32_cpu *c, uint8_t img[108]);
+void b32_x87_from_image(b32_cpu *c, const uint8_t img[108]);
 /* 0F AE /0../3: fxsave fxrstor ldmxcsr stmxcsr; 9B: fwait */
 extern const b32_handler b32_h_fxsave, b32_h_fxrstor, b32_h_ldmxcsr, b32_h_stmxcsr, b32_h_fwait;
 
