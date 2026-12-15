@@ -13,12 +13,26 @@
 #else
 #  define B32_HOST_SSE 0
 #endif
-/* ... and their x87 arithmetic on the host's x87, where the compiler has
- * inline assembly (GCC and Clang; MSVC has none for x64) */
+/* ... and their x87 arithmetic on the host's x87: inline assembly with GCC
+ * and Clang, src/cpu/x87_msvc.asm with MSVC (which has none for x64) */
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #  define B32_HOST_X87 1
+#  define B32_HOST_X87_ASM 0
+#elif defined(_M_X64) && defined(_MSC_VER)
+#  define B32_HOST_X87 1
+#  define B32_HOST_X87_ASM 1
 #else
 #  define B32_HOST_X87 0
+#  define B32_HOST_X87_ASM 0
+#endif
+#if B32_HOST_X87_ASM
+/* x87_msvc.asm. b32_x87_op: *r = *a op *b (op as in ops_fpu.c's arith),
+ * *sw = the status word right after the operation. */
+unsigned b32_x87_fnstcw(void);
+void b32_x87_fldcw(unsigned cw);
+unsigned b32_x87_fnstsw(void);
+void b32_x87_fnclex(void);
+void b32_x87_op(unsigned op, const void *a, const void *b, void *r, uint16_t *sw);
 #endif
 
 #include "bridge32/bridge32.h"

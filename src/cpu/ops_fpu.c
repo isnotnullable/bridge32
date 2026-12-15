@@ -204,6 +204,13 @@ static void wr80(b32_cpu *c, uint32_t a, b32_f80 v)
  * the guest masks every exception (an unmasked one must not reach the
  * host, and is detected differently).
  */
+#if !B32_HOST_X87_ASM
+static unsigned b32_x87_fnstcw(void) { uint16_t v; __asm__ volatile("fnstcw %0" : "=m"(v)); return v; }
+static void b32_x87_fldcw(unsigned cw) { uint16_t v = (uint16_t)cw; __asm__ volatile("fldcw %0" : : "m"(v)); }
+static unsigned b32_x87_fnstsw(void) { uint16_t v; __asm__ volatile("fnstsw %0" : "=m"(v)); return v; }
+static void b32_x87_fnclex(void) { __asm__ volatile("fnclex"); }
+#endif
+
 static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f80 b, uint16_t cw)
 {
     b32_f80 r;
@@ -211,17 +218,20 @@ static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f8
     r.se = 0;
     /* fldcw is slow: the guest's control word stays loaded until the run
      * ends (b32_cpu_run puts the host's back) */
-    __asm__ volatile("fnstcw %0" : "=m"(cur));
+    cur = (uint16_t)b32_x87_fnstcw();
     if (cur != cw) {
         if (!c->host_cw_saved) { c->host_cw = cur; c->host_cw_saved = 1; }
-        __asm__ volatile("fldcw %0" : : "m"(cw));
+        b32_x87_fldcw(cw);
     }
     /* fnclex is slow too. The host's sticky flags only need clearing when
      * they hold one the guest's status word lacks, or IE or ZE (which would
      * hide this operation's DE); otherwise what is left over is already in
      * the guest's status word. */
-    __asm__ volatile("fnstsw %0" : "=m"(sw));
-    if (sw & (~c->fpu.sw | 0x05u) & 0x3Fu) __asm__ volatile("fnclex");
+    sw = (uint16_t)b32_x87_fnstsw();
+    if (sw & (~c->fpu.sw | 0x05u) & 0x3Fu) b32_x87_fnclex();
+#if B32_HOST_X87_ASM
+    b32_x87_op(op, &a, &b, &r, &sw);
+#else
     switch (op) {
     case 0: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\t"
                              "fadd %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
@@ -242,6 +252,7 @@ static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f8
                               "fdiv %%st(1), %%st\n\tfnstsw %[sw]\n\tfstpt %[r]\n\tfstp %%st(0)"
                               : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
     }
+#endif
     e->exc |= (sw & 0x3Fu) | ((sw & 0x200u) ? (unsigned)F80_C1 : 0u);
     return r;
 }

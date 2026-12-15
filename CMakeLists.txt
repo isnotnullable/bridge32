@@ -58,6 +58,12 @@ add_library(bridge32
   src/win32/misc.c
   src/win32/seh.c
 )
+# MSVC x64 has no inline assembly: the host x87 primitives come from MASM
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
+   AND NOT CMAKE_GENERATOR_PLATFORM MATCHES "ARM")
+  enable_language(ASM_MASM)
+  target_sources(bridge32 PRIVATE src/cpu/x87_msvc.asm)
+endif()
 target_include_directories(bridge32
   PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   PRIVATE src)

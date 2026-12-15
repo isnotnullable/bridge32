@@ -54,7 +54,7 @@ The native game frame is also helped by the host compiler vectorising the 64-bit
 
 ## Step 1 done: hardware float fast paths
 
-On x86-64 hosts, guest SSE arithmetic (`add`, `sub`, `mul`, `div`, `min`, `max` and `sqrt`, in packed and scalar forms) runs on the host's SSE unit with the guest's rounding, DAZ and FTZ. With GCC and Clang, x87 `+ - * /` runs on the host's x87 with the guest's precision and rounding control.
+On x86-64 hosts, guest SSE arithmetic (`add`, `sub`, `mul`, `div`, `min`, `max` and `sqrt`, in packed and scalar forms) runs on the host's SSE unit with the guest's rounding, DAZ and FTZ. x87 `+ - * /` runs on the host's x87 with the guest's precision and rounding control: through inline assembly with GCC and Clang, and through `src/cpu/x87_msvc.asm` with MSVC.
 
 * Both paths are used only while the guest masks every exception, as code nearly always does. Otherwise the software core runs and produces the exact fault.
 * Reloading MXCSR or the x87 control word, and clearing the x87 flags, cost more than the soft-float operation itself. The control word therefore stays loaded until the run ends, and the sticky flags are cleared only when the host holds one the guest lacks.
@@ -71,12 +71,11 @@ On x86-64 hosts, guest SSE arithmetic (`add`, `sub`, `mul`, `div`, `min`, `max` 
 
 What is left is the interpreter itself: the per-instruction work of the x87 handlers (stack tags, status word, instruction pointers), `fld`/`fst` conversions, compares and dispatch. A JIT removes that.
 
-* MSVC hosts get the SSE path; an x87 path needs an assembly file, because MSVC has no inline assembly for x64. That is the next step.
 * ARM64 hosts keep the software core.
 
 ## Plan towards 2x
 
-1. **Hardware float fast paths (no JIT), done for SSE on x86-64 hosts and for x87 with GCC and Clang (see above).**
+1. **Hardware float fast paths (no JIT), done for SSE and x87 on x86-64 hosts (see above).**
    * On x86-64 hosts, run guest SSE arithmetic on the host's SSE with the guest's MXCSR loaded. It is the same instruction set, so results, flags, NaNs, DAZ and FTZ are bit-exact.
    * Run the x87 on the host's x87 (`long double` with GCC and Clang, an assembly file for MSVC).
    * Keep the software core for ARM64 hosts and for hosts without an x87, as the backlog requires.
