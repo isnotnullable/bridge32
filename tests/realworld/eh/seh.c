@@ -56,22 +56,24 @@ __declspec(dllexport) int __cdecl seh_nested(int *log)
     return result;
 }
 
-/* a filter that fixes the cause and continues: 5 */
-static volatile int divisor;
+/* a filter that continues execution after RaiseException: 5 (continuing
+ * after a fault would retry the faulting instruction, as on Windows) */
+static volatile int filter_calls;
 
-static int fix_divisor(void)
+static int count_and_continue(void)
 {
-    divisor = 5;
+    filter_calls++;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
 __declspec(dllexport) int __cdecl seh_continue(void)
 {
     int r = 0;
-    divisor = 0;
+    filter_calls = 0;
     __try {
-        r = 25 / divisor;
-    } __except (fix_divisor()) {
+        RaiseException(0xE0000043, 0, 0, NULL);
+        r = 4 + filter_calls;
+    } __except (count_and_continue()) {
         r = -1;
     }
     return r;
