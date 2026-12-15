@@ -11,7 +11,7 @@ A commit can't contain its own hash, so the commit that updates this file appear
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
-| 3555f39 | 2026-12-15 19:52 | isnotnullable (Fable 5.2) | Docs for PR #21: README (how it works, change of direction, performance rows for each step, measured again with the #19 commit), PERFORMANCE part 7 and plan, ROADMAP (ARM64 backend after 1.0), `b32_cpu_run` budget wording; CHANGES |
+| 3555f39 | 2026-12-15 19:39 | isnotnullable (Fable 5.2) | Docs for PR #21: README (how it works, change of direction, performance rows for each step, measured again with the #19 commit), PERFORMANCE part 7 and plan, ROADMAP (ARM64 backend after 1.0), `b32_cpu_run` budget wording; CHANGES |
 | 1583f57 | 2026-12-15 19:31 | isnotnullable (Fable 5.2) | Software x87: `fyl2xp1` with x <= -1 and a zero or infinite y gives the zero or infinity real CPUs give (found by CI's live comparison on an AMD EPYC, same on an Intel Xeon) |
 | 6af5e52 | 2026-12-15 19:27 | isnotnullable (Fable 5.2) | CI: drop the temporary step that dumped the MSVC-built DLLs |
 | 3d2f2ca | 2026-12-15 19:27 | isnotnullable (Fable 5.2) | Merge main (PR #22 to PR #25) |
