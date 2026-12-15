@@ -234,7 +234,8 @@ struct b32_cpu {
     union { uint8_t b[16]; uint32_t d[4]; uint64_t q[2]; } xmm[8];
 
     /* leaf: the function never runs guest code and never ends the run, so
-     * translated code may call it directly (jit.c) */
+     * translated code may call it directly (jit.c); 2 when it also leaves
+     * the x87 alone (see b32_proc_last_import_leaf) */
     struct b32_hle_entry { b32_hle_fn fn; void *user; int leaf; } *hle;
     int hle_count, hle_cap;
     int hle_cur;              /* HLE function running now, or -1          */
