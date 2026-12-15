@@ -205,7 +205,7 @@ struct b32_jit {
      * first is taken. In the arena, so that host code reaches it
      * rip-relative. */
     uint8_t *tab;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *sync_c;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -1680,7 +1680,8 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
     fl_spill(j);
     mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
     mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
-    call_cont(j, j->c->hle[in->imm].leaf == 2 ? j->J->call_fn_nx : j->J->call_fn);
+    call_cont(j, j->c->hle[in->imm].leaf == 2 ? j->J->call_fn_nx :
+                 j->c->hle[in->imm].leaf == 3 ? j->J->call_fn_fp : j->J->call_fn);
     jcc_l(j, 4, out);                                   /* a stop was asked for */
     alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
     jcc_l(j, 5, out);
@@ -2135,9 +2136,14 @@ static void call_img(jc *j, const void *fn)
  * the C caller-saved registers. */
 static void x87_sync(jc *j)
 {
-    int skip = lab_new(j);
+    int skip = lab_new(j), whole = lab_new(j);
     alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
     jcc_l(j, 4, skip);
+    alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 2);
+    jcc_l(j, 5, whole);
+    /* inside call_fn_fp: the guest's control, status and tag words first */
+    { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xD9, 1, 4, -1, &m, 0); }   /* fldenv */
+    lab_bind(j, whole);
     { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xDD, 1, 6, -1, &m, 0); }   /* fnsave */
     { mop m = CPU(OFF(jit_host_fcw)); O(j, 4, 0xD9, 1, 5, -1, &m, 0); }  /* fldcw */
     mov_mi(j, 1, CPU(OFF(jit_x87_live)), 0);
@@ -2255,8 +2261,18 @@ static void gen_shared(jc *j, struct b32_jit *J)
     /* call_fn_nx: the same for a host function that leaves the x87 alone
      * (a leaf of kind 2): the guest's x87 state stays in the host's x87.
      * Should the function fault, b32_jit_sync takes it back. */
-    for (k = 0; k < 2; k++) {
-        if (k) J->call_fn_nx = j->p;
+    /* call_fn_fp: the same for a host function whose only business with
+     * the x87 is the float it returns (a leaf of kind 3; push_st0 in
+     * bridge.c). When the guest's register stack is empty, as it is at
+     * nearly every call, the function gets the x87 as it is, with the
+     * host's control word; the guest's control, status and tag words wait
+     * in the image meanwhile (jit_x87_live = 2) and come back after it,
+     * and its result is pushed here. That is fnstenv and fldenv in place
+     * of fnsave, frstor and the conversions both ways. */
+    for (k = 0; k < 3; k++) {
+        int called = lab_new(j), done = lab_new(j);
+        if (k == 2) J->call_fn_fp = j->p;
+        else if (k) J->call_fn_nx = j->p;
         else J->call_fn = j->p;
         spill(j);
         mov_mr(j, 8, CPU(OFF(cur)), RAX);
@@ -2264,10 +2280,35 @@ static void gen_shared(jc *j, struct b32_jit *J)
         count_out(j);                                             /* the count, for a fault */
         mx_sync(j);
         if (!k) x87_sync(j);
+        if (k == 2) {
+            int park = lab_new(j);
+            alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
+            jcc_l(j, 4, called);
+            { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xD9, 1, 6, -1, &m, 0); }    /* fnstenv */
+            alu_mi(j, 2, 7, CPU(OFF(jit_x87_img) + 8), 0xFFFF);                   /* every register empty? */
+            jcc_l(j, 4, park);
+            x87_sync(j);
+            jmp_l(j, called);
+            lab_bind(j, park);
+            { mop m = CPU(OFF(jit_host_fcw)); O(j, 4, 0xD9, 1, 5, -1, &m, 0); }   /* fldcw */
+            mov_mi(j, 1, CPU(OFF(jit_x87_live)), 2);
+        }
+        lab_bind(j, called);
         mov_rm(j, 8, RAX, CPU(OFF(cur)));
         mov_rr(j, 8, ARG1, RBX);
         mov_rr(j, 8, ARG2, RAX);
         call_m(j, M(RAX, 0));                                     /* call [rax]: fn */
+        if (k == 2) {
+            alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 2);
+            jcc_l(j, 5, done);
+            { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xD9, 1, 4, -1, &m, 0); }    /* fldenv */
+            mov_mi(j, 1, CPU(OFF(jit_x87_live)), 1);
+            alu_mi(j, 1, 7, CPU(OFF(jit_fret_set)), 0);
+            jcc_l(j, 4, done);
+            mov_mi(j, 1, CPU(OFF(jit_fret_set)), 0);
+            { mop m = CPU(OFF(jit_fret)); O(j, 4, 0xDB, 1, 5, -1, &m, 0); }       /* fld m80 */
+        }
+        lab_bind(j, done);
         reload(j);
         alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
         jmp_r(j, RBP);
