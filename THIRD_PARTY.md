@@ -11,6 +11,7 @@ Nothing. The library depends only on the C standard library (including libm, for
 | What | Used for | Licence |
 |---|---|---|
 | CMake | build system | BSD-3-Clause |
+| Python 3 | the scripts in `tools/` (generated test programs and tables, and the performance history); not needed to build | PSF-2.0 |
 | NASM | assembling the unit-test guest programs into `tests/unit/progs.h` (only when they change) | BSD-2-Clause |
 | MinGW-w64 (GCC, binutils) | building the test DLLs in `tests/dll` on Linux. Only the `kernel32` import library is linked in, no runtime; the built DLLs are not committed | GCC: GPL-3.0 with the runtime library exception; binutils: GPL-3.0; mingw-w64 import libraries: ZPL-2.1 and public domain |
 | MSVC | building the test DLLs on Windows; no Microsoft runtime is linked into them | Microsoft licence |

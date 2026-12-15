@@ -10,13 +10,30 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | README: published translator speeds as their sources give them, and why bridge32 does not run the guest natively; THIRD_PARTY: more projects on the study and no-copy lists |
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Merge main (PR #23, PR #24); the corrected paragraphs keep main's current figures |
+| cdbdc45 | 2026-12-15 18:25 | isnotnullable (Fable 5.2) | README: published translator speeds as their sources give them, and why bridge32 does not run the guest natively; THIRD_PARTY: more projects on the study and no-copy lists |
+
+### PR #24: Docs: stale information in the README and the other docs (branch `claude/project-thread-udb7d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 21edd68 | 2026-12-15 18:45 | isnotnullable | Merge PR #24 into main |
+| 730788d | 2026-12-15 18:44 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 24e161d | 2026-12-15 18:42 | isnotnullable (Fable 5.2) | README: translator-first wording in the notice, status and overview, `b32_insntest` modes, `BRIDGE32_JIT`; ROADMAP: current figures against 32-bit native; THIRD_PARTY: Python |
+
+### PR #23: README: native 32-bit code as the performance baseline (branch `claude/project-thread-udb7d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| d8362c7 | 2026-12-15 18:41 | isnotnullable (Fable 5.2) | Merge PR #23 into main |
+| f16d6df | 2026-12-15 18:40 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| f3d4943 | 2026-12-15 18:38 | isnotnullable (Fable 5.2) | README: the premise (DLLs that cannot be rebuilt); performance table against the same 32-bit code run natively, every row measured again; `native32.c` times Lua; `perf_history.py --native32` |
 
 ### PR #20: README: performance history, baseline to main; the change of direction (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| 8364322 | 2026-12-15 18:12 | isnotnullable | Merge PR #20 into main |
+| 8364322 | 2026-12-15 18:12 | isnotnullable (Fable 5.2) | Merge PR #20 into main |
 | 3d54a09 | 2026-12-15 18:12 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
 | b47dade | 2026-12-15 18:08 | isnotnullable (Fable 5.2) | README: the change of direction from an interpreter to a translator, and why |
 | b16ae39 | 2026-12-15 17:50 | isnotnullable (Opus 5.5) | Merge main (PR #18, PR #19); README rows for both, measured on the same machine |
