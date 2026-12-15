@@ -75,6 +75,7 @@ b32_fp_model b32_cpu_get_fp_model(const b32_cpu *cpu) { return (b32_fp_model)cpu
 
 int b32_cpu_set_soft_fp(b32_cpu *cpu, int soft)
 {
+    if (cpu->soft_fp != (uint8_t)(soft != 0)) cpu->flush_req = 1;   /* the JIT built it in */
     cpu->soft_fp = (uint8_t)(soft != 0);
 #if B32_HOST_SSE
     return 1;

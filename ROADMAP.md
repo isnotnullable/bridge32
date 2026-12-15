@@ -10,7 +10,7 @@
 
 ## In progress
 
-* **Performance: the JIT.** The integer core is in (PR #14): integer code runs 3x to 12x slower than native instead of 20x to 60x. Next: SSE and x87 inline, then less overhead per instruction. See [PERFORMANCE.md](PERFORMANCE.md).
+* **Performance: the JIT.** The integer core (PR #14) and SSE (PR #15) are in: integer code runs 3x to 12x slower than native instead of 20x to 60x, and SSE float code about 8x instead of 70x. Next: the x87, then less overhead per instruction. See [PERFORMANCE.md](PERFORMANCE.md).
 * M6 and M7 happen in the consumer repository; library work for them picks up when they need something, or with M8.
 
 ## Planned
