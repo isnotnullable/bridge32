@@ -1586,6 +1586,20 @@ static int term_tick(const jc *j, const b32_insn *in)
 
 static void call_handler(jc *j, int i);
 
+/* The host's flags from the lazy state after a host function: nearly
+ * always still what was spilled before the call. Uses rax and rcx. */
+static void mat_after_call(jc *j)
+{
+    int same = lab_new(j), done = lab_new(j);
+    alu_mi(j, 4, 7, CPU(OFF(cc_op)), B32_CC_LAHF);
+    jcc_l(j, 4, same);
+    call_cont(j, j->J->mat_dyn);
+    jmp_l(j, done);
+    lab_bind(j, same);
+    emit_mat(j, B32_CC_LAHF);
+    lab_bind(j, done);
+}
+
 /* A call to a leaf host function (b32_hle_entry): its handler runs from
  * host code, and the thunk's ret, when it follows, runs inline. Whatever
  * the run loop checks between blocks sends control back to it. */
@@ -1624,7 +1638,7 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         O(j, 1, 0xF6, 1, 0, RSI, NULL, F_BM);                     /* test sil, 3 */
         eb(j, 3);
         jcc_l(j, 5, dyn);
-        call_cont(j, j->J->mat_dyn);
+        mat_after_call(j);
         j->notrap = 1;                                            /* tested just above */
         mov_rm(j, 4, RAX, GMEM(RSI));
         j->notrap = 0;
@@ -1632,7 +1646,7 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         exit_dyn(j, j->b->real + 1);         /* and the ret */
         lab_bind(j, dyn);
     }
-    call_cont(j, j->J->mat_dyn);
+    mat_after_call(j);
     mov_rm(j, 4, RAX, CPU(OFF(eip)));
     exit_dyn(j, j->b->real);
     lab_bind(j, out);
@@ -2011,7 +2025,10 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         }
     }
     b->jit = j->start;
-    J->used = ((size_t)(j->p - J->mem) + 15) & ~(size_t)15;
+    /* Blocks start on a cache line. With 16-byte alignment the integer
+     * benchmark ran between 9.7 and 14.3 ms depending on where its loops
+     * happened to fall; with 64 it does not vary. */
+    J->used = ((size_t)(j->p - J->mem) + 63) & ~(size_t)63;
     c->stats.blocks_jitted++;
     return 1;
 }
@@ -2595,7 +2612,7 @@ int b32_jit_create(b32_cpu *c)
     J->tab = (uint8_t *)(((uintptr_t)j->p + 63) & ~(uintptr_t)63);
     j->p = J->tab + 24 * (size_t)TAB_SIZE;
     gen_shared(j, J);
-    J->used = J->base_used = ((size_t)(j->p - J->mem) + 15) & ~(size_t)15;
+    J->used = J->base_used = ((size_t)(j->p - J->mem) + 63) & ~(size_t)63;
 #if defined(_WIN32)
     J->rf.BeginAddress = (DWORD)(J->enter - J->mem);
     J->rf.EndAddress = (DWORD)ARENA_SIZE;
