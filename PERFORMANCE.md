@@ -2,9 +2,11 @@
 
 Target, set by the owner: **at most 2x slower than native, lower if possible.** Absolute times matter too: a slowdown on work that takes microseconds natively may not matter.
 
+The [Performance section of the README](README.md#performance) has the short version: one table from the state before any performance work to current `main`, with every step measured again on one machine. This file is the detail behind it. Its tables were written step by step, on cloud hosts whose speed varied, so compare figures within one table here and use the README's table to compare steps.
+
 ## How it's measured
 
-`b32_bench` (`tests/bench`) runs the same C code natively and through bridge32 and compares the times and the results. The kernels in `tests/bench/kernels.c` and `vec.h` are built twice, into the benchmark itself and as a 32-bit guest DLL (`tests/bench/dll`). The x87 and SSE variants of the game-frame kernel are compiled for the x87 and SSE2 respectively, as game code of those eras was. When the real-world zlib and Lua DLLs are given, they are timed against their native builds. Each figure is the best of three runs. CI runs a quick pass on every push so the benchmark keeps working; its timings on shared runners are only rough.
+`b32_bench` (`tests/bench`) runs the same C code natively and through bridge32 and compares the times and the results. The kernels in `tests/bench/kernels.c` and `vec.h` are built twice, into the benchmark itself and as a 32-bit guest DLL (`tests/bench/dll`). The x87 and SSE variants of the game-frame kernel are compiled for the x87 and SSE2 respectively, as game code of those eras was. When the real-world zlib and Lua DLLs are given, they are timed against their native builds. Each figure is the best of three runs. `tools/perf_history.py` builds and times several commits in one session and reports medians; the README's table comes from it. `tests/bench/native32.c` times the kernels as native 32-bit code. CI runs a quick pass on every push so the benchmark keeps working; its timings on shared runners are only rough.
 
 ```powershell
 cmake -S tests/bench/dll -B build-bench -A Win32
@@ -134,7 +136,7 @@ The vector tests in `-jit` mode check the x87 forms too: the golden set and the 
 | Game frame, 64 entities, SSE | 6.9 µs | 77 µs (11x) | 66 µs (**9.7x**) |
 | Game frame, 256 entities, SSE | 76 µs | 0.70 ms (9.4x) | 0.64 ms (**8.5x**) |
 
-The "before" column was measured again on the same machine for this table. The SSE frame times differ from part 2's table, which came from an earlier run on a different cloud host.
+The "before" column was measured again on the same machine for this table. The SSE frame times differ from part 2's table, which came from an earlier run on a different cloud host. The README's later re-run of the merge commits on one machine gives a different picture for these rows: part 2's merge takes 78 µs for the 16-entity x87 frame and 7.2 µs for the SSE one, and part 3's takes 10.2 µs and 10.0 µs. So the "before" column here was not timed on part 2's merge commit, and the SSE frame got slower in part 3, not faster. Part 4 brought it back to 7.6 µs.
 
 ### A second baseline: the same 32-bit code on real hardware
 
