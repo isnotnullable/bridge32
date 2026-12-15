@@ -156,7 +156,7 @@ static b32_block *build_block(b32_cpu *c, uint32_t eip)
     {
         uint32_t pg, last = (pc - 1) >> 12;
         for (pg = eip >> 12; ; pg++) {
-            c->pflags[pg] |= B32_PF_CODE;
+            b32_mem_code_built(c->mem, pg);
             if (pg == last) break;
         }
     }

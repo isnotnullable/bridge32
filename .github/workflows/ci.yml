@@ -34,6 +34,10 @@ jobs:
           cmake --build build
       - name: Unit tests and golden vectors
         run: ctest --test-dir build --output-on-failure
+      - name: The same with page-flag checks in translated code (no guest view)
+        env:
+          BRIDGE32_FASTMEM: 0
+        run: ctest --test-dir build --output-on-failure
       - name: Build the 32-bit hardware reference generator
         run: |
           CC=gcc CFLAGS=-m32 cmake -S . -B build32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_REFGEN_ONLY=ON
@@ -89,6 +93,11 @@ jobs:
       - name: Unit tests and golden vectors
         timeout-minutes: 5
         run: ctest --test-dir build -C Release --output-on-failure --timeout 120
+      - name: The same with page-flag checks in translated code (no guest view)
+        timeout-minutes: 5
+        env:
+          BRIDGE32_FASTMEM: 0
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 120
       - name: Build the 32-bit hardware reference generator
         run: |
           cmake -S . -B build32 -A Win32 -DBRIDGE32_REFGEN_ONLY=ON
@@ -124,7 +133,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the MinGW i686 toolchain
-        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-i686 ninja-build
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-i686 gcc-multilib ninja-build
       - name: Fetch zlib 1.3.1
         run: |
           git clone -q --depth 1 -b v1.3.1 https://github.com/madler/zlib.git zlib-dll-src
@@ -161,6 +170,11 @@ jobs:
       - name: Benchmark (rough on shared runners)
         timeout-minutes: 15
         run: ./build/tests/b32_bench build-bench/bench.dll --zlib build-zlib32/libzlib.dll --lua build-lua32/lua54.dll
+      - name: The second baseline, the kernels as native 32-bit code
+        run: |
+          CC=gcc CFLAGS=-m32 cmake -S tests/bench/native32 -B build-bench32 -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-bench32
+          ./build-bench32/b32_bench32
 
   realworld-windows:
     name: Real-world DLLs (MSVC, static CRT, exceptions)

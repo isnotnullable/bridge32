@@ -85,10 +85,17 @@ struct b32_mem {
     uint8_t  *pflags;     /* B32_NUM_PAGES entries                          */
     uint32_t  code_gen;   /* bumped whenever translated code may be stale   */
     size_t    host_page;  /* host commit granularity                        */
+    /* The guest view: the same memory mapped again, with host protection
+     * that follows the guest's (mem.c), or NULL. For translated code only. */
+    uint8_t  *gbase;
+    void     *hmap;       /* Windows: the section both views map            */
+    int       fd;         /* Linux: the memory object both views map        */
 };
 
 /* Called when a write hits a page with translated code on it. */
 void b32_mem_code_written(b32_mem *mem, uint32_t page);
+/* Called when a block is decoded from a page: writes to it must be seen. */
+void b32_mem_code_built(b32_mem *mem, uint32_t page);
 
 B32_INLINE uint8_t *b32_host(const b32_mem *m, uint32_t a) { return m->base + a; }
 
@@ -190,6 +197,7 @@ struct b32_cpu {
      * write to translated code) sets it to 0. */
     uint64_t jit_limit;
     void *jit_tab;            /* eip -> host code, direct mapped          */
+    uint8_t *jit_mbase;       /* guest memory as host code reaches it     */
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
     uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */
     uint32_t jit_mx_tmp;

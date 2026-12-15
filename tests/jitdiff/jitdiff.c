@@ -13,9 +13,13 @@
  * how a fault in the middle of a block sees the state before it) needs
  * sequences. Each program is up to 40 instructions from a set whose
  * results are fully defined, with conditional jumps, flag reads (adc, sbb,
- * setcc, cmovcc, pushf), memory reads and writes, x87 code (which checks
- * the x87 state the JIT keeps on the host and the fip/fop stores it
- * defers) and sometimes a load from an unmapped page that faults. The
+ * setcc, cmovcc, pushf), memory reads, writes and read-modify-writes of
+ * every size, x87 code (which checks the x87 state the JIT keeps on the
+ * host and the fip/fop stores it defers) and sometimes an access that
+ * takes the JIT's slow path: a load from an unmapped page, a store to a
+ * read-only page, an access that runs over the end of a page into an
+ * unmapped one (all three fault), or a store into the page the program
+ * itself runs from (which does not, but drops the translated code). The
  * comparison covers the exit, eip, registers, eflags (AF aside: shifts
  * leave it undefined and Intel and AMD hosts set it differently, so pushf
  * results are masked in the register and on the stack), the data area, the
@@ -31,6 +35,7 @@ enum {
     CODE = 0x10000, CODE_SIZE = 0x10000,
     DATA = 0x20000, DATA_SIZE = 0x1000,
     STACK = 0x30000, STACK_SIZE = 0x10000,
+    RDONLY = 0x40000, RDONLY_SIZE = 0x1000,
     UNMAPPED = 0x50000
 };
 enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
@@ -61,12 +66,58 @@ static uint32_t rimm(void)
     }
 }
 
+/* ModRM and displacement of a memory operand: [ebx+d8] in the data page,
+ * or, when hard is set, an absolute address that takes the slow path. */
+static void memop(insn *i, unsigned reg, int hard)
+{
+    if (!hard) { put(i, 0x43u | reg << 3); put(i, pick(120)); return; }
+    put(i, 0x05u | reg << 3);
+    switch (pick(4)) {
+    case 0: put32(i, RDONLY + pick(200)); break;                   /* stores fault */
+    case 1: put32(i, DATA + DATA_SIZE - 1 - pick(3)); break;       /* runs into an unmapped page */
+    case 2: put32(i, CODE + 0x8000 + pick(64)); break;             /* the code page */
+    default: put32(i, UNMAPPED + pick(64)); break;
+    }
+}
+
 /* One instruction. allow_fault: it may be the faulting load. */
 static void gen(insn *i, int allow_fault)
 {
     int d = freg(), s = freg();
     i->n = 0;
-    switch (pick(30)) {
+    switch (pick(34)) {
+    case 30: case 31: {                                                               /* read-modify-write */
+        int hard = allow_fault && pick(6) == 0;
+        switch (pick(7)) {
+        case 0: put(i, pick(8) << 3 | 1); memop(i, (unsigned)s, hard); break;         /* alu [m], r */
+        case 1: put(i, pick(8) << 3); memop(i, pick(3), hard); break;                 /* alu [m], al/cl/dl */
+        case 2: put(i, 0x66); put(i, pick(8) << 3 | 1); memop(i, (unsigned)s, hard); break;   /* 16-bit */
+        case 3: put(i, 0x83); memop(i, pick(8), hard); put(i, rimm()); break;         /* alu [m], imm8 */
+        case 4: put(i, 0xFEu + pick(2)); memop(i, pick(2), hard); break;              /* inc / dec [m] */
+        case 5: put(i, 0xF6u + pick(2)); memop(i, 2u + pick(2), hard); break;         /* not / neg [m] */
+        default: { static const uint8_t k[5] = { 0, 1, 4, 5, 7 };                     /* shift [m], 1 */
+            put(i, 0xD0u + pick(2)); memop(i, k[pick(5)], hard); break; }
+        }
+        break;
+    }
+    case 32: case 33: {                                                               /* loads and stores */
+        int hard = allow_fault && pick(6) == 0;
+        switch (pick(10)) {
+        case 0: put(i, 0x89); memop(i, (unsigned)s, hard); break;                     /* mov [m], r */
+        case 1: put(i, 0x66); put(i, 0x89); memop(i, (unsigned)s, hard); break;
+        case 2: put(i, 0x88); memop(i, pick(3), hard); break;
+        case 3: put(i, 0x8B); memop(i, (unsigned)d, hard); break;                     /* mov r, [m] */
+        case 4: put(i, 0x0F); put(i, 0xB6u + pick(2) + 8u * pick(2)); memop(i, (unsigned)d, hard); break;  /* movzx / movsx */
+        case 5: put(i, 0xC7); memop(i, 0, hard); put32(i, rimm()); break;             /* mov [m], imm */
+        case 6: put(i, 0xFF); memop(i, 6, hard); put(i, 0x58u + (unsigned)d); break;  /* push [m]; pop r */
+        case 7: put(i, 0x0F); put(i, 0x90u + pick(16)); memop(i, 0, hard); break;     /* setcc [m] */
+        case 8: put(i, 0x0F); put(i, 0x40u + pick(16)); memop(i, (unsigned)d, hard); break;   /* cmovcc r, [m] */
+        default: { static const uint8_t ops[6][2] = { { 0xD9, 3 }, { 0xDD, 3 }, { 0xD9, 0 }, { 0xDB, 3 }, { 0xDF, 0 }, { 0xD8, 2 } };
+            unsigned k = pick(6);                     /* fstp m32/m64, fld m32, fistp m32, fild m16, fcom m32 */
+            put(i, ops[k][0]); memop(i, ops[k][1], hard); break; }
+        }
+        break;
+    }
     case 0: case 1: case 2:                       /* alu r, r */
         put(i, pick(8) << 3 | 1); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;
     case 3: case 4:                               /* alu r, imm8 / imm32 */
@@ -140,7 +191,7 @@ static void gen(insn *i, int allow_fault)
 typedef struct {
     b32_exit reason;
     uint32_t eip, regs[8], flags, fault;
-    uint8_t data[DATA_SIZE], stack[256], fx[512];
+    uint8_t data[DATA_SIZE], rdonly[RDONLY_SIZE], smc[128], stack[256], fx[512];
 } state;
 
 static uint32_t init_regs[8], init_flags;
@@ -153,6 +204,8 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     b32_cpu_set_jit(cpu, jit);
     b32_cpu_flush_code(cpu);
     b32_mem_write(mem, DATA, init_data, DATA_SIZE);
+    b32_mem_write(mem, RDONLY, init_data, RDONLY_SIZE);
+    b32_mem_write(mem, CODE + 0x8000, init_data, 128);
     for (r = 0; r < 8; r++) b32_cpu_set_reg(cpu, (b32_reg)r, init_regs[r]);
     b32_cpu_set_eflags(cpu, init_flags);
     b32_cpu_set_eip(cpu, CODE);
@@ -162,6 +215,8 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     for (r = 0; r < 8; r++) out->regs[r] = b32_cpu_get_reg(cpu, (b32_reg)r);
     out->flags = b32_cpu_get_eflags(cpu) & FLAGS_CMP;
     b32_mem_read(mem, DATA, out->data, DATA_SIZE);
+    b32_mem_read(mem, RDONLY, out->rdonly, RDONLY_SIZE);
+    b32_mem_read(mem, CODE + 0x8000, out->smc, sizeof out->smc);
     b32_mem_read(mem, STACK + STACK_SIZE - 256, out->stack, 256);
     b32_cpu_get_fxstate(cpu, out->fx);
 }
@@ -192,6 +247,7 @@ int main(int argc, char **argv)
     mem = b32_mem_create();
     if (!mem || b32_mem_map(mem, CODE, CODE_SIZE, B32_PROT_RWX) != B32_OK ||
         b32_mem_map(mem, DATA, DATA_SIZE, B32_PROT_RW) != B32_OK ||
+        b32_mem_map(mem, RDONLY, RDONLY_SIZE, B32_PROT_READ) != B32_OK ||
         b32_mem_map(mem, STACK, STACK_SIZE, B32_PROT_RW) != B32_OK) {
         fprintf(stderr, "cannot map guest memory\n");
         return 1;
@@ -244,7 +300,8 @@ int main(int argc, char **argv)
         run(cpu, mem, 1, &s2);
         if (s1.reason != s2.reason || s1.eip != s2.eip || s1.fault != s2.fault ||
             memcmp(s1.regs, s2.regs, sizeof s1.regs) || s1.flags != s2.flags ||
-            memcmp(s1.data, s2.data, sizeof s1.data) || memcmp(s1.stack, s2.stack, sizeof s1.stack) ||
+            memcmp(s1.data, s2.data, sizeof s1.data) || memcmp(s1.rdonly, s2.rdonly, sizeof s1.rdonly) ||
+            memcmp(s1.smc, s2.smc, sizeof s1.smc) || memcmp(s1.stack, s2.stack, sizeof s1.stack) ||
             memcmp(s1.fx, s2.fx, sizeof s1.fx)) {
             failed++;
             if (failed <= 5 || verbose) {
@@ -253,6 +310,8 @@ int main(int argc, char **argv)
                 for (r = 0; r < 8; r++)
                     if (s1.regs[r] != s2.regs[r]) printf("  r%d: %08x / %08x\n", r, s1.regs[r], s2.regs[r]);
                 if (memcmp(s1.data, s2.data, sizeof s1.data)) printf("  data differs\n");
+                if (memcmp(s1.rdonly, s2.rdonly, sizeof s1.rdonly)) printf("  the read-only page differs\n");
+                if (memcmp(s1.smc, s2.smc, sizeof s1.smc)) printf("  the code page differs\n");
                 if (memcmp(s1.stack, s2.stack, sizeof s1.stack)) printf("  stack differs\n");
                 for (r = 0; r < 512; r++)
                     if (s1.fx[r] != s2.fx[r]) {
