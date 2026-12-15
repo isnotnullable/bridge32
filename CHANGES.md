@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### Performance history in the README (branch `claude/project-thread-udb7d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | README: performance history from the baseline to main, measured on one machine; `tools/perf_history.py`, `tests/bench/native32.c`; docs |
+
 ### PR #17: Performance: direct C runtime calls, mul/div and x87 transcendentals (branch `crt-fast`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 6537904 | 2026-12-15 16:24 | isnotnullable (Opus 5.5) | Merge PR #17 into main |
+| 72ec96d | 2026-12-15 16:24 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | cf08911 | 2026-12-15 16:21 | isnotnullable (Opus 5.5) | JIT: leaf built-ins called directly, faster call bridge and string scans, 32-bit mul/div and x87 transcendentals inline; docs |
 
 ### PR #16: Performance: the JIT, part 3: x87 inline (branch `jit-x87`)
