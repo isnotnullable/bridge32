@@ -30,7 +30,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | planned | | Guests are single-threaded. |
-| JIT | planned | M8+ | Interpreter only: about 345 million guest instructions per second on a 2.3 GHz Xeon. |
+| Performance | partial | | Interpreter only. Integer code runs about 20x to 30x slower than native, and float-heavy code about 60x to 130x slower. On x86-64 hosts, SSE and x87 arithmetic run on the host's own units, bit-exact; elsewhere a software float core is used. The target is at most 2x; see [PERFORMANCE.md](PERFORMANCE.md) for the benchmark, the profile and the plan (hardware float paths, then a JIT). |
 | Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Other 64-bit hosts are untested. |
 
 ## Why bridge32: other projects and the gap
@@ -48,7 +48,7 @@ Several open-source projects run Windows or x86 code somewhere it doesn't run na
 | [Speakeasy](https://github.com/mandiant/speakeasy) | Emulates Windows binaries and shellcode in a modelled Windows runtime, for malware analysis | MIT | A Python framework built on Unicorn (GPL-2.0), made for analysis rather than speed or embedding. |
 | [Qiling](https://github.com/qilingframework/qiling) | A Python binary emulation framework for many OSes and CPUs, also built on Unicorn | GPL-2.0 | Analysis-oriented, Python and GPL. |
 
-bridge32 aims at the space between these: a C11 library with no dependencies, MIT-licensed, which a 64-bit host (Windows first) links in to load a 32-bit DLL and call it through declared signatures. It's fast enough for game code, because the interpreter is cached and a JIT can be added later, and the hardware-differential tests check it against real CPUs. None of the projects above contributed code. THIRD_PARTY.md lists which ones may be studied.
+bridge32 aims at the space between these: a C11 library with no dependencies, MIT-licensed, which a 64-bit host (Windows first) links in to load a 32-bit DLL and call it through declared signatures. The interpreter is cached and a JIT can be added on top (the target is at most 2x slower than native; see [PERFORMANCE.md](PERFORMANCE.md)), and the hardware-differential tests check it against real CPUs. None of the projects above contributed code. THIRD_PARTY.md lists which ones may be studied.
 
 ## How it works
 

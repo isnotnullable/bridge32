@@ -6,11 +6,23 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #12: Milestone 5, part 3: structured exceptions, C++ throws and the Lua check (branch `m5-seh`)
+### PR #13: Performance: benchmark, profile, hardware float fast paths (branch `perf-bench`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 111f945 | 2026-12-15 03:01 | isnotnullable (Opus 5.5) | Declare the MASM primitives after `<stdint.h>` |
+| 80e060d | 2026-12-15 02:59 | isnotnullable (Opus 5.5) | x87 fast path on MSVC hosts through a MASM file |
+| 1ac00ca | 2026-12-15 02:58 | isnotnullable (Opus 5.5) | Hardware float fast paths for SSE and x87, bit-exact; `-soft` instruction tests; PERFORMANCE.md results |
+| 01bedaf | 2026-12-15 02:47 | isnotnullable (Opus 5.5) | PERFORMANCE.md: baseline, profile and plan; the 2x target in README and ROADMAP |
+| ec0476b | 2026-12-15 02:47 | isnotnullable (Opus 5.5) | Benchmark: emulated against native |
+
+### PR #12: Milestone 5, part 3: structured exceptions, C++ throws and the Lua check (branch `m5-seh`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 5fdf2c5 | 2026-12-15 02:25 | isnotnullable (Opus 5.5) | Merge PR #12 into main |
+| d35a87b | 2026-12-15 02:25 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 6974aa1 | 2026-12-15 02:23 | isnotnullable (Opus 5.5) | Docs: Lua in the real-world suite; M5 complete in ROADMAP |
 | 767b25f | 2026-12-15 02:22 | isnotnullable (Opus 5.5) | Lua real-world check; fix the continue-execution test |
 | e44abb8 | 2026-12-15 02:16 | isnotnullable (Opus 5.5) | Docs: exceptions in README, ROADMAP and THIRD_PARTY |

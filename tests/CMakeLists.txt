@@ -22,6 +22,9 @@ target_compile_options(b32_unit PRIVATE ${B32_WARN})
 add_test(NAME unit COMMAND b32_unit)
 add_test(NAME insn_golden
   COMMAND b32_insntest ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
+# the same vectors through the software float core only
+add_test(NAME insn_golden_soft
+  COMMAND b32_insntest -soft ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
 
 # Loader test on real DLLs. They need a 32-bit Windows compiler, so they are
 # built separately from tests/dll; point BRIDGE32_TEST_DLL_DIR at the result.
@@ -106,4 +109,28 @@ endif()
 if(BRIDGE32_LUA_DLL)
   add_test(NAME lua_dll COMMAND b32_luatest ${BRIDGE32_LUA_DLL})
   set_tests_properties(lua_dll PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# Benchmarks: emulated against native (tests/bench). BRIDGE32_BENCH_DLL is
+# the guest build of the kernels from tests/bench/dll; the zlib and Lua
+# DLLs above are timed too when given, against their native builds.
+set(BRIDGE32_BENCH_DLL "" CACHE FILEPATH "The benchmark kernels built as a 32-bit DLL from tests/bench/dll")
+add_executable(b32_bench bench/bench.c bench/kernels.c bench/vec_x87.c bench/vec_sse.c)
+target_include_directories(b32_bench PRIVATE bench)
+target_link_libraries(b32_bench PRIVATE bridge32)
+if(NOT WIN32)
+  target_link_libraries(b32_bench PRIVATE m)
+endif()
+if(BRIDGE32_ZLIB_SOURCE)
+  target_link_libraries(b32_bench PRIVATE zlibstatic)
+  target_include_directories(b32_bench PRIVATE ${BRIDGE32_ZLIB_SOURCE} ${CMAKE_BINARY_DIR}/zlib-native)
+  target_compile_definitions(b32_bench PRIVATE B32_HAVE_NATIVE_ZLIB)
+endif()
+if(BRIDGE32_LUA_SOURCE)
+  target_link_libraries(b32_bench PRIVATE b32_lua_native)
+  target_compile_definitions(b32_bench PRIVATE B32_HAVE_NATIVE_LUA)
+endif()
+if(BRIDGE32_BENCH_DLL)
+  add_test(NAME bench_quick COMMAND b32_bench ${BRIDGE32_BENCH_DLL} --quick)
+  set_tests_properties(bench_quick PROPERTIES SKIP_RETURN_CODE 77)
 endif()

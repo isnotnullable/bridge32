@@ -364,6 +364,16 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
 
     c->jb = saved;
     c->cur = saved_cur;
+#if B32_HOST_X87
+    if (c->host_cw_saved) {
+#if B32_HOST_X87_ASM
+        b32_x87_fldcw(c->host_cw);
+#else
+        __asm__ volatile("fldcw %0" : : "m"(c->host_cw));
+#endif
+        c->host_cw_saved = 0;
+    }
+#endif
     c->exit.executed = c->stats.instructions - start;
     if (info) *info = c->exit;
     {
