@@ -187,6 +187,47 @@ This machine ran about 1.35x slower than for part 3, so the ratios below were me
 
 No AVX-specific code was added. bridge32 already hands bulk work to the host's C library, which picks AVX where the CPU has it. Translated guest code is 32-bit SSE2 at most, so wider host vectors have nothing to map onto, except perhaps runs of `rep movs`/`rep stos`, which are left for step 4.
 
+## Step 2, part 5: dead lazy-flag stores (December 2026)
+
+Measured first: translated code that skipped every lazy-flag store (wrong, but a bound) ran the integer benchmark a third faster. Each `add`, `sub` or `cmp` stored up to four values (`cc_a`, `cc_b`, `cc_res`, `cc_op`) so that a handler, a fault or the next block could rebuild the flags. Most are never read, because the next arithmetic instruction overwrites them first.
+
+The translator now makes two passes over a block. The first records, for each instruction, whether it stores the lazy flags and whether anything could look at them in memory: a handler call, a slow path that may fault, rebuilding the host flags, or the block's exit. The second pass leaves out the stores of an instruction when the next instruction that touches the lazy flags overwrites them before anything can look. Reads that the host flags answer directly (`cmp` + `jcc`, `adc`, `setcc`) need no stores. A fault in the middle of a block still sees exact flags, because any instruction that can fault counts as a look.
+
+The vector tests run one instruction per block, so they cannot check this. A new test does: `b32_jitdiff` (`tests/jitdiff`) generates random programs of up to 40 instructions and runs each through the interpreter and through the JIT, comparing the exit, eip, registers, flags, memory and stack. The programs use conditional jumps, `adc`/`sbb`, `setcc`, `cmovcc`, `pushf`, memory reads and writes, and loads that fault mid-block. CI runs 20,000 programs; 200,000 passed locally. A deliberately wrong version, one that drops stores even when a look comes first, failed 14,851 of 20,000 programs and none of the 7,032 golden vectors.
+
+Same machine and method as part 4 (best of five, one core):
+
+| Workload | Native (64-bit) | Before | Now | vs 32-bit native |
+|---|---:|---:|---:|---:|
+| Integer | 10.8 ms | 35.3 ms (3.3x) | 24.7 ms (**2.3x**) | 2.2x |
+| Lua | 35.9 ms | 273 ms (7.6x) | 270 ms (**7.5x**) | |
+| zlib compress | 62 ms | 201 ms (3.2x) | 198 ms (**3.2x**) | |
+| Game frame, 256 entities, x87 | 0.10 ms | 0.90 ms (8.9x) | 0.90 ms (**8.9x**) | 4.3x |
+
+Integer code gains most. The other workloads spend their time on memory checks, block boundaries and, for SSE, guest `xmm` registers kept in memory. Those are the next parts.
+
+## Step 2, part 6: x87 and SSE state checks, `fip`/`fop` stores (December 2026)
+
+A dump of the translated inner loop of the x87 game frame showed what each x87 instruction cost besides itself: a test that the host's x87 holds the guest's state, two stores for `fip` and `fop` (what `fnstenv` reports as the last instruction), and for memory operands a page check and a store for `fdp`. No instruction in the loop went to a handler.
+
+Two of those are gone:
+
+* **State checks.** The translator now knows, within a block, that the host's x87 (or MXCSR, for SSE) holds the guest's after the first check, so later instructions in the block skip it. A handler call takes the state back, so the next float instruction checks again. A slow path that runs a handler loads the state again before it returns to the block, and leaves the block after its instruction when it can't (the guest unmasked an exception).
+* **`fip` and `fop`.** They are stored only when something could look: before a handler call, in a slow path, and at the block's exit. The value is always that of the last x87 instruction executed, as before. `fdp` depends on a run-time address and is still stored each time.
+
+`b32_jitdiff` now also generates x87 code (loads, stores, arithmetic, `fxch`, `fcomi`, `fcmov`, `fnstsw ax`, and loads that fault) and compares the whole FXSAVE state, which includes `fip`, `fop` and `fdp`. 300,000 programs pass. It found one difference that was the interpreter's: `fld st(i)` from an empty register onto a full stack reported a stack overflow (C1 set) where the hardware reports the underflow alone. The interpreter now matches the hardware.
+
+Same machine and method as part 5 (best of five, one core, 100 frames):
+
+| Workload | Native (64-bit) | 32-bit native | Before | Now | vs 64-bit | vs 32-bit |
+|---|---:|---:|---:|---:|---:|---:|
+| Game frame, 16 entities, x87 | 0.105 ms | 0.315 ms | 0.97 ms | 0.81 ms | 7.7x | **2.6x** |
+| Game frame, 64 entities, x87 | 0.825 ms | 2.07 ms | 7.77 ms | 6.31 ms | 7.6x | **3.1x** |
+| Game frame, 256 entities, x87 | 10.1 ms | 21.0 ms | 89.3 ms | 70.0 ms | 6.9x | **3.3x** |
+| Game frame, 256 entities, SSE | 10.1 ms | 12.4 ms | 80.6 ms | 75.0 ms | 7.4x | **6.0x** |
+
+Integer code, Lua and zlib are unchanged. What is left in the x87 loop, per iteration of about 25 guest instructions: six page checks of seven host instructions each, three block entries with an instruction-count check, the lazy-flag stores of each `cmp` that ends a block, and a `pushf` after `fcomi`.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
@@ -195,7 +236,7 @@ No AVX-specific code was added. bridge32 already hands bulk work to the host's C
    * **SSE inline: done** (see above).
    * **x87 inline: done** (see above).
    * **Calls into the C runtime, `mul`/`div`, transcendentals: done** (see above).
-   * **Less overhead per instruction.** Keep guest `xmm` registers in host `xmm` registers, skip lazy-flag stores that a later instruction overwrites, check the instruction count only on backward jumps and dynamic exits, continue a block across the not-taken side of a conditional jump, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
+   * **Less overhead per instruction.** Lazy-flag stores that a later instruction overwrites, x87 and MXCSR state checks once per block, and deferred `fip`/`fop` stores: **done** (see above). Next: one page check for several accesses off the same base register, keep guest `xmm` registers in host `xmm` registers, check the instruction count only on backward jumps and dynamic exits, continue a block across the not-taken side of a conditional jump, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
    * **Benchmark against the same 32-bit code natively** in CI, so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
    * An ARM64 backend would come later.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.

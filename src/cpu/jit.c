@@ -93,11 +93,16 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 #define MAXL 1024
 #define MAXF 2048
 #define MAXS 512
+#define MAXI 72          /* records per block: B32_BLOCK_MAX and the goto */
+enum { EV_W = 1, EV_O = 2 };
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
 enum { ST_SLOW, ST_SLOW_EXIT, ST_XCHK, ST_STOP, ST_MX, ST_X87 };
-typedef struct { int type, lab, back, i, remat, areg, nbytes, slow; } stub;
+/* ST_SLOW: x87 / mx say the host's x87 / MXCSR must hold the guest's
+ * again after the handler; fpend is the record whose fip and fop are not
+ * yet in the b32_cpu, or -1. */
+typedef struct { int type, lab, back, i, remat, areg, nbytes, slow, x87, mx, fpend; } stub;
 
 typedef struct jc {
     b32_cpu *c;
@@ -112,6 +117,18 @@ typedef struct jc {
     int term;             /* it ends the block */
     int slow;             /* its slow-path stub, or -1 */
     int nlab, nfix, nstub;
+    /* Known at this point in the block: the host's x87 holds the guest's
+     * (x87k) and the host's MXCSR the guest's (mxk). fpend is the last x87
+     * record whose fip and fop are not yet stored, or -1. */
+    int x87k, mxk, fpend;
+    /* Dead lazy-flag stores. The first pass records, per record, whether
+     * it stores the lazy flags (EV_W) or may look at them in memory
+     * (EV_O: a handler call, a slow path, rebuilding the host flags, the
+     * block's exit) and in which order; the second pass leaves out the
+     * stores of a record whose flags the next record to touch them
+     * overwrites before anything can look. */
+    int pass;
+    uint8_t ev_first[MAXI], ev_last[MAXI], dead[MAXI];
     int lab[MAXL];
     struct { int at, lab; } fix[MAXF];
     stub st[MAXS];
@@ -434,9 +451,20 @@ static void emit_mat(jc *j, unsigned op)
     }
 }
 
+static void ev(jc *j, int e)
+{
+    if (j->pass == 1 && j->cur >= 0 && j->cur < MAXI) {
+        if (!j->ev_first[j->cur]) j->ev_first[j->cur] = (uint8_t)e;
+        j->ev_last[j->cur] = (uint8_t)e;
+    }
+}
+/* this record's lazy-flag stores are dead */
+static int elide(const jc *j) { return j->pass == 2 && j->cur >= 0 && j->cur < MAXI && j->dead[j->cur]; }
+
 static void need_flags(jc *j, int cf, int rest)
 {
     if ((!cf || j->hf_cf) && (!rest || j->hf_rest)) return;
+    ev(j, EV_O);
     if (j->sk >= 0) emit_mat(j, (unsigned)j->sk);
     else call_cont(j, j->J->mat_dyn);
     j->hf_cf = j->hf_rest = 1;
@@ -451,15 +479,19 @@ static void need_cc(jc *j, unsigned cc)
  * flags are then the guest's. */
 static void cc_store(jc *j, unsigned k, int r)
 {
+    ev(j, EV_W);
+    j->hf_cf = j->hf_rest = 1;
+    if (elide(j)) { j->sk = -1; return; }
     mov_mr(j, 4, CPU(OFF(cc_res)), r);
     mov_mi(j, 4, CPU(OFF(cc_op)), k);
-    j->hf_cf = j->hf_rest = 1;
     j->sk = (int)k;
 }
 /* cc_res = the host's EFLAGS, cc_op = HOST (after a native shift or
  * multiply whose flags have no lazy form). Uses rcx. */
 static void cc_store_host(jc *j)
 {
+    ev(j, EV_W);
+    if (elide(j)) { j->hf_cf = j->hf_rest = 1; j->sk = -1; return; }
     eb(j, 0x9C);         /* pushfq  */
     eb(j, 0x59);         /* pop rcx */
     mov_mr(j, 4, CPU(OFF(cc_res)), RCX);
@@ -479,9 +511,11 @@ static void save_cf(jc *j)
 
 static int slow_label(jc *j)
 {
+    ev(j, EV_O);
     if (j->slow < 0) {
         stub *s = stub_new(j, j->term ? ST_SLOW_EXIT : ST_SLOW);
         s->i = j->cur;
+        s->fpend = j->fpend;
         if (!j->term) s->back = lab_new(j);
         j->slow = (int)(s - j->st);
     }
@@ -592,7 +626,7 @@ static void emit_alu(jc *j, unsigned aop, unsigned sz, opd d, opd s)
     if (aop == 2 || aop == 3) { need_flags(j, 1, 0); save_cf(j); }
     if (sz == 2 && d.k == K_REG && s.k != K_MEM && aop != 7) {
         int h = G[d.r];
-        if (arith) {
+        if (arith && !elide(j)) {
             mov_mr(j, 4, CPU(OFF(cc_a)), h);
             if (s.k == K_REG) mov_mr(j, 4, CPU(OFF(cc_b)), G[s.r]);
             else mov_mi(j, 4, CPU(OFF(cc_b)), iv);
@@ -604,7 +638,7 @@ static void emit_alu(jc *j, unsigned aop, unsigned sz, opd d, opd s)
     }
     ld_opd(j, RAX, d, sz);
     if (s.k != K_IMM) ld_opd(j, RCX, s, sz);
-    if (arith) {
+    if (arith && !elide(j)) {
         mov_mr(j, 4, CPU(OFF(cc_a)), RAX);
         if (s.k == K_IMM) mov_mi(j, 4, CPU(OFF(cc_b)), iv);
         else mov_mr(j, 4, CPU(OFF(cc_b)), RCX);
@@ -628,6 +662,7 @@ static void emit_incdec(jc *j, int dec, unsigned sz, opd d)
 {
     int osz = SZB(sz), cf_ok;
     unsigned prev = j->sk >= 0 ? (unsigned)j->sk & ~3u : 0;
+    ev(j, EV_O);   /* keeps CF from the lazy state */
     if (j->sk >= 0 && (prev == B32_CC_INC || prev == B32_CC_DEC)) {
         cf_ok = j->hf_cf;                       /* cc_cf already holds CF */
     } else if (j->sk >= 0 && prev == B32_CC_LOGIC) {
@@ -659,8 +694,10 @@ static void emit_negnot(jc *j, int neg, unsigned sz, opd d)
     if (!neg && sz == 2 && d.k == K_REG) { unary_r(j, 4, 2, G[d.r]); return; }
     ld_opd(j, RAX, d, sz);
     if (neg) {
-        mov_mi(j, 4, CPU(OFF(cc_a)), 0);
-        mov_mr(j, 4, CPU(OFF(cc_b)), RAX);
+        if (!elide(j)) {
+            mov_mi(j, 4, CPU(OFF(cc_a)), 0);
+            mov_mr(j, 4, CPU(OFF(cc_b)), RAX);
+        }
         unary_r(j, osz, 3, RAX);
         cc_store(j, B32_CC_SUB | sz, RAX);
     } else {
@@ -789,7 +826,10 @@ static void movups_st(jc *j, mop m, int x) { sse(j, 0, 0x11, x, -1, &m, 0); }
  * (otherwise the handler must produce the exact fault). */
 static void need_mx(jc *j)
 {
-    stub *s = stub_new(j, ST_MX);
+    stub *s;
+    if (j->mxk) return;
+    j->mxk = 1;
+    s = stub_new(j, ST_MX);
     s->slow = slow_label(j);
     s->back = lab_new(j);
     alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
@@ -941,13 +981,31 @@ static int emit_sse(jc *j, const b32_insn *in)
 
 #define O_FPU(f) (OFF(fpu) + (int32_t)offsetof(struct b32_fpu, f))
 
+/* Stores fip and fop of record i, as the interpreter's begin() does.
+ * Translated code leaves that to the last x87 record before anything can
+ * look: a handler, a slow path or the block's exit. */
+static void store_fip(jc *j, int i)
+{
+    const b32_insn *in = &j->b->insn[i];
+    mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
+    mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
+}
+static void flush_fip(jc *j)
+{
+    if (j->fpend >= 0) store_fip(j, j->fpend);
+    j->fpend = -1;
+}
+
 /* x87 instructions run inline only while the host's x87 holds the guest's
  * state, which x87_load arranges when the guest masks every exception. It
  * goes back to the b32_cpu before any handler runs and when host code
  * exits. */
 static void need_x87(jc *j)
 {
-    stub *s = stub_new(j, ST_X87);
+    stub *s;
+    if (j->x87k) return;
+    j->x87k = 1;
+    s = stub_new(j, ST_X87);
     s->slow = slow_label(j);
     s->back = lab_new(j);
     alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
@@ -973,8 +1031,7 @@ static int emit_x87(jc *j, const b32_insn *in)
     }
     if (in->opcode == 0x9B) return 1;      /* fwait: nothing can be pending */
     if (!(k & B32_X87J_CTRL)) {
-        mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
-        mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
+        j->fpend = j->cur;                 /* fip and fop: see flush_fip */
         if (in->mem) {
             uint32_t base = j->c->seg_base[in->seg];
             if (base) { lea(j, 4, RAX, M(RDX, -(int32_t)base)); mov_mr(j, 4, CPU(O_FPU(fdp)), RAX); }
@@ -1339,6 +1396,8 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
 static void emit_term(jc *j, const b32_insn *in)
 {
     uint32_t next = in->addr + in->len;
+    ev(j, EV_O);
+    flush_fip(j);
     if ((uint32_t)j->cur >= j->b->real) { exit_static(j, in->imm); return; }
     if (in->fn == T->jmp) { exit_static(j, in->imm); return; }
     if (in->fn == T->hle) { emit_leaf_hle(j, in); return; }
@@ -1422,6 +1481,7 @@ static void emit_term(jc *j, const b32_insn *in)
 
 static void call_handler(jc *j, int i)
 {
+    ev(j, EV_O);
     mov_ri64(j, RAX, (uint64_t)(uintptr_t)&j->b->insn[i]);
     mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
     call_cont(j, j->J->call_fn);
@@ -1435,11 +1495,36 @@ static void emit_stubs(jc *j)
         lab_bind(j, s->lab);
         switch (s->type) {
         case ST_SLOW:
+            if (s->fpend >= 0) store_fip(j, s->fpend);
             call_handler(j, s->i);
+            if (s->x87 || s->mx) {
+                /* the handler took the guest's x87 / MXCSR back, and the
+                 * rest of the block expects them on the host; when they
+                 * can't go there, leave after this record */
+                int bail = lab_new(j);
+                if (s->x87) {
+                    call_cont(j, j->J->x87_load);
+                    alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
+                    jcc_l(j, 4, bail);
+                }
+                if (s->mx) {
+                    call_cont(j, j->J->mx_load);
+                    alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
+                    jcc_l(j, 4, bail);
+                }
+                if (s->remat) call_cont(j, j->J->mat_dyn);
+                jmp_l(j, s->back);
+                lab_bind(j, bail);
+                alu_mi(j, 8, 0, CPU(O_ICOUNT), (uint32_t)s->i + 1);
+                mov_ri(j, RAX, j->b->insn[s->i].addr + j->b->insn[s->i].len);
+                jmp_a(j, j->J->exit_eip);
+                break;
+            }
             if (s->remat) call_cont(j, j->J->mat_dyn);
             jmp_l(j, s->back);
             break;
         case ST_SLOW_EXIT:
+            if (s->fpend >= 0) store_fip(j, s->fpend);
             call_handler(j, s->i);
             mov_rm(j, 4, RAX, CPU(OFF(eip)));
             exit_dyn(j);
@@ -1471,27 +1556,21 @@ static void emit_stubs(jc *j)
     }
 }
 
-int b32_jit_compile(b32_cpu *c, b32_block *b)
+/* One pass over the block's records (see jc.pass). */
+static void emit_body(jc *j, uint32_t jn)
 {
-    struct b32_jit *J = c->jit;
-    jc *j;
-    uint32_t i, n = b->n, jn = n;
-    int k;
+    b32_block *b = j->b;
+    uint32_t i, n = b->n;
     stub *stop;
-
-    b->jit_tried = 1;
-    if (!J) return 0;
-    if (b->real == n && !term_inline(c, b, &b->insn[n - 1])) jn = n - 1;
-    if (jn == 0) return 0;
-
-    j = J->scratch;
-    j->c = c; j->J = J; j->b = b;
-    j->start = j->p = J->mem + J->used;
-    j->end = J->mem + ARENA_SIZE;
+    j->start = j->p = j->J->mem + j->J->used;
+    j->end = j->J->mem + ARENA_SIZE;
     j->full = j->toomany = 0;
     j->hf_cf = j->hf_rest = 0;
     j->sk = -1;
     j->nlab = j->nfix = j->nstub = 0;
+    j->cur = -1;
+    j->x87k = j->mxk = 0;
+    j->fpend = -1;
 
     /* stop here when the run loop wants control back */
     stop = stub_new(j, ST_STOP);
@@ -1507,23 +1586,62 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         if (j->term) {
             emit_term(j, in);
         } else if (!emit_insn(j, in)) {
+            flush_fip(j);
             call_handler(j, (int)i);
             clobber(j);
             j->sk = -1;
+            j->x87k = j->mxk = 0;          /* call_fn took them back */
         }
         if (j->slow >= 0 && !j->term) {
             stub *s = &j->st[j->slow];
             lab_bind(j, s->back);
             s->remat = j->hf_cf || j->hf_rest;
+            s->x87 = j->x87k;
+            s->mx = j->mxk;
         }
     }
+    j->cur = -1;
     if (jn < n) {
+        flush_fip(j);
         /* the run loop executes the last record */
         alu_mi(j, 8, 0, CPU(O_ICOUNT), jn);
         mov_mi(j, 4, CPU(OFF(eip)), b->eip);
         mov_ri64(j, RAX, (uint64_t)(uintptr_t)&b->insn[jn]);
-        jmp_a(j, J->exit);
+        jmp_a(j, j->J->exit);
     }
+}
+
+int b32_jit_compile(b32_cpu *c, b32_block *b)
+{
+    struct b32_jit *J = c->jit;
+    jc *j;
+    uint32_t i, n = b->n, jn = n;
+    int k;
+
+    b->jit_tried = 1;
+    if (!J) return 0;
+    if (b->real == n && !term_inline(c, b, &b->insn[n - 1])) jn = n - 1;
+    if (jn == 0) return 0;
+
+    j = J->scratch;
+    j->c = c; j->J = J; j->b = b;
+    memset(j->ev_first, 0, sizeof j->ev_first);
+    memset(j->ev_last, 0, sizeof j->ev_last);
+    memset(j->dead, 0, sizeof j->dead);
+    for (j->pass = 1; j->pass <= 2; j->pass++) {
+        emit_body(j, jn);
+        if (j->pass == 1) {
+            /* a record's stores are dead when the next record that
+             * touches the lazy flags starts by overwriting them */
+            for (i = 0; i < jn && i < MAXI; i++) {
+                uint32_t k2;
+                if (j->ev_last[i] != EV_W) continue;
+                for (k2 = i + 1; k2 < jn && k2 < MAXI && !j->ev_first[k2]; k2++) {}
+                j->dead[i] = k2 < jn && k2 < MAXI && j->ev_first[k2] == EV_W;
+            }
+        }
+    }
+    j->cur = -1;
     emit_stubs(j);
     if (j->full) return -1;
     if (j->toomany) return 0;

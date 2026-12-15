@@ -30,7 +30,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | planned | | Guests are single-threaded. |
-| Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly: integer code and zlib run about 3x slower than a native 64-bit build, Lua about 8x, and x87 and SSE game-style frames about 9x, against 20x to 310x for the interpreter before any performance work. Against the same 32-bit code run natively, the game frames are 3x to 7x slower, depending on the entity count. Other hosts interpret, with a software float core. The target is at most 2x; see [Performance](#performance) for the history step by step and [PERFORMANCE.md](PERFORMANCE.md) for the benchmark, the profile and the next steps. |
+| Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against a native 64-bit build, integer code runs about 2x slower, zlib about 3x, Lua about 7x, and x87 and SSE game-style frames about 7x to 9x; the interpreter, before any performance work, ran these 20x to 310x slower. Against the same 32-bit code run natively, the x87 game frames are about 3x slower and the SSE ones 4x to 6x. Other hosts interpret, with a software float core. The target is at most 2x; see [Performance](#performance) for the history step by step and [PERFORMANCE.md](PERFORMANCE.md) for the benchmark, the profile and the next steps. |
 | Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Other 64-bit hosts are untested. |
 
 ## Why bridge32: other projects and the gap
@@ -76,10 +76,12 @@ The table walks from the state before any performance work to today. Every row a
 | JIT, SSE inline ([#15](https://github.com/isnotnullable/bridge32/pull/15)) | 7.2x (62 ms) | 12.1x (330 ms) | 95x (78 µs) | 8.7x (7.2 µs) |
 | JIT, x87 inline, plus `inc`/`dec` and `mov` immediate ([#16](https://github.com/isnotnullable/bridge32/pull/16)) | 3.1x (26 ms) | 8.3x (230 ms) | 12.5x (10.2 µs) | 12.1x (10.0 µs) |
 | Direct C runtime calls, `mul`/`div` inline, x87 transcendentals on the host ([#17](https://github.com/isnotnullable/bridge32/pull/17)) | 3.1x (26 ms) | 7.6x (208 ms) | 9.1x (7.4 µs) | 9.2x (7.6 µs) |
-| **Current `main`** (the same commit as #17, `6537904`) | **3.1x** | **7.6x** | **9.1x** | **9.2x** |
+| Lazy-flag stores left out when the next instruction overwrites them ([#18](https://github.com/isnotnullable/bridge32/pull/18)) | 1.9x (16 ms) | 7.4x (199 ms) | 9.3x (7.6 µs) | 9.1x (7.5 µs) |
+| x87 and MXCSR state checked once per block, `fip`/`fop` stores deferred ([#19](https://github.com/isnotnullable/bridge32/pull/19)) | 1.9x (16 ms) | 7.2x (194 ms) | 7.9x (6.5 µs) | 9.0x (7.4 µs) |
+| **Current `main`** (the same commit as #19, `bb916ad`) | **1.9x** | **7.2x** | **7.9x** | **9.0x** |
 | Target | 2x | 2x | 2x | 2x |
 
-<!-- Later performance pull requests (less overhead per instruction, and what follows) each add a row above "Current main", measured with tools/perf_history.py on the machine described below, and update the "Current main" row. If the machine changes, measure every row again. -->
+<!-- Later performance pull requests each add a row above "Current main", measured with tools/perf_history.py on the machine described below, and update the "Current main" row. If the machine changes, measure every row again. -->
 
 What the columns are:
 
@@ -89,9 +91,9 @@ What the columns are:
 
 Three things the table does not show on its own:
 
-* **The x87 frame is slow before any emulation.** The 64-bit reference build uses SSE registers and the compiler vectorises it. The guest's 32-bit code, run natively on the same machine, takes 2.5 µs per x87 frame and 2.1 µs per SSE frame, which is 3.1x and 2.6x the 64-bit build. Against that 32-bit code, bridge32 is at 2.9x on the x87 frame and 3.6x on the SSE frame. Integer code runs at the same speed in both native builds (8.6 ms), so 3.1x is bridge32's own cost there.
+* **The x87 frame is slow before any emulation.** The 64-bit reference build uses SSE registers and the compiler vectorises it. The guest's 32-bit code, run natively on the same machine, takes 2.5 µs per x87 frame and 2.1 µs per SSE frame, which is 3.1x and 2.6x the 64-bit build. Against that 32-bit code, bridge32 is at 2.6x on the x87 frame and 3.5x on the SSE frame. Integer code runs at the same speed in both native builds (8.6 ms), so 1.9x is bridge32's own cost there.
 * **The SSE frame got slower in #16** (7.2 µs to 10.0 µs) and #17 took most of that back. The frame calls `atan2` and `asin`, which are x87 code in the guest's C runtime, so the SSE frame also depends on how x87 code is handled. The cause of the step in #16 was not investigated here.
-* **zlib**, the other real-world library in the benchmark, went from 21x to 3.1x compressing and from 23x to 3.2x decompressing. It makes almost no C runtime calls, so it follows the integer column.
+* **zlib**, the other real-world library in the benchmark, went from 21x to 3.0x compressing and from 23x to 3.1x decompressing. Nearly all of that came with the JIT's integer core in #14 (3.2x and 3.6x); unlike the integer kernel, it did not gain from #16 or #18.
 
 Per-step detail, the profile, larger entity counts and the plan for the remaining steps are in [PERFORMANCE.md](PERFORMANCE.md).
 
@@ -99,7 +101,7 @@ Per-step detail, the profile, larger entity counts and the plan for the remainin
 
 * **Machine:** a cloud VM with 4 vCPUs of an Intel Xeon at 2.3 GHz (family 6, model 173), Linux 6.18, GCC 13.3. It is a shared host, but the runs were steady: the seven timings of each figure in the table lie within 5% of their median, apart from one outlier in one run.
 * **Builds:** the library and benchmark with GCC in CMake's Release mode. The guest DLLs (`bench.dll`, zlib 1.3.1, Lua 5.4.7) were built once by MinGW GCC 13 (`-O2 -march=pentium3` for `bench.dll`) and used for every row, so every row runs the same guest code. The benchmark's kernels have not changed since they were added.
-* **Runs:** `b32_bench` pinned to one core. It reports the best of three runs for each figure, and the table gives the median of seven such reports, with the commits interleaved.
+* **Runs:** `b32_bench` pinned to one core. It reports the best of three runs for each figure, and the table gives the median of seven such reports, with the commits interleaved. #18 and #19 merged while the first six rows were being measured. They were timed in a second pass right afterwards, together with the baseline, #16 and #17 again, and those three came out within 2% of the first pass.
 * **Baseline:** `ec0476b` is the commit that added the benchmark. Its library sources are those of the commit before it, which is the state before any performance work.
 * **Windows:** not measured here. MSVC builds of the host and the guest will give somewhat different figures.
 
@@ -121,7 +123,7 @@ python3 tools/perf_history.py --cpu 2 \
     --bench-dll build-bench/bench.dll \
     --zlib-dll build-zlib32/libzlib.dll --zlib-source zlib-native-src \
     --lua-dll build-lua32/lua54.dll --lua-source lua-src \
-    ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904
+    ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904 41af043 bb916ad
 ```
 
 The script prints one table row per commit, with every workload `b32_bench` has. The 32-bit native figures come from `tests/bench/native32.c`; the commands to build it are at the top of that file. For a single run of the current tree, and for Windows, see [PERFORMANCE.md](PERFORMANCE.md).
@@ -141,6 +143,8 @@ On Linux or macOS, leave out `-A x64` and `--config` / `-C`.
 ## Testing against real hardware
 
 `tests/insn` holds a differential test harness. `b32_refgen` is a 32-bit program that generates random single-instruction cases and runs each one on the real CPU. It sets the trap flag right in front of the instruction and records the full register, flag and memory state the trap handler sees, and for x87 and SSE cases the whole `fxsave` image as well. `b32_insntest` replays the recorded cases through the emulator and compares the results. Flags and x87 condition codes that the Intel and AMD manuals leave undefined are excluded case by case, and the transcendental x87 results are compared to about 50 bits.
+
+Those cases check each instruction on its own. `tests/jitdiff` checks what the JIT does across instructions. `b32_jitdiff` generates random programs of up to 40 instructions, with conditional jumps, flag reads, memory accesses, x87 code and loads that fault mid-block. It runs each program through the interpreter and through the JIT, and the two must end in the same state: exit, registers, flags, memory and the FXSAVE image. `-x HEX` reruns one program from a failure report.
 
 ```powershell
 # 32-bit reference generator (runs on any x64 Windows)
