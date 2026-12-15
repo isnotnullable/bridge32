@@ -1329,6 +1329,74 @@ void b32_x87_select(b32_insn *in, unsigned opcode, unsigned m)
     }
 }
 
+/* ---- the JIT's view (jit.c) ---------------------------------------------------- */
+
+/* How translated code may run an x87 record on the host's own x87 unit,
+ * which it does only while the guest masks every exception: the hardware
+ * then produces the same results, status word and stack faults as the
+ * handlers here. 0: leave it to the handler. Otherwise B32_X87J_* bits,
+ * with the memory operand's size in bits 8..15. Transcendentals, BCD,
+ * fprem/fscale/fxtract, fisttp (SSE3), finit and the environment
+ * instructions stay with the handlers. */
+unsigned b32_x87_jit_class(const b32_insn *in)
+{
+    static const uint8_t amem[4] = { 4, 4, 8, 2 };          /* by MF32 MI32 MF64 MI16 */
+    static const uint8_t ld[6] = { 4, 8, 10, 2, 4, 8 };
+    b32_handler f = in->fn;
+    if (f == b32_h_fwait) return B32_X87J_CTRL;
+    if (f == x_arith_mem) return B32_X87J_RD | (unsigned)amem[in->imm & 3] << 8;
+    if (f == x_fld_mem) return in->imm < 6 ? B32_X87J_RD | (unsigned)ld[in->imm] << 8 : 0;
+    if (f == x_fst_mem) return B32_X87J_WR | (unsigned)ld[in->imm] << 8;
+    if (f == x_fist) return (in->op & 2) ? 0 : B32_X87J_WR | (in->imm / 8) << 8;
+    if (f == x_arith_reg || f == x_fcom_misc || f == x_fld_st || f == x_fst_st || f == x_fxch ||
+        f == x_fldconst || f == x_ffree || f == x_incdec || f == x_fnop)
+        return B32_X87J_OK;
+    if (f == x_unary) return in->op <= U_RNDINT ? B32_X87J_OK : 0;
+    if (f == x_fcmov) return B32_X87J_FCMOV;
+    if (f == x_fcomi) return B32_X87J_FCOMI;
+    if (f == x_fnclex) return B32_X87J_CTRL;
+    if (f == x_fldcw) return B32_X87J_CTRL | B32_X87J_FLDCW | B32_X87J_RD | 2u << 8;
+    if (f == x_fnstcw || f == x_fnstsw) return B32_X87J_CTRL | B32_X87J_WR | 2u << 8;
+    if (f == x_fnstsw_ax) return B32_X87J_CTRL | B32_X87J_SWAX;
+    return 0;
+}
+
+/* The 108-byte fnsave/frstor image (32-bit protected-mode layout: control,
+ * status and tag words, instruction and operand pointers, then st(0) to
+ * st(7) in stack order). Returns 0, building nothing, when the host must
+ * not run this state: an exception unmasked or one pending. */
+int b32_x87_to_image(b32_cpu *c, uint8_t img[108])
+{
+    unsigned i;
+    if ((FPU->cw & SW_EXC) != SW_EXC || (FPU->sw & SW_ES)) return 0;
+    memset(img, 0, 28);
+    put32(img, 0xFFFF0000u | FPU->cw);
+    put32(img + 4, 0xFFFF0000u | full_sw(c));
+    put32(img + 8, 0xFFFF0000u | full_tw(c));
+    for (i = 0; i < 8; i++) {
+        b32_f80 v = st(c, i);
+        put64(img + 28 + 10 * i, v.m);
+        put16(img + 36 + 10 * i, v.se);
+    }
+    return 1;
+}
+
+/* Reads back what fnsave stored. fip, fop and fdp are not taken: the host's
+ * are host addresses, and translated code keeps the guest's up to date. */
+void b32_x87_from_image(b32_cpu *c, const uint8_t img[108])
+{
+    unsigned i;
+    FPU->cw = (uint16_t)get16(img);
+    set_sw(c, (uint16_t)get16(img + 4));
+    set_tw(c, (uint16_t)get16(img + 8));
+    for (i = 0; i < 8; i++) {
+        b32_f80 v;
+        v.m = get64(img + 28 + 10 * i);
+        v.se = (uint16_t)get16(img + 36 + 10 * i);
+        FPU->st[phys(c, i)] = v;
+    }
+}
+
 /* ---- host access to the register stack (HLE returns, the call bridge) ---- */
 
 int b32_fpu_push80(b32_cpu *c, b32_f80 v) { return push(c, v); }
