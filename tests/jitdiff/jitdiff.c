@@ -13,11 +13,13 @@
  * how a fault in the middle of a block sees the state before it) needs
  * sequences. Each program is up to 40 instructions from a set whose
  * results are fully defined, with conditional jumps, flag reads (adc, sbb,
- * setcc, cmovcc, pushf), memory reads and writes, and sometimes a load from
- * an unmapped page that faults. The comparison covers the exit, eip,
- * registers, eflags (AF aside: shifts leave it undefined and Intel and AMD
- * hosts set it differently, so pushf results are masked in the register and
- * on the stack), the data area and the stack.
+ * setcc, cmovcc, pushf), memory reads and writes, x87 code (which checks
+ * the x87 state the JIT keeps on the host and the fip/fop stores it
+ * defers) and sometimes a load from an unmapped page that faults. The
+ * comparison covers the exit, eip, registers, eflags (AF aside: shifts
+ * leave it undefined and Intel and AMD hosts set it differently, so pushf
+ * results are masked in the register and on the stack), the data area, the
+ * stack and the FXSAVE image.
  */
 #include "bridge32/bridge32.h"
 
