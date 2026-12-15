@@ -172,9 +172,9 @@ jobs:
         run: ./build/tests/b32_bench build-bench/bench.dll --zlib build-zlib32/libzlib.dll --lua build-lua32/lua54.dll
       - name: The second baseline, the kernels as native 32-bit code
         run: |
-          CC=gcc CFLAGS=-m32 cmake -S tests/bench/native32 -B build-bench32 -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-bench32
-          ./build-bench32/b32_bench32
+          CC=gcc CFLAGS=-m32 cmake -S tests/bench/native32 -B build-native32 -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native32
+          ./build-native32/b32_bench_native32
 
   realworld-windows:
     name: Real-world DLLs (MSVC, static CRT, exceptions)
@@ -200,6 +200,14 @@ jobs:
         run: |
           cmake -S tests/bench/dll -B build-bench -A Win32
           cmake --build build-bench --config Release
+      - name: TEMPORARY dump the MSVC-built DLLs for profiling
+        shell: pwsh
+        run: |
+          foreach ($f in "build-bench/Release/bench.dll", "build-lua32/Release/lua54.dll") {
+            Write-Host "BEGIN-B64 $f"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($f), 'InsertLineBreaks')
+            Write-Host "END-B64 $f"
+          }
       - name: Build the exception test DLL (SEH and C++, static CRT)
         run: |
           cmake -S tests/realworld/eh -B build-eh -A Win32
