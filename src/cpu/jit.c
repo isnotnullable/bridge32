@@ -190,10 +190,12 @@ struct b32_jit {
     trap_ent *trap;       /* by pc, ascending */
     size_t ntrap, captrap;
     /* eip -> host code, direct mapped by the low bits of eip: TAB_SIZE
-     * 32-bit ~eip, then TAB_SIZE code addresses. In the arena, so that
-     * host code reaches it rip-relative. */
+     * 32-bit ~eip, then TAB_SIZE code addresses; then a second table of
+     * the same layout, indexed by tab2_slot, for blocks whose slot in the
+     * first is taken. In the arena, so that host code reaches it
+     * rip-relative. */
     uint8_t *tab;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -1418,6 +1420,23 @@ static int backward(const jc *j, uint32_t target)
     return target <= j->b->insn[j->b->n - 1].addr;
 }
 
+/* The slot of the eip in eax in the second eip table, into ebp: the top
+ * 16 bits of eip * 9^5 (as bswap brings them down), which tells apart the
+ * eips that share a slot of the first table. Must match tab2_slot. */
+static void tab2_index(jc *j)
+{
+    int k;
+    lea(j, 4, RBP, MX(RAX, RAX, 3, 0));
+    for (k = 0; k < 4; k++) lea(j, 4, RBP, MX(RBP, RBP, 3, 0));
+    eb(j, 0x0F); eb(j, 0xC8 + RBP);                     /* bswap ebp */
+    movzx_rr(j, RBP, RBP, 2);
+}
+static size_t tab2_slot(uint32_t eip)
+{
+    uint32_t p = eip * 59049u;
+    return (p >> 24) | ((p >> 16) & 0xFFu) << 8;
+}
+
 /* lea rdx, [the eip table] */
 static void lea_tab(jc *j)
 {
@@ -1472,7 +1491,7 @@ static void exit_dyn(jc *j, uint32_t n)
     mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));              /* ~eip of the entry */
     lea(j, 4, RCX, MX(RCX, RAX, 0, 1));                 /* eax - its eip   */
     eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                 /* jecxz: found    */
-    jmp_a(j, j->J->exit_eip_hf);
+    jmp_a(j, j->J->dyn2);
     jmp_m(j, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 4)));
     bind8(j, l8);
     jmp_l(j, p->lab);
@@ -1976,11 +1995,13 @@ static void count_out(jc *j)
 
 static void gen_shared(jc *j, struct b32_jit *J)
 {
-    int k, ltab, leager, lstart, lstop;
+    int k, ltab, leager, lstart, lstop, llink2, laim;
     uint8_t *mat[36];
 
     j->nlab = j->nfix = 0;
     lstart = lab_new(j);
+    llink2 = lab_new(j);
+    laim = lab_new(j);
 
     /* enter(c, code): the prolog the Windows unwind data describes */
     J->enter = j->p;
@@ -2024,6 +2045,18 @@ static void gen_shared(jc *j, struct b32_jit *J)
     alu_rr(j, 4, 6, RAX, RAX);
     jmp_a(j, J->exit);
 
+    /* dyn2: eax is the next eip, which is not in its slot of the eip
+     * table: looks in its slot of the second table, where b32_jit_run puts
+     * a block that found its first slot taken. Keeps the host flags. */
+    J->dyn2 = j->p;
+    tab2_index(j);
+    lea_tab(j);
+    mov_rm(j, 4, RCX, MX(RDX, RBP, 2, (int32_t)(TAB_SIZE * 12)));
+    lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+    eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                           /* jecxz: found */
+    jmp_a(j, J->exit_eip_hf);
+    jmp_m(j, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 16)));
+
     /* link: eax is the next eip, rbp the rel32 of the jump that came here
      * through its stub. Keeps the host flags. */
     J->link = j->p;
@@ -2032,14 +2065,25 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_rm(j, 4, RCX, MX(RDX, RCX, 2, 0));
     lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
     eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                           /* jecxz: found */
-    jmp_a(j, J->exit_eip_hf);
+    jmp_l(j, llink2);
     movzx_rr(j, RCX, RAX, 2);
     mov_rm(j, 8, RDX, MX(RDX, RCX, 3, (int32_t)(TAB_SIZE * 4)));
+    lab_bind(j, laim);
     unary_r(j, 8, 2, RBP);                                        /* not rbp */
     lea(j, 8, RCX, MX(RDX, RBP, 0, -3));                          /* code - (rel32 + 4) */
     unary_r(j, 8, 2, RBP);
     mov_mr(j, 4, M(RBP, 0), RCX);                                 /* aim the jump */
     jmp_r(j, RDX);
+    lab_bind(j, llink2);                                          /* the second table */
+    mov_mr(j, 8, CPU(OFF(cur)), RBP);                             /* rbp is needed */
+    tab2_index(j);
+    mov_rm(j, 4, RCX, MX(RDX, RBP, 2, (int32_t)(TAB_SIZE * 12)));
+    lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+    eb(j, 0x67); eb(j, 0xE3); eb(j, 5);
+    jmp_a(j, J->exit_eip_hf);
+    mov_rm(j, 8, RDX, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 16)));
+    mov_rm(j, 8, RBP, CPU(OFF(cur)));
+    jmp_l(j, laim);
 
     /* call_fn: rax = record, rdx = first record of its block, rbp = where
      * to continue. Runs the record's handler with the guest registers in
@@ -2323,11 +2367,44 @@ static void code_free(void *p, size_t n)
 static void tab_clear(struct b32_jit *J)
 {
     uint32_t i;
-    for (i = 0; i < TAB_SIZE; i++) {
-        uint32_t ne = ~(i ^ 1u);
-        memcpy(J->tab + 4 * (size_t)i, &ne, 4);
+    int t;
+    for (t = 0; t < 2; t++) {
+        uint8_t *tab = J->tab + (size_t)t * 12 * TAB_SIZE;
+        for (i = 0; i < TAB_SIZE; i++) {
+            /* an eip that is in neither slot i */
+            uint32_t e = i ^ 1u, ne;
+            while (tab2_slot(e) == i) e += 0x10000u;
+            ne = ~e;
+            memcpy(tab + 4 * (size_t)i, &ne, 4);
+        }
+        memset(tab + 4 * (size_t)TAB_SIZE, 0, 8 * (size_t)TAB_SIZE);
     }
-    memset(J->tab + 4 * (size_t)TAB_SIZE, 0, 8 * (size_t)TAB_SIZE);
+}
+
+static void slot_get(const uint8_t *tab, size_t i, uint32_t *eip, void **code)
+{
+    uint32_t ne;
+    memcpy(&ne, tab + 4 * i, 4);
+    memcpy(code, tab + 4 * (size_t)TAB_SIZE + 8 * i, sizeof *code);
+    *eip = ~ne;
+}
+static void slot_set(uint8_t *tab, size_t i, uint32_t eip, void *code)
+{
+    uint32_t ne = ~eip;
+    memcpy(tab + 4 * i, &ne, 4);
+    memcpy(tab + 4 * (size_t)TAB_SIZE + 8 * i, &code, sizeof code);
+}
+/* Enters a block in the eip table: in its slot of the first table, whose
+ * occupant, if another block, moves to its own slot of the second. */
+static void tab_put(struct b32_jit *J, uint32_t eip, void *code)
+{
+    uint8_t *t2 = J->tab + 12 * (size_t)TAB_SIZE;
+    size_t i = eip & (TAB_SIZE - 1);
+    uint32_t old;
+    void *oc;
+    slot_get(J->tab, i, &old, &oc);
+    if (oc && old != eip) slot_set(t2, tab2_slot(old), old, oc);
+    slot_set(J->tab, i, eip, code);
 }
 
 int b32_jit_create(b32_cpu *c)
@@ -2373,7 +2450,7 @@ int b32_jit_create(b32_cpu *c)
     }
 #endif
     J->tab = (uint8_t *)(((uintptr_t)j->p + 63) & ~(uintptr_t)63);
-    j->p = J->tab + 12 * (size_t)TAB_SIZE;
+    j->p = J->tab + 24 * (size_t)TAB_SIZE;
     gen_shared(j, J);
     J->used = J->base_used = ((size_t)(j->p - J->mem) + 15) & ~(size_t)15;
 #if defined(_WIN32)
@@ -2421,13 +2498,7 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b)
 {
     struct b32_jit *J = c->jit;
     enter_fn f = (enter_fn)(uintptr_t)J->enter;
-    if (b->eip != c->sentinel) {
-        size_t i = b->eip & (TAB_SIZE - 1);
-        uint32_t ne = ~b->eip;
-        void *code = b->jit;
-        memcpy(J->tab + 4 * i, &ne, 4);
-        memcpy(J->tab + 4 * (size_t)TAB_SIZE + 8 * i, &code, sizeof code);
-    }
+    if (b->eip != c->sentinel) tab_put(J, b->eip, b->jit);
     return f(c, b->jit);
 }
 
