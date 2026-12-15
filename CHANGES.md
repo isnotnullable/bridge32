@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### Windows: performance against the DLL files loaded natively; GCC 16 build (branch `claude/project-thread-udb7d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES |
+| 3410560 | 2026-12-15 18:57 | isnotnullable | `tests/bench/native32_dll.c`: the guest DLLs loaded natively by a 32-bit Windows process; README: Windows figures from a Threadripper 2990WX; GCC 16 `-Werror` fixes in `cpu.c` and `tests/insn/spec.c` |
+
 ### PR #22: Docs: corrections from the survey of existing translators (branch `claude/project-thread-0kk9wt`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Merge main (PR #23, PR #24); the corrected paragraphs keep main's current figures |
+| ba54dbd | 2026-12-15 18:54 | isnotnullable | Merge PR #22 into main |
+| 273a11f | 2026-12-15 18:52 | isnotnullable (Fable 5.2) | Merge main (PR #23, PR #24); the corrected paragraphs keep main's current figures |
 | cdbdc45 | 2026-12-15 18:25 | isnotnullable (Fable 5.2) | README: published translator speeds as their sources give them, and why bridge32 does not run the guest natively; THIRD_PARTY: more projects on the study and no-copy lists |
 
 ### PR #24: Docs: stale information in the README and the other docs (branch `claude/project-thread-udb7d0`)
