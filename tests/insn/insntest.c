@@ -127,6 +127,22 @@ static int close_enough(const uint8_t *a, const uint8_t *b)
     return fabs(x - y) <= fabs(x) * ldexp(1.0, -50);
 }
 
+/* XMM registers as single-precision lanes, each equal or within a relative
+ * 2^-11 (rcpps and rsqrtps are approximations that differ between CPUs). */
+static int xmm_close(const uint8_t *a, const uint8_t *b)
+{
+    int i;
+    for (i = 0; i < 128; i += 4) {
+        float x, y;
+        if (memcmp(a + i, b + i, 4) == 0) continue;
+        memcpy(&x, a + i, 4);
+        memcpy(&y, b + i, 4);
+        if (x != x || y != y || isinf(x) || isinf(y)) return 0;
+        if ((x < 0) != (y < 0) || fabs((double)x - (double)y) > fabs((double)y) * ldexp(1.0, -11)) return 0;
+    }
+    return 1;
+}
+
 /* Compares the x87/SSE state. Returns 1 on match. */
 static int compare_fx(const vec *v, const uint8_t *got, int report)
 {
@@ -137,7 +153,7 @@ static int compare_fx(const vec *v, const uint8_t *got, int report)
     if (report) {
         const uint8_t *in = v->fx_in;
         unsigned itop = (le16(in + 2) >> 11) & 7;
-        printf("    fx in: fcw %04x fsw %04x tags %02x\n", le16(in), le16(in + 2), in[4]);
+        printf("    fx in: fcw %04x fsw %04x tags %02x mxcsr %04x\n", le16(in), le16(in + 2), in[4], le16(in + 24));
         for (i = 0; i < 8; i++) {
             const uint8_t *r = in + 32 + 16 * i;
             int k;
@@ -184,9 +200,22 @@ static int compare_fx(const vec *v, const uint8_t *got, int report)
             }
         }
     }
-    if (memcmp(got + 160, want + 160, 128) != 0) {
+    if (v->fpcmp & SPEC_FP_TOL_PS ? !xmm_close(got + 160, want + 160) : memcmp(got + 160, want + 160, 128) != 0) {
         ok = 0;
-        if (report) printf("    xmm registers differ\n");
+        if (report) {
+            int r, k;
+            for (r = 0; r < 8; r++) {
+                const uint8_t *w = want + 160 + 16 * r, *g = got + 160 + 16 * r, *x = v->fx_in + 160 + 16 * r;
+                if (!memcmp(w, g, 16)) continue;
+                printf("    xmm%d: in ", r);
+                for (k = 15; k >= 0; k--) printf("%02x%s", x[k], k % 4 == 0 && k ? "_" : "");
+                printf("\n          want ");
+                for (k = 15; k >= 0; k--) printf("%02x%s", w[k], k % 4 == 0 && k ? "_" : "");
+                printf("\n          got  ");
+                for (k = 15; k >= 0; k--) printf("%02x%s", g[k], k % 4 == 0 && k ? "_" : "");
+                printf("\n");
+            }
+        }
     }
     return ok;
 }
@@ -199,7 +228,7 @@ static const char *exit_fault(b32_exit e)
     case B32_EXIT_UD: return "UD";
     case B32_EXIT_GP: case B32_EXIT_PAGE_FAULT: return "GP";
     case B32_EXIT_INT: return "TRAP";
-    case B32_EXIT_FPU: return "MF";
+    case B32_EXIT_FPU: case B32_EXIT_SIMD: return "MF";
     default: return "OTHER";
     }
 }

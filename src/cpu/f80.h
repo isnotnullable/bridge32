@@ -20,7 +20,11 @@ typedef struct { uint64_t m; uint16_t se; } b32_f80;
 /* Exception flags, in x87 status word / MXCSR bit order. */
 enum {
     F80_IE = 0x01, F80_DE = 0x02, F80_ZE = 0x04, F80_OE = 0x08, F80_UE = 0x10, F80_PE = 0x20,
-    F80_C1 = 0x200   /* the result was rounded up (x87 C1) */
+    F80_C1 = 0x200,  /* the result was rounded up (x87 C1) */
+    F80_TINY = 0x400, /* the rounded result was tiny (SSE flush-to-zero) */
+    F80_WIDE_PE = 0x800 /* tiny or overflowing, and inexact at full precision
+                           with an unbounded exponent (what an unmasked SSE
+                           underflow or overflow reports as PE) */
 };
 
 /* Rounding control, as in the x87 control word and MXCSR. */
@@ -30,7 +34,12 @@ typedef struct {
     unsigned rc;     /* F80_RN .. F80_RZ                          */
     unsigned pc;     /* significand bits for + - * / sqrt: 24, 53 or 64 */
     unsigned exc;    /* flags raised (ORed in)                    */
+    unsigned fmt;    /* 0: x87 registers (pc bits, extended range);
+                        F80_FMT_SGL / F80_FMT_DBL: IEEE single or double
+                        range and precision (SSE), pc ignored */
 } f80_env;
+
+enum { F80_FMT_EXT = 0, F80_FMT_SGL = 1, F80_FMT_DBL = 2 };
 
 /* Operand classes. */
 enum { F80_ZERO, F80_NORMAL, F80_DENORMAL, F80_INF, F80_QNAN, F80_SNAN, F80_UNSUPPORTED };

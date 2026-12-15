@@ -108,6 +108,7 @@ static int emu(int op, b32_f80 a, b32_f80 b, uint16_t cw, b32_f80 *r, b32_f80 *r
     e.rc = (cw >> 10) & 3;
     e.pc = pcs[(cw >> 8) & 3];
     e.exc = 0;
+    e.fmt = 0;
     *r = a; *r2 = b;
     switch (op) {
     case OP_ADD: *r = f80_add(&e, a, b); break;

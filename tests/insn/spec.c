@@ -26,7 +26,7 @@
 enum {
     K_PLAIN, K_SHIFT, K_SHIFT_CL, K_SHLD, K_SHLD_CL, K_BTR, K_BSF, K_DIV,
     K_STR, K_PUSHF, K_POPF, K_ENTER, K_LEAVE, K_CMPX, K_CMPX8B, K_XLAT,
-    K_LOOP, K_AAM, K_FPU
+    K_LOOP, K_AAM, K_FPU, K_SIMD
 };
 
 /* K_FPU details in tmpl.sub: the memory operand type (low 4 bits), the
@@ -34,6 +34,14 @@ enum {
 enum { FM_NONE, FM_F32, FM_F64, FM_F80, FM_I16, FM_I32, FM_I64, FM_BCD };
 enum { FD_ANY = 0x00, FD_TRIG = 0x10, FD_POS = 0x20, FD_UNIT = 0x30, FD_SMALL = 0x40, FD_PREM = 0x50, FD_FULL = 0x60 };
 enum { FO_CC = 0x100, FO_NOC1 = 0x200, FO_TOL = 0x400 };
+
+/* K_SIMD details in tmpl.sub: the value domain of the registers and the
+ * memory operand, and options. */
+enum { SD_INT = 0, SD_PS = 1, SD_PD = 2 };
+enum { SO_ALIGN = 0x10,   /* a 16-byte memory operand must be aligned (sometimes isn't: #GP) */
+       SO_MMX = 0x20,     /* uses mm registers: random x87 state             */
+       SO_TOL = 0x40,     /* rcp / rsqrt: compare single lanes within 2^-11 */
+       SO_EDI = 0x80 };   /* maskmov: edi points into the data window       */
 
 typedef struct {
     char name[40];
@@ -44,7 +52,7 @@ typedef struct {
     uint32_t flags;   /* defined status flags (for K_PLAIN-like kinds) */
 } tmpl;
 
-#define MAX_T 1200
+#define MAX_T 2000
 static tmpl T[MAX_T];
 static int nT = -1;
 
@@ -80,6 +88,7 @@ static void add_wd(const char *name, const char *enc, int kind, int sub, uint32_
 }
 
 static void build_x87(void);
+static void build_simd(void);
 
 static void build(void)
 {
@@ -269,6 +278,7 @@ static void build(void)
         }
     }
     build_x87();
+    build_simd();
 }
 
 static void build_x87(void)
@@ -364,6 +374,141 @@ static void build_x87(void)
     add("fwait", "9B", 4, K_FPU, FO_CC, F_ALL);
 }
 
+static void build_simd(void)
+{
+    /* packed integer: 0F xx (MMX) and 66 0F xx (SSE2) */
+    static const struct { uint8_t op; const char *n; } pi[] = {
+        { 0x60, "punpcklbw" }, { 0x61, "punpcklwd" }, { 0x62, "punpckldq" }, { 0x63, "packsswb" },
+        { 0x64, "pcmpgtb" }, { 0x65, "pcmpgtw" }, { 0x66, "pcmpgtd" }, { 0x67, "packuswb" },
+        { 0x68, "punpckhbw" }, { 0x69, "punpckhwd" }, { 0x6A, "punpckhdq" }, { 0x6B, "packssdw" },
+        { 0x74, "pcmpeqb" }, { 0x75, "pcmpeqw" }, { 0x76, "pcmpeqd" },
+        { 0xD1, "psrlw" }, { 0xD2, "psrld" }, { 0xD3, "psrlq" }, { 0xD4, "paddq" }, { 0xD5, "pmullw" },
+        { 0xD8, "psubusb" }, { 0xD9, "psubusw" }, { 0xDA, "pminub" }, { 0xDB, "pand" },
+        { 0xDC, "paddusb" }, { 0xDD, "paddusw" }, { 0xDE, "pmaxub" }, { 0xDF, "pandn" },
+        { 0xE0, "pavgb" }, { 0xE1, "psraw" }, { 0xE2, "psrad" }, { 0xE3, "pavgw" },
+        { 0xE4, "pmulhuw" }, { 0xE5, "pmulhw" }, { 0xE8, "psubsb" }, { 0xE9, "psubsw" },
+        { 0xEA, "pminsw" }, { 0xEB, "por" }, { 0xEC, "paddsb" }, { 0xED, "paddsw" },
+        { 0xEE, "pmaxsw" }, { 0xEF, "pxor" }, { 0xF1, "psllw" }, { 0xF2, "pslld" },
+        { 0xF3, "psllq" }, { 0xF4, "pmuludq" }, { 0xF5, "pmaddwd" }, { 0xF6, "psadbw" },
+        { 0xF8, "psubb" }, { 0xF9, "psubw" }, { 0xFA, "psubd" }, { 0xFB, "psubq" },
+        { 0xFC, "paddb" }, { 0xFD, "paddw" }, { 0xFE, "paddd" },
+    };
+    /* floating point: none (ps), 66 (pd), F3 (ss), F2 (sd) */
+    static const struct { uint8_t op; const char *n; int ib; } fa[] = {
+        { 0x51, "sqrt", 0 }, { 0x58, "add", 0 }, { 0x59, "mul", 0 }, { 0x5C, "sub", 0 },
+        { 0x5D, "min", 0 }, { 0x5E, "div", 0 }, { 0x5F, "max", 0 }, { 0xC2, "cmp", 1 },
+    };
+    static const char *fx[4] = { "ps", "pd", "ss", "sd" };
+    static const char *pf[4] = { "", "66 ", "F3 ", "F2 " };
+    char n[64], e[64];
+    unsigned i, k;
+    for (i = 0; i < sizeof pi / sizeof pi[0]; i++) {
+        snprintf(n, sizeof n, "%s mm", pi[i].n); snprintf(e, sizeof e, "0F %02X /r", pi[i].op);
+        add(n, e, 1, K_SIMD, SD_INT | SO_MMX, 0);
+        snprintf(n, sizeof n, "%s xmm", pi[i].n); snprintf(e, sizeof e, "66 0F %02X /r", pi[i].op);
+        add(n, e, 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    }
+    add("punpcklqdq", "66 0F 6C /r", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    add("punpckhqdq", "66 0F 6D /r", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    for (k = 0; k < 2; k++) {
+        const char *x = k ? "xmm" : "mm", *p = k ? "66 " : "";
+        int sub = k ? SD_INT : SD_INT | SO_MMX;
+        snprintf(n, sizeof n, "psrlw %s,ib", x); snprintf(e, sizeof e, "%s0F 71 /2R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "psraw %s,ib", x); snprintf(e, sizeof e, "%s0F 71 /4R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "psllw %s,ib", x); snprintf(e, sizeof e, "%s0F 71 /6R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "psrld %s,ib", x); snprintf(e, sizeof e, "%s0F 72 /2R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "psrad %s,ib", x); snprintf(e, sizeof e, "%s0F 72 /4R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "pslld %s,ib", x); snprintf(e, sizeof e, "%s0F 72 /6R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "psrlq %s,ib", x); snprintf(e, sizeof e, "%s0F 73 /2R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "psllq %s,ib", x); snprintf(e, sizeof e, "%s0F 73 /6R ib", p); add(n, e, 1, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "pshuf%s", k ? "d" : "w"); snprintf(e, sizeof e, "%s0F 70 /r ib", p);
+        add(n, e, 1, K_SIMD, k ? SD_INT | SO_ALIGN : sub, 0);
+        snprintf(n, sizeof n, "pextrw %s", x); snprintf(e, sizeof e, "%s0F C5 /rR ib", p); add(n, e, 4, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "pinsrw %s", x); snprintf(e, sizeof e, "%s0F C4 /r ib", p); add(n, e, 4, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "pmovmskb %s", x); snprintf(e, sizeof e, "%s0F D7 /rR", p); add(n, e, 4, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "movd %s,r/m32", x); snprintf(e, sizeof e, "%s0F 6E /r", p); add(n, e, 4, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "movd r/m32,%s", x); snprintf(e, sizeof e, "%s0F 7E /r", p); add(n, e, 4, K_SIMD, sub, 0);
+        snprintf(n, sizeof n, "maskmov %s", x); snprintf(e, sizeof e, "%s0F F7 /rR", p); add(n, e, 1, K_SIMD, sub | SO_EDI, 0);
+    }
+    add("psrldq", "66 0F 73 /3R ib", 1, K_SIMD, SD_INT, 0);
+    add("pslldq", "66 0F 73 /7R ib", 1, K_SIMD, SD_INT, 0);
+    add("pshufhw", "F3 0F 70 /r ib", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    add("pshuflw", "F2 0F 70 /r ib", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    add("emms", "0F 77", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    add("movq mm,mm/m64", "0F 6F /r", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    add("movq mm/m64,mm", "0F 7F /r", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    add("movntq", "0F E7 /rM", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    add("movdqa load", "66 0F 6F /r", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    add("movdqa store", "66 0F 7F /r", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    add("movdqu load", "F3 0F 6F /r", 1, K_SIMD, SD_INT, 0);
+    add("movdqu store", "F3 0F 7F /r", 1, K_SIMD, SD_INT, 0);
+    add("movntdq", "66 0F E7 /rM", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    add("movnti", "0F C3 /rM", 4, K_SIMD, SD_INT, 0);
+    add("movq xmm,xmm/m64", "F3 0F 7E /r", 1, K_SIMD, SD_INT, 0);
+    add("movq xmm/m64,xmm", "66 0F D6 /r", 1, K_SIMD, SD_INT, 0);
+    add("movq2dq", "F3 0F D6 /rR", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    add("movdq2q", "F2 0F D6 /rR", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    for (k = 0; k < 4; k++) {
+        int dom = (k == 1 || k == 3) ? SD_PD : SD_PS, al = k < 2 ? SO_ALIGN : 0;
+        for (i = 0; i < sizeof fa / sizeof fa[0]; i++) {
+            snprintf(n, sizeof n, "%s%s", fa[i].n, fx[k]);
+            snprintf(e, sizeof e, "%s0F %02X /r%s", pf[k], fa[i].op, fa[i].ib ? " ib" : "");
+            add(n, e, 1, K_SIMD, dom | al, 0);
+        }
+        snprintf(n, sizeof n, "mov%s load", k < 2 ? (k ? "upd" : "ups") : fx[k]);
+        snprintf(e, sizeof e, "%s0F 10 /r", pf[k]); add(n, e, 1, K_SIMD, dom, 0);
+        snprintf(n, sizeof n, "mov%s store", k < 2 ? (k ? "upd" : "ups") : fx[k]);
+        snprintf(e, sizeof e, "%s0F 11 /r", pf[k]); add(n, e, 1, K_SIMD, dom, 0);
+    }
+    add("rcpps", "0F 53 /r", 1, K_SIMD, SD_PS | SO_ALIGN | SO_TOL, 0);
+    add("rcpss", "F3 0F 53 /r", 1, K_SIMD, SD_PS | SO_TOL, 0);
+    add("rsqrtps", "0F 52 /r", 1, K_SIMD, SD_PS | SO_ALIGN | SO_TOL, 0);
+    add("rsqrtss", "F3 0F 52 /r", 1, K_SIMD, SD_PS | SO_TOL, 0);
+    for (k = 0; k < 2; k++) {
+        const char *x = k ? "pd" : "ps", *p = k ? "66 " : "";
+        int dom = k ? SD_PD : SD_PS;
+        snprintf(n, sizeof n, "and%s", x); snprintf(e, sizeof e, "%s0F 54 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "andn%s", x); snprintf(e, sizeof e, "%s0F 55 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "or%s", x); snprintf(e, sizeof e, "%s0F 56 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "xor%s", x); snprintf(e, sizeof e, "%s0F 57 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "unpckl%s", x); snprintf(e, sizeof e, "%s0F 14 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "unpckh%s", x); snprintf(e, sizeof e, "%s0F 15 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "shuf%s", x); snprintf(e, sizeof e, "%s0F C6 /r ib", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "movmsk%s", x); snprintf(e, sizeof e, "%s0F 50 /rR", p); add(n, e, 4, K_SIMD, dom, 0);
+        snprintf(n, sizeof n, "movap%s load", x + 1); snprintf(e, sizeof e, "%s0F 28 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "movap%s store", x + 1); snprintf(e, sizeof e, "%s0F 29 /r", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "movntp%s", x + 1); snprintf(e, sizeof e, "%s0F 2B /rM", p); add(n, e, 1, K_SIMD, dom | SO_ALIGN, 0);
+        snprintf(n, sizeof n, "movlp%s load", x + 1); snprintf(e, sizeof e, "%s0F 12 /r%s", p, k ? "M" : ""); add(n, e, 1, K_SIMD, dom, 0);
+        snprintf(n, sizeof n, "movhp%s load", x + 1); snprintf(e, sizeof e, "%s0F 16 /r%s", p, k ? "M" : ""); add(n, e, 1, K_SIMD, dom, 0);
+        snprintf(n, sizeof n, "movlp%s store", x + 1); snprintf(e, sizeof e, "%s0F 13 /rM", p); add(n, e, 1, K_SIMD, dom, 0);
+        snprintf(n, sizeof n, "movhp%s store", x + 1); snprintf(e, sizeof e, "%s0F 17 /rM", p); add(n, e, 1, K_SIMD, dom, 0);
+        snprintf(n, sizeof n, "comis%s", k ? "d" : "s"); snprintf(e, sizeof e, "%s0F 2F /r", p); add(n, e, 1, K_SIMD, dom, F_ALL);
+        snprintf(n, sizeof n, "ucomis%s", k ? "d" : "s"); snprintf(e, sizeof e, "%s0F 2E /r", p); add(n, e, 1, K_SIMD, dom, F_ALL);
+    }
+    add("cvtpi2ps", "0F 2A /r", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    add("cvtpi2pd", "66 0F 2A /r", 1, K_SIMD, SD_INT | SO_MMX, 0);
+    add("cvtsi2ss", "F3 0F 2A /r", 4, K_SIMD, SD_INT, 0);
+    add("cvtsi2sd", "F2 0F 2A /r", 4, K_SIMD, SD_INT, 0);
+    add("cvttps2pi", "0F 2C /r", 1, K_SIMD, SD_PS | SO_MMX, 0);
+    add("cvtps2pi", "0F 2D /r", 1, K_SIMD, SD_PS | SO_MMX, 0);
+    add("cvttpd2pi", "66 0F 2C /r", 1, K_SIMD, SD_PD | SO_MMX | SO_ALIGN, 0);
+    add("cvtpd2pi", "66 0F 2D /r", 1, K_SIMD, SD_PD | SO_MMX | SO_ALIGN, 0);
+    add("cvttss2si", "F3 0F 2C /r", 4, K_SIMD, SD_PS, 0);
+    add("cvtss2si", "F3 0F 2D /r", 4, K_SIMD, SD_PS, 0);
+    add("cvttsd2si", "F2 0F 2C /r", 4, K_SIMD, SD_PD, 0);
+    add("cvtsd2si", "F2 0F 2D /r", 4, K_SIMD, SD_PD, 0);
+    add("cvtps2pd", "0F 5A /r", 1, K_SIMD, SD_PS, 0);
+    add("cvtpd2ps", "66 0F 5A /r", 1, K_SIMD, SD_PD | SO_ALIGN, 0);
+    add("cvtss2sd", "F3 0F 5A /r", 1, K_SIMD, SD_PS, 0);
+    add("cvtsd2ss", "F2 0F 5A /r", 1, K_SIMD, SD_PD, 0);
+    add("cvtdq2ps", "0F 5B /r", 1, K_SIMD, SD_INT | SO_ALIGN, 0);
+    add("cvtps2dq", "66 0F 5B /r", 1, K_SIMD, SD_PS | SO_ALIGN, 0);
+    add("cvttps2dq", "F3 0F 5B /r", 1, K_SIMD, SD_PS | SO_ALIGN, 0);
+    add("cvttpd2dq", "66 0F E6 /r", 1, K_SIMD, SD_PD | SO_ALIGN, 0);
+    add("cvtdq2pd", "F3 0F E6 /r", 1, K_SIMD, SD_INT, 0);
+    add("cvtpd2dq", "F2 0F E6 /r", 1, K_SIMD, SD_PD | SO_ALIGN, 0);
+}
+
 int spec_template_count(void) { if (nT < 0) build(); return nT; }
 const char *spec_template_name(int t) { if (nT < 0) build(); return T[t].name; }
 
@@ -454,6 +599,8 @@ static void gen_modrm(gen_t *g, int regfield, int force)
     g->modrm_rm = -1;
     {
         uint32_t target = SPEC_DATA_LO + 8 + rnd(g->rng) % 41;
+        if (g->t->kind == K_SIMD && (g->t->sub & SO_ALIGN))
+            target = SPEC_DATA_LO + 16 * (1 + rnd(g->rng) % 3) + (rnd(g->rng) % 32 == 0 ? 4 : 0);
         int form = (int)(rnd(g->rng) % 5);
         int base = -1, index = -1, scale = 0, mod = 0;
         uint32_t idxv = 0, disp;
@@ -735,6 +882,78 @@ static void make_fpu(gen_t *g, const tmpl *tp)
     if (tp->sub & FO_NOC1) c->fswmask &= (uint16_t)~0x0200u;
 }
 
+/* An IEEE value biased towards the edges: zeros, denormals, infinities,
+ * NaNs, the ends of the normal range, and integers. */
+static uint64_t sse_value(uint64_t *rng, int dbl)
+{
+    unsigned k = rnd(rng) % 100, eb = dbl ? 11 : 8, mb = dbl ? 52 : 23;
+    uint64_t r = (uint64_t)rnd(rng) << 32 | rnd(rng), emax = (1ull << eb) - 1, bias = emax >> 1;
+    uint64_t sign = (r >> 63) << (eb + mb), m = r & ((1ull << mb) - 1), ex;
+    if (k < 6) return sign;                                      /* zero */
+    if (k < 14) return sign | m;                                 /* denormal */
+    if (k < 18) return sign | emax << mb;                        /* infinity */
+    if (k < 26) return sign | emax << mb | (m ? m : 1);          /* NaN, quiet or signalling */
+    if (k < 32) ex = 1 + rnd(rng) % 3;                           /* bottom of the normal range */
+    else if (k < 38) ex = emax - 1 - rnd(rng) % 3;               /* top */
+    else if (k < 48) {                                           /* small integers and halves */
+        int32_t v = (int32_t)(rnd(rng) % 2001) - 1000;
+        double d = (rnd(rng) & 1) ? v + 0.5 : v;
+        float f = (float)d;
+        uint64_t bits = 0;
+        if (dbl) memcpy(&bits, &d, 8);
+        else { uint32_t b32; memcpy(&b32, &f, 4); bits = b32; }
+        return bits;
+    } else ex = bias + rnd(rng) % 80 - 40;
+    return sign | ex << mb | m;
+}
+
+static void sse_fill(uint64_t *rng, int dom, uint8_t *p, unsigned n)
+{
+    unsigned i;
+    for (i = 0; i < n; ) {
+        if (dom == SD_PS) { put_le(p + i, sse_value(rng, 0), 4); i += 4; }
+        else if (dom == SD_PD) { put_le(p + i, sse_value(rng, 1), 8); i += 8; }
+        else {
+            unsigned k = rnd(rng) % 8;
+            uint32_t v = k == 0 ? 0 : k == 1 ? 0xFFFFFFFFu : k == 2 ? 0x80008000u : k == 3 ? 0x7FFF7FFFu : rval(rng);
+            if (k == 4) v = rnd(rng) % 70;                       /* shift counts */
+            put_le(p + i, v, 4);
+            i += 4;
+        }
+    }
+}
+
+static void make_simd(gen_t *g, const tmpl *tp)
+{
+    spec_case *c = g->c;
+    uint64_t *rng = g->rng;
+    int dom = tp->sub & 0x0F;
+    unsigned i, mx;
+    spec_fx_default(c->fx);
+    /* MXCSR: rounding, DAZ and FTZ, usually every exception masked */
+    mx = (rnd(rng) & 0x3F) | (rnd(rng) % 4) << 13 | 0x1F80u;
+    if (rnd(rng) % 4 == 0) mx |= 0x40;
+    if (rnd(rng) % 4 == 0) mx |= 0x8000;
+    if (rnd(rng) % 8 == 0) mx &= ~((rnd(rng) & 0x3F) << 7);
+    put_le(c->fx + 24, mx, 4);
+    sse_fill(rng, dom, c->fx + 160, 128);
+    if (tp->sub & SO_MMX) {
+        unsigned top = rnd(rng) % 8;
+        put_le(c->fx + 2, (rnd(rng) & 0x4700) | top << 11, 2);
+        c->fx[4] = (uint8_t)rnd(rng);
+        for (i = 0; i < 8; i++) {
+            sse_fill(rng, dom == SD_INT ? SD_INT : SD_PS, c->fx + 32 + 16 * i, 8);
+            put_le(c->fx + 40 + 16 * i, rnd(rng) % 2 ? 0xFFFF : rnd(rng), 2);
+        }
+    }
+    sse_fill(rng, dom, c->data, SPEC_DATA_WIN);
+    if (tp->sub & SO_EDI) c->regs[7] = SPEC_DATA_LO + 8 + rnd(rng) % 40;
+    c->fp = 1;
+    c->fswmask = 0xFFFF;
+    c->flagmask = F_ALL;            /* only comiss/ucomiss change them */
+    if (tp->sub & SO_TOL) c->fpcmp = SPEC_FP_TOL_PS;
+}
+
 void spec_make(int t, uint64_t *rng, spec_case *c)
 {
     gen_t g;
@@ -873,6 +1092,9 @@ void spec_make(int t, uint64_t *rng, spec_case *c)
         break;
     case K_FPU:
         make_fpu(&g, tp);
+        break;
+    case K_SIMD:
+        make_simd(&g, tp);
         break;
     default:
         break;

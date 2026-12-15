@@ -42,6 +42,7 @@ add_library(bridge32
   src/cpu/flags.c
   src/cpu/ops_int.c
   src/cpu/ops_fpu.c
+  src/cpu/ops_simd.c
   src/cpu/f80.c
   src/loader/process.c
   src/loader/pe.c

@@ -38,7 +38,8 @@ enum { SPEC_FIX_NONE = 0, SPEC_FIX_PUSHF = 1, SPEC_FIX_REP = 2 };
 
 /* How x87/SSE results are compared (spec_case.fpcmp). */
 enum {
-    SPEC_FP_TOL = 1      /* ST0 and ST1 within a relative 2^-50 (transcendentals) */
+    SPEC_FP_TOL = 1,     /* ST0 and ST1 within a relative 2^-50 (transcendentals) */
+    SPEC_FP_TOL_PS = 2   /* XMM single lanes within a relative 2^-11 (rcp, rsqrt) */
 };
 
 typedef struct spec_case {

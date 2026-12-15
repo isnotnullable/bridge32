@@ -7,7 +7,7 @@ bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs insi
 
 The first consumer is a 64-bit Windows build of Quake 2 that needs to keep loading existing 32-bit `gamex86.dll` mods. The library itself has nothing game-specific in it: it ships a CPU core, guest memory, a PE loader, Win32/CRT import emulation and the call bridges. Code that bridges a particular game belongs in that game's own repository.
 
-> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. The x87 FPU is done too. MMX/SSE/SSE2 and the kernel32/CRT import layer are next. See [ROADMAP.md](ROADMAP.md).
+> **Status:** milestones 1 to 3 are done: the integer interpreter, guest memory, the hardware-checked test harness and the PE loader. Milestone 4 (x87, MMX, SSE and SSE2) is done too. The kernel32/CRT import layer is next. See [ROADMAP.md](ROADMAP.md).
 
 ## Feature status
 
@@ -21,8 +21,8 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Host-to-guest calls | partial | M3 | `b32_process_call`: cdecl and stdcall with 32-bit integer or pointer arguments, result in eax. No float, double, 64-bit or struct arguments or results yet (M5). |
 | PE32 DLL loading | ready | M3 | Relocations, imports, delay-load imports, exports by name, ordinal and forwarder, static TLS, DllMain, dependencies via a callback. Missing imports stop the run with their name. No unloading (`DLL_PROCESS_DETACH`). Forwarders are tested with MinGW-built DLLs only. |
 | x87 floating point | ready | M4 | Every x87 instruction, including `fsave`/`fxsave`, precision and rounding control, and exceptions (an unmasked one stops the run with `B32_EXIT_FPU` at the next x87 instruction, like `#MF`). Arithmetic is bit-exact with real CPUs; `fsin`, `fcos`, `fptan`, `fpatan`, `f2xm1`, `fyl2x` and `fyl2xp1` agree to about 50 bits. |
-| MMX | planned | M4 | |
-| SSE and SSE2 | planned | M4 | Code from modern MSVC (`/arch:SSE2`, the default for x86) needs this. |
+| MMX | ready | M4 | Shares the x87 registers as on real CPUs (`emms` included). |
+| SSE and SSE2 | ready | M4 | All of SSE and SSE2 except SSE3 and later. MXCSR rounding, DAZ, FTZ and exception flags are exact; an unmasked exception stops the run with `B32_EXIT_SIMD` (like `#XM`), and misaligned 16-byte operands with `B32_EXIT_GP`. `rcpps`/`rsqrtps` agree to about 11 bits (they are approximations that differ between CPUs). |
 | msvcrt / kernel32 imports | planned | M5 | Until then the host must provide every import itself. |
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | planned | M5 | |
 | Threads in the guest | planned | | Guests are single-threaded. |
