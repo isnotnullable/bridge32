@@ -204,7 +204,7 @@ struct b32_jit {
      * first is taken. In the arena, so that host code reaches it
      * rip-relative. */
     uint8_t *tab;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -1568,7 +1568,7 @@ static int term_inline(const b32_cpu *c, const b32_block *b, const b32_insn *in)
     if (in->fn == T->jmp_rm[2][0] || in->fn == T->jmp_rm[2][1]) return in->osz == 4 && !in->asz16;
     if (in->fn == T->call_rm[2][0] || in->fn == T->call_rm[2][1]) return flat && in->osz == 4 && !in->asz16;
     if (in->fn == T->loop) return !in->asz16;
-    if (in->fn == T->hle) return in->imm < (uint32_t)c->hle_count && c->hle[in->imm].leaf;
+    if (in->fn == T->hle) return in->imm < (uint32_t)c->hle_count;
     return 0;
 }
 
@@ -1643,7 +1643,17 @@ static void emit_term(jc *j, const b32_insn *in)
     uint32_t next = in->addr + in->len, real = j->b->real;
     int tick = term_tick(j, in);
     flush_fip(j);
-    if (in->fn == T->hle && (uint32_t)j->cur < real) { emit_leaf_hle(j, in); return; }
+    if (in->fn == T->hle && (uint32_t)j->cur < real) {
+        if (j->c->hle[in->imm].leaf) { emit_leaf_hle(j, in); return; }
+        /* Any other host function may run guest code itself, and that can
+         * throw this block away: nothing of the block runs after the
+         * call. hle_go continues at the eip the function leaves. */
+        fl_spill(j);
+        retire(j, real - 1, 0);
+        mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
+        jmp_a(j, j->J->hle_go);
+        return;
+    }
     if ((uint32_t)j->cur >= real || in->fn == T->jmp) {
         fl_need(j);
         retire(j, real, tick);
@@ -2269,6 +2279,51 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_mi(j, 4, CPU(OFF(cc_op)), B32_CC_LAHF);
     alu_rr(j, 4, 6, RAX, RAX);
     jmp_a(j, J->exit);
+
+    /* hle_go: rax is the record of a host function's trap, the last of its
+     * block, whose other instructions are counted; the flags are in the
+     * lazy state. Runs the function, then goes on at the eip it left,
+     * through the eip table. The function may have run guest code (which
+     * counts for itself, from a base of its own) and may have dropped all
+     * translated code, so nothing here goes back to the block; whatever
+     * the run loop would look at between blocks sends control to it. */
+    J->hle_go = j->p;
+    {
+        int stop = lab_new(j), l8;
+        mov_rr(j, 8, RDX, RAX);
+        call_cont(j, J->call_fn);                                 /* ZF: a stop was asked for */
+        mov_rm(j, 8, RAX, CPU(O_ICOUNT));
+        lea(j, 8, RAX, M(RAX, 1));                                /* and the trap itself */
+        mov_mr(j, 8, CPU(OFF(jit_base)), RAX);
+        O(j, 4, 0x0FB7, 2, R12, R12, NULL, 0);                    /* movzx r12d, r12w: count from here */
+        jcc_l(j, 4, stop);
+        alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
+        jcc_l(j, 5, stop);
+        alu_mi(j, 1, 7, CPU(OFF(flush_req)), 0);
+        jcc_l(j, 5, stop);
+        alu_mi(j, 1, 7, CPU(OFF(jit_off)), 0);
+        jcc_l(j, 5, stop);
+        mov_rm(j, 4, RAX, CPU(OFF(code_gen)));
+        mov_rm(j, 8, RCX, CPU(OFF(mem)));
+        alu_rm(j, 4, 7, RAX, M(RCX, (int32_t)offsetof(struct b32_mem, code_gen)));
+        jcc_l(j, 5, stop);
+        lea(j, 8, R12, M(R12, -1));                               /* a step toward the poll */
+        O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);
+        l8 = jecxz8(j, 1);                                        /* the run loop polls */
+        call_cont(j, J->mat_dyn);
+        mov_rm(j, 4, RAX, CPU(OFF(eip)));
+        O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);                    /* movzx ebp, ax */
+        lea_tab(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                       /* jecxz: found */
+        jmp_a(j, J->dyn2);
+        jmp_m(j, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 4)));
+        bind8(j, l8);
+        lab_bind(j, stop);
+        alu_rr(j, 4, 6, RAX, RAX);
+        jmp_a(j, J->exit);
+    }
 
     for (k = 0; k < j->nfix; k++) {
         int at = j->fix[k].at, to = j->lab[j->fix[k].lab];
