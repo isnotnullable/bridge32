@@ -102,8 +102,14 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
                                b32_hle_fn fn, void *user, uint16_t pop_bytes);
 /* Marks the import registered last as a leaf function: it never runs
  * guest code, never ends the run and never changes guest memory mappings,
- * so translated code may call it without leaving host code. */
-void b32_proc_last_import_leaf(b32_process *p);
+ * so translated code may call it without leaving host code. kind 2: it
+ * also has nothing to do with the x87, neither the guest's state nor
+ * x87 instructions of its own, so the guest's x87 state may stay in the
+ * host's x87 across the call. kind 3: a call bridge function that does
+ * not look at the guest's x87 state and at most returns a float, which
+ * the bridge pushes; it may use the host's x87 itself. Otherwise kind
+ * is 1. */
+void b32_proc_last_import_leaf(b32_process *p, int kind);
 /* A data import: the import resolves to addr itself. */
 b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char *name, uint32_t addr);
 /* Like b32_proc_resolve but returns 0 instead of making a stub, and never

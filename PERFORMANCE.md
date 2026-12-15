@@ -268,6 +268,40 @@ What a translated loop looks like now, and what still separates it from the nati
 * **The C runtime and heap themselves.** About 40% of the Lua benchmark's emulated time is outside translated code: the call bridge, the built-in C runtime and the guest heap.
 * **The 16-entity frames** spend much of their time in `atan2`, `asin` and the call into the host, where the hand-over and bridge costs above apply; the larger frames, dominated by the scan loop, are at 1.9x to 2.1x.
 
+## Step 2, part 8: the edges of translated code (December 2026)
+
+After part 7 the inner loops were close to the guest's own instructions. What was left sat at the edges: the address of a memory operand, the way out to a host function and back, and the x87 state at calls into the C runtime. This part (PR #26) works on those. Figures are medians from `tools/perf_history.py` as before; the ratio is against the same 32-bit code run natively, with the time through bridge32 in brackets.
+
+| Workload | 32-bit native | End of part 7 (`1583f57`) | Operands in place (`3fef056`) | Host calls, x87 kept (`f00462d`) | Alignment, bridge, `bt`, `fldenv` (`87e9a16`) | Math functions (`17ba346`) |
+|---|---:|---:|---:|---:|---:|---:|
+| Integer | 8.42 ms | 1.2x (9.9 ms) | 1.2x (9.9 ms) | 1.2x (10.3 ms) | 1.2x (9.9 ms) | **1.2x** (9.9 ms) |
+| Game frame, 16 entities, x87 | 2.52 µs | 2.1x (5.2 µs) | 1.9x (4.9 µs) | 1.9x (4.9 µs) | 1.9x (4.9 µs) | **1.6x** (4.0 µs) |
+| Game frame, 64 entities, x87 | 17.4 µs | 2.1x (36 µs) | 1.8x (32 µs) | 1.8x (32 µs) | 1.8x (32 µs) | **1.6x** (28 µs) |
+| Game frame, 256 entities, x87 | 172 µs | 2.0x (344 µs) | 1.7x (290 µs) | 1.7x (290 µs) | 1.7x (289 µs) | **1.6x** (274 µs) |
+| Game frame, 16 entities, SSE | 2.10 µs | 2.2x (4.7 µs) | 2.2x (4.6 µs) | 2.1x (4.5 µs) | 2.1x (4.5 µs) | **1.7x** (3.6 µs) |
+| Game frame, 64 entities, SSE | 12.5 µs | 2.1x (26 µs) | 2.0x (25 µs) | 2.0x (25 µs) | 2.0x (25 µs) | **1.7x** (21 µs) |
+| Game frame, 256 entities, SSE | 101 µs | 1.9x (193 µs) | 1.7x (176 µs) | 1.7x (171 µs) | 1.7x (171 µs) | **1.55x** (157 µs) |
+| Lua | 37.0 ms | 2.5x (93 ms) | 2.4x (88 ms) | 2.1x (76 ms) | 1.9x (70 ms) | **1.9x** (70 ms) |
+
+Against a 64-bit build of the same source the end state is 1.1x for integer code, 4.9x and 4.4x for the 16-entity frames, 2.6x for Lua, 1.4x for zlib compressing and 1.2x decompressing. A guest-to-host call went from 26 ns to 18 ns. The Lua figure moves by a few percent with where blocks happen to land in the code arena (one commit inside this part measured 77 ms and the next 70 ms without touching Lua's paths).
+
+On Windows, CI now runs `b32_bench_native32_dll` and `b32_bench` on the same MSVC-built DLL files in every run (AMD EPYC 7763). Two runs at the end of this part gave 1.1x to 1.3x for integer code, 1.3x to 1.6x for the x87 frames, 1.3x to 1.9x for the SSE frames, 1.1x to 1.2x for zlib and 1.8x to 2.0x for Lua. Lua was at 2.2x before `bts` on memory went inline. The Zen+ measurement in the README has not been repeated.
+
+What changed:
+
+* **Memory operands in place.** An operand at a register plus a constant under 32 KiB is addressed as view + register + constant, with no instruction before it. Natively such a sum wraps at 4 GiB; here it would leave the guest view. So the view has address space reserved and inaccessible at both ends: an access that should have wrapped faults, and the slow path does it with the wrap. `b32_jitdiff` has cases with registers near 0 and near 4 GiB for this. Pushes use the same form.
+* **`fdp` once per run of x87 instructions.** The x87's last-operand pointer was stored after every x87 instruction with a memory operand. It is now stored like `fip` and `fop`: by the last such instruction before anything can look.
+* **Host functions called from translated code.** A call to a host function that may run guest code itself used to leave translated code for the run loop. It now runs from a shared routine, which goes on at wherever the function left `eip`, unless the function asked for a stop or translated code was dropped meanwhile.
+* **The x87 state stays across built-ins that do not use it.** The C runtime's string, memory and heap functions have nothing to do with the x87, so the guest's state stays in the host's x87 across them. Should one of them fault, the state is taken back before the run ends (`b32_jit_sync`).
+* **Math functions.** `sqrt`, `atan2`, `sin` and the others take their arguments from the guest's stack and return a float in `st(0)`. When the guest's register stack is empty, which it is at nearly every call, the function gets the x87 as it is, with the host's control word; the guest's control, status and tag words are saved with `fnstenv` and put back with `fldenv`, and translated code pushes the result. That replaces `fnsave`, a conversion to the software format, a conversion back and `frstor`. The host's function may use the x87 itself. This is what moved the game frames.
+* **Blocks start on a 64-byte boundary.** With 16- or 32-byte alignment the integer benchmark varied between 9.7 ms and 14.3 ms depending on where its inner loop landed.
+* **More instructions inline:** `bt`/`bts`/`btr`/`btc` with a register bit offset on memory (the guest view's reserved ends are 256 MiB, as far as such an offset reaches), `fnstenv` and `fldenv`. MSVC's C runtime uses all of them.
+* **The software x87** now masks the reserved bits of a loaded control word as CPUs do, and `fyl2xp1` with a zero or infinite `y` and `x` at or below -1 gives what CPUs give. Both were found by the wider tests.
+
+Tried and not kept: guest `call` and `ret` as host `call` and `ret`, with a check of the return address at each return site, so that the CPU's return predictor works. It passed every test, and the pairs matched (16 misses in 7.5 million returns of the Lua benchmark), but Lua ran 4% slower and integer code 2% slower on the Intel machine: its predictor already handles the table jump, and the frame and the check cost more than the lookup they replace. It may be different on older CPUs; the patch is kept outside the tree until that can be measured.
+
+Where the Lua benchmark's time goes now, by part of the script, against the same part run natively as 32-bit code: recursive calls 1.4x, the math loop 1.5x, an integer loop (64-bit arithmetic and a division) 1.9x, the sort 2.0x, string formatting 2.7x. The last two are dominated by calls into the C runtime (`strcoll`, `snprintf`, the heap, critical sections): about 18 ns each here against one or two natively, and in the formatting part about a third of the time is on the host side of the bridge.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
@@ -277,8 +311,9 @@ What a translated loop looks like now, and what still separates it from the nati
    * **x87 inline: done** (see above).
    * **Calls into the C runtime, `mul`/`div`, transcendentals: done** (see above).
    * **Less overhead per instruction: done** (parts 5 to 7 above): lazy-flag stores, state checks, then no memory checks, guest flags and `xmm` registers in the host's, operands in place and direct jumps between blocks.
-   * **Next, in this order:** memory operands addressed directly (no separate address instruction), a cheaper x87 state hand-over at calls into the C runtime and at handler calls, the remaining instructions that still call handlers in real code (`rep stos`, `fldcw`-style control changes, `ldmxcsr`), returns and indirect jumps, then a last pass over integer code.
-   * **Windows and older AMD CPUs.** Repeat the README's Windows measurement (AMD Zen+) with this code and treat its figures as part of the target; look at whatever is slow there that is not slow on the Intel machine.
+   * **The edges: done** (part 8 above): memory operands addressed directly, host calls from translated code, the x87 state kept across the C runtime, math functions without a state save.
+   * **Next:** the cost of a call into the C runtime (about 18 ns), `rep stos` inline, then a last pass over integer code.
+   * **Older AMD CPUs.** Repeat the README's Zen+ measurement with this code and treat its figures as part of the target; look at whatever is slow there that is not slow on the Intel machine. Windows itself is measured in CI now.
    * **Benchmark against the same 32-bit code natively** in CI: done for the kernels on Linux (the last step of the real-world job), so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
    * An ARM64 backend comes after version 1.0 (see the roadmap). Until then ARM64 hosts interpret.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.

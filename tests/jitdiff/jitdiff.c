@@ -40,6 +40,9 @@ enum {
     UNMAPPED = 0x50000,
     CROSS = 0x60000, CROSS_SIZE = 0x2000          /* two pages: accesses across their boundary */
 };
+/* the last page of the 4 GiB: register + displacement sums that wrap around */
+#define TOP 0xFFFFF000u
+#define TOP_SIZE 0x1000u
 enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 #define FLAGS_CMP (0x0001u | 0x0004u | 0x0040u | 0x0080u | 0x0400u | 0x0800u)   /* CF PF ZF SF DF OF */
 
@@ -183,7 +186,37 @@ static void gen(insn *i, int allow_fault)
 {
     int d = freg(), s = freg();
     i->n = 0;
-    switch (pick(48)) {
+    switch (pick(50)) {
+    case 48: case 49: {
+        /* A register near 0 or near 4 GiB, then an operand at that register
+         * plus a small displacement. Below 0 the sum wraps into the last
+         * page, which is mapped; past 4 GiB it wraps into page 0, which
+         * never is. */
+        static const uint8_t ops[][2] = {
+            { 0x8B, 0 }, { 0x89, 0 }, { 0x03, 0 }, { 0x01, 0 }, { 0x8A, 0 }, { 0x88, 0 }, { 0x3B, 0 },
+            { 0xD9, 0x80 }, { 0xD9, 0x83 }, { 0xDB, 0x80 }, { 0xDD, 0x82 },   /* fld m32, fstp m32, fild m32, fst m64 */
+            { 0xD9, 0x87 }, { 0xD9, 0x85 },                                   /* fnstcw, fldcw: they leave fdp alone */
+            { 0x10, 0x40 }, { 0x11, 0x40 }                                     /* movss load, store */
+        };
+        const uint8_t *o = ops[pick(15)];
+        int32_t disp;
+        uint32_t base;
+        unsigned reg = (o[1] & 0x80) ? (o[1] & 7u) : (o[1] & 0x40) ? pick(8) : (unsigned)s;
+        switch (allow_fault ? pick(4) : 0) {
+        case 0: base = pick(24); disp = -32 - (int32_t)pick(200); break;           /* into the last page */
+        case 1: base = 0xFFFFFFF0u + pick(16); disp = (int32_t)pick(40); break;     /* page 0, or still inside */
+        case 2: base = 0xFFFFFFFCu + pick(4); disp = (int32_t)pick(4); break;       /* runs over the end */
+        default: base = pick(8); disp = -1 - (int32_t)pick(8); break;               /* starts at the very end */
+        }
+        put(i, 0xB8u + (unsigned)d); put32(i, base);
+        /* an x87 operand before it: the slow path has to know its address (fdp) */
+        if ((o[1] & 0x80) && pick(2)) { put(i, 0xD9); put(i, 0x43); put(i, pick(120)); }
+        if (o[1] & 0x40) { put(i, 0xF3); put(i, 0x0F); }
+        put(i, o[0]);
+        if (pick(2) && disp >= -128 && disp < 128) { put(i, 0x40u | reg << 3 | (unsigned)d); put(i, (unsigned)disp & 0xFF); }
+        else { put(i, 0x80u | reg << 3 | (unsigned)d); put32(i, (uint32_t)disp); }
+        return;
+    }
     case 42: case 43: case 44: case 45: case 46: case 47: gen_sse(i, allow_fault); return;
     case 34: case 35: case 36: {                                                      /* byte registers */
         static const uint8_t bd[6] = { 0, 1, 2, 4, 5, 6 };   /* al cl dl ah ch dh: ebx is the data pointer */
@@ -236,10 +269,28 @@ static void gen(insn *i, int allow_fault)
     case 39: case 40: case 41: {                                                      /* the rest */
         static const uint8_t k5[5] = { 0, 1, 4, 5, 7 };
         int hard = allow_fault && pick(8) == 0;
-        switch (pick(22)) {
+        switch (pick(24)) {
         case 15: put(i, 0x0F); put(i, 0xA3u + 8u * pick(4)); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;   /* bt.. r, r */
         case 16: put(i, 0x0F); put(i, 0xBA); put(i, 0xC0u | (4u + pick(4)) << 3 | (unsigned)d); put(i, rnd()); break; /* bt.. r, imm */
         case 17: put(i, 0x0F); put(i, 0xBA); memop(i, 4u + pick(4), hard); put(i, rnd()); break;                      /* bt.. [m], imm */
+        case 22: case 23: {
+            /* bt.. [m], r: the register counts bits from the operand, in
+             * either direction and as far as 256 MiB */
+            unsigned d8 = pick(120);
+            int w16 = pick(8) == 0;
+            /* inside the data page (ebx is DATA + 0x100), or at least 1 MiB
+             * away, where nothing is mapped. The 16-bit form reaches 4 KiB
+             * either way and stays inside the page. */
+            uint32_t far = (1u << 23) + rnd() % ((1u << 31) - (1u << 23));
+            int32_t lo = -(int32_t)((0x100 + d8) * 8), hi = (int32_t)((DATA_SIZE - 0x100 - d8 - 4) * 8);
+            uint32_t off = !w16 && allow_fault && pick(6) == 0 ? (pick(2) ? far : 0u - far)
+                         : (uint32_t)(lo + (int32_t)pick((unsigned)(hi - lo)));
+            put(i, 0xB8u + (unsigned)d); put32(i, off);
+            if (w16) put(i, 0x66);
+            put(i, 0x0F); put(i, 0xA3u + 8u * pick(4));
+            put(i, 0x43u | (unsigned)d << 3); put(i, d8);
+            break;
+        }
         case 18: put(i, 0x0F); put(i, 0xBCu + pick(2));                                                               /* bsf / bsr */
                  if (pick(3)) put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); else memop(i, (unsigned)d, hard);
                  break;
@@ -363,7 +414,15 @@ static void gen(insn *i, int allow_fault)
     }
     case 24: case 25: {                                                               /* x87 registers */
         static const uint8_t ops[8] = { 0xC0, 0xC8, 0xE0, 0xF8 };   /* fadd fmul fsub fdivr st, st(i) */
-        switch (pick(6)) {
+        switch (pick(9)) {
+        case 6: put(i, 0xD9); memop(i, 6, allow_fault && pick(4) == 0); break;        /* fnstenv */
+        case 7: {                                                    /* fnstenv, fldenv of the same */
+            unsigned d8 = pick(100);
+            put(i, 0xD9); put(i, 0x73); put(i, d8);
+            put(i, 0xD9); put(i, 0x63); put(i, d8);
+            break;
+        }
+        case 8: put(i, 0xD9); memop(i, 4, allow_fault && pick(4) == 0); break;        /* fldenv of anything */
         case 0: put(i, 0xD8); put(i, ops[pick(4)] + pick(8)); break;
         case 1: put(i, 0xDE); put(i, 0xC1); break;                  /* faddp */
         case 2: put(i, 0xD9); put(i, 0xC8u + pick(8)); break;       /* fxch */
@@ -385,7 +444,7 @@ typedef struct {
     b32_exit reason;
     uint32_t eip, regs[8], flags, fault;
     uint64_t count;
-    uint8_t data[DATA_SIZE], rdonly[RDONLY_SIZE], smc[128], stack[256], fx[512], cross[16];
+    uint8_t data[DATA_SIZE], rdonly[RDONLY_SIZE], smc[128], stack[256], fx[512], cross[16], top[256];
 } state;
 
 static uint32_t init_regs[8], init_flags;
@@ -402,6 +461,7 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     b32_mem_write(mem, RDONLY, init_data, RDONLY_SIZE);
     b32_mem_write(mem, CODE + 0x8000, init_data, 128);
     b32_mem_write(mem, CROSS + 0x1000 - 8, init_data + 256, 16);
+    b32_mem_write(mem, TOP + TOP_SIZE - 256, init_data + 1024, 256);
     b32_mem_write(mem, STACK + STACK_SIZE - 512, init_data + 512, 512);
     for (r = 0; r < 8; r++) b32_cpu_set_reg(cpu, (b32_reg)r, init_regs[r]);
     b32_cpu_set_eflags(cpu, init_flags);
@@ -420,6 +480,7 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     b32_mem_read(mem, CODE + 0x8000, out->smc, sizeof out->smc);
     b32_mem_read(mem, STACK + STACK_SIZE - 256, out->stack, 256);
     b32_mem_read(mem, CROSS + 0x1000 - 8, out->cross, 16);
+    b32_mem_read(mem, TOP + TOP_SIZE - 256, out->top, 256);
     b32_cpu_get_fxstate(cpu, out->fx);
 }
 
@@ -452,6 +513,7 @@ int main(int argc, char **argv)
         b32_mem_map(mem, DATA, DATA_SIZE, B32_PROT_RW) != B32_OK ||
         b32_mem_map(mem, RDONLY, RDONLY_SIZE, B32_PROT_READ) != B32_OK ||
         b32_mem_map(mem, CROSS, CROSS_SIZE, B32_PROT_RW) != B32_OK ||
+        b32_mem_map(mem, TOP, TOP_SIZE, B32_PROT_RW) != B32_OK ||
         b32_mem_map(mem, STACK, STACK_SIZE, B32_PROT_RW) != B32_OK) {
         fprintf(stderr, "cannot map guest memory\n");
         return 1;
@@ -570,6 +632,7 @@ int main(int argc, char **argv)
             memcmp(s1.data, s2.data, sizeof s1.data) || memcmp(s1.rdonly, s2.rdonly, sizeof s1.rdonly) ||
             memcmp(s1.smc, s2.smc, sizeof s1.smc) || memcmp(s1.stack, s2.stack, sizeof s1.stack) ||
             memcmp(s1.cross, s2.cross, sizeof s1.cross) ||
+            memcmp(s1.top, s2.top, sizeof s1.top) ||
             memcmp(s1.fx, s2.fx, sizeof s1.fx)) {
             failed++;
             if (failed <= 5 || verbose) {

@@ -75,6 +75,7 @@ void b32_jit_destroy(b32_cpu *c) { (void)c; }
 void b32_jit_flush(b32_cpu *c) { (void)c; }
 int b32_jit_compile(b32_cpu *c, b32_block *b) { (void)c; (void)b; return 0; }
 const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b) { (void)c; (void)b; return NULL; }
+void b32_jit_sync(b32_cpu *c) { (void)c; }
 
 #else
 
@@ -142,7 +143,8 @@ enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL 
  * host's / in the lazy state as the translator spills them; unret: what
  * r12 has already counted for the records after this one. */
 typedef struct {
-    int type, lab, back, i, areg, nbytes, slow, x87, mx, fpend;
+    int type, lab, back, i, areg, nbytes, slow, x87, mx, fpend, dpend, dbase;
+    int32_t ddisp;
     int spill, remat, respill, sk, dyn, at;
     int32_t unret;
     uint32_t target;
@@ -170,11 +172,19 @@ typedef struct jc {
      * being emitted starts when it has a prefix; notrap: its accesses are
      * checked by other means. */
     int fast, istart, notrap, nsite;
+    /* gdir: the record's memory operand is left where it is, guest memory
+     * at host register gbase plus gdisp (see ea) */
+    int gdir, gbase;
+    int32_t gdisp;
     struct { int at, lab; } site[MAXT];
     /* Known at this point in the block: the host's x87 holds the guest's
      * (x87k) and the host's MXCSR the guest's (mxk). fpend is the last x87
      * record whose fip and fop are not yet stored, or -1. */
     int x87k, mxk, fpend;
+    /* dpend: fdp of the last x87 record with a memory operand is not yet
+     * stored; it is guest register dbase (as a host register) plus ddisp */
+    int dpend, dbase;
+    int32_t ddisp;
     int lab[MAXL];
     struct { int at, lab; } fix[MAXF];
     stub st[MAXS];
@@ -195,7 +205,7 @@ struct b32_jit {
      * first is taken. In the arena, so that host code reaches it
      * rip-relative. */
     uint8_t *tab;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -236,7 +246,6 @@ static mop MX(int base, int index, int scale, int32_t disp)
 }
 #define CPU(off) M(RBX, (off))
 /* guest memory at the guest address in host register a */
-#define GMEM(a)  MX((a), R13, 0, 0)
 
 enum { F_BR = 1, F_BM = 2, F_NOREX = 4 };
 
@@ -463,6 +472,16 @@ static void st_greg(jc *j, int g, int t, unsigned sz, int tmp)
         mov_rr(j, 4, G[g - 4], tmp);
     }
 }
+/* Guest memory at the guest address in host register a. For rdx it is the
+ * record's memory operand, which ea() may have left where it is: guest
+ * memory at [r13 + base register + displacement]. */
+static mop gmem(const jc *j, int a)
+{
+    if (a == RDX && j->gdir) return MX(j->gbase, R13, 0, j->gdisp);
+    return MX(a, R13, 0, 0);
+}
+#define GMEM(a) gmem(j, (a))
+
 static void ld_mem(jc *j, int t, unsigned sz, int areg)
 {
     if (sz == 2) mov_rm(j, 4, t, GMEM(areg));
@@ -580,6 +599,7 @@ static int slow_label_v(jc *j, int v)
         stub *s = stub_new(j, j->term ? ST_SLOW_EXIT : ST_SLOW);
         s->i = j->cur;
         s->fpend = j->fpend;
+        s->dpend = j->dpend; s->dbase = j->dbase; s->ddisp = j->ddisp;
         s->spill = !v;
         s->unret = j->unret;
         if (!j->term) {
@@ -656,13 +676,27 @@ static void guard_x(jc *j, int a, int n, int mode, int aligned)
 }
 static void guard(jc *j, int a, int n, int mode) { guard_x(j, a, n, mode, 0); }
 
-/* The memory operand's guest address into edx. 0 for forms left to the
- * handler (16-bit addressing). Segment bases are folded in as constants; a
+/* Prepares the record's memory operand, GMEM(RDX): either its guest address
+ * goes into edx, or (gdir) the operand stays where it is and edx is not
+ * set. 0 for forms left to the handler (16-bit addressing). Segment bases are folded in as constants; a
  * change to one flushes translated code. */
+/* An operand at a register plus a displacement this small is addressed in
+ * place: both ends of the guest view have that much inaccessible room
+ * (B32_GLOW_SIZE below, B32_GUARD_SIZE above, less the longest access), so
+ * a sum outside the 4 GiB faults and the slow path does the access. */
+#define DIRECT_MAX 32768
 static int ea(jc *j, const b32_insn *in)
 {
     uint32_t d = in->disp + j->c->seg_base[in->seg];
     if (in->asz16) return 0;
+    j->gdir = 0;
+    if (j->fast && in->base != B32_NOREG && in->index == B32_NOREG &&
+        (int32_t)d >= -DIRECT_MAX && (int32_t)d < DIRECT_MAX) {
+        j->gbase = G[in->base];
+        j->gdisp = (int32_t)d;
+        j->gdir = 1;
+        return 1;
+    }
     if (in->base == B32_NOREG && in->index == B32_NOREG) mov_ri(j, RDX, d);
     else lea(j, 4, RDX, MX(in->base == B32_NOREG ? -1 : G[in->base],
                            in->index == B32_NOREG ? -1 : G[in->index], in->scale, (int32_t)d));
@@ -934,10 +968,19 @@ static void keep_end(jc *j, unsigned cc, unsigned bit)
     fl_set(j);
 }
 
+/* A push: GMEM(RDX) is where it stores, then push_done moves esp. */
 static void push_addr(jc *j)
 {
+    j->gdir = 0;
+    if (j->fast) { j->gdir = 1; j->gbase = RSI; j->gdisp = -4; return; }
     lea(j, 4, RDX, M(RSI, -4));
     guard(j, RDX, 4, GW);
+}
+static void push_done(jc *j)
+{
+    if (j->gdir) lea(j, 4, RSI, M(RSI, -4));
+    else mov_rr(j, 4, RSI, RDX);
+    j->gdir = 0;
 }
 
 /* ---- SSE ------------------------------------------------------------------ */
@@ -1021,10 +1064,26 @@ static void store_fip(jc *j, int i)
     mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
     mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
 }
+/* fdp = host register base + disp. Uses rax. */
+static void store_fdp(jc *j, int base, int32_t disp)
+{
+    if (!disp) { mov_mr(j, 4, CPU(O_FPU(fdp)), base); return; }
+    lea(j, 4, RAX, M(base, disp));
+    mov_mr(j, 4, CPU(O_FPU(fdp)), RAX);
+}
+/* fdp is left to the last x87 record of a run as well, while its operand
+ * is a register plus a constant: nothing between x87 records changes the
+ * register (see emit_body and fnstsw ax). Uses rax. */
+static void flush_fdp(jc *j)
+{
+    if (j->dpend) store_fdp(j, j->dbase, j->ddisp);
+    j->dpend = 0;
+}
 static void flush_fip(jc *j)
 {
     if (j->fpend >= 0) store_fip(j, j->fpend);
     j->fpend = -1;
+    flush_fdp(j);
 }
 
 /* x87 instructions run inline only while the host's x87 holds the guest's
@@ -1043,7 +1102,61 @@ static int emit_x87(jc *j, const b32_insn *in)
     if (!k) return 0;
     n = (k >> 8) & 0xFF;
     if (in->mem && (!(k & (B32_X87J_RD | B32_X87J_WR)) || in->asz16)) return 0;
+    if ((k & (B32_X87J_STENV | B32_X87J_LDENV)) && !j->fast) return 0;
     need_x87(j);                           /* first: loading it calls into C */
+    if (k & (B32_X87J_STENV | B32_X87J_LDENV)) {
+        /* fnstenv and fldenv, as MSVC's C runtime uses around its float
+         * helpers: the host's instruction on the guest's memory, which has
+         * the control, status and tag words right. fip, fop and fdp are
+         * the guest's, which the b32_cpu has (the host's own are of its
+         * code). */
+        mop m;
+        flush_fip(j);
+        ea(j, in);
+        if (j->gdir) { lea(j, 4, RDX, M(j->gbase, j->gdisp)); j->gdir = 0; }
+        m = MX(RDX, R13, 0, 0);
+        if (k & B32_X87J_STENV) {
+            /* all 28 bytes or none: the last four are tried first, and a
+             * fault in the first page happens before anything is stored */
+            mov_rm(j, 4, RAX, MX(RDX, R13, 0, 24));
+            mov_mr(j, 4, MX(RDX, R13, 0, 24), RAX);
+            O(j, 4, 0xD9, 1, 6, -1, &m, 0);                         /* fnstenv */
+            mov_rm(j, 4, RAX, CPU(O_FPU(fip)));
+            mov_mr(j, 4, MX(RDX, R13, 0, 12), RAX);
+            movzx_rm(j, RAX, CPU(OFF(seg_sel) + 2 * B32_CS), 2);
+            mov_mr(j, 2, MX(RDX, R13, 0, 16), RAX);
+            movzx_rm(j, RAX, CPU(O_FPU(fop)), 2);
+            mov_mr(j, 2, MX(RDX, R13, 0, 18), RAX);
+            mov_rm(j, 4, RAX, CPU(O_FPU(fdp)));
+            mov_mr(j, 4, MX(RDX, R13, 0, 20), RAX);
+            movzx_rm(j, RAX, CPU(OFF(seg_sel) + 2 * B32_DS), 2);
+            mov_mr(j, 2, MX(RDX, R13, 0, 24), RAX);
+            mov_mi(j, 2, MX(RDX, R13, 0, 26), 0xFFFF);
+        } else {
+            /* a control word that unmasks an exception is the handler's */
+            int slow = slow_label(j);
+            movzx_rm(j, RCX, m, 2);
+            unary_r(j, 4, 2, RCX);
+            lea(j, 4, RCX, MX(-1, RCX, 2, 0));
+            movzx_rr(j, RCX, RCX, 1);
+            eb(j, 0xE3); eb(j, 5);
+            jmp_l(j, slow);
+            O(j, 4, 0xD9, 1, 4, -1, &m, 0);                         /* fldenv */
+            mov_rm(j, 4, RAX, MX(RDX, R13, 0, 12));
+            mov_mr(j, 4, CPU(O_FPU(fip)), RAX);
+            mov_rm(j, 4, RAX, MX(RDX, R13, 0, 20));
+            mov_mr(j, 4, CPU(O_FPU(fdp)), RAX);
+            fl_need(j);
+            setcc_r(j, 0, RAX);                                     /* seto al */
+            eb(j, 0x9F);                                            /* lahf    */
+            movzx_rm(j, RCX, MX(RDX, R13, 0, 18), 2);
+            alu_ri(j, 4, 4, RCX, 0x7FF);
+            mov_mr(j, 2, CPU(O_FPU(fop)), RCX);
+            alu_ri(j, 1, 0, RAX, 0x7F);
+            eb(j, 0x9E);                                            /* sahf    */
+        }
+        return 1;
+    }
     if (in->mem) {
         ea(j, in);
         guard(j, RDX, (int)n, (k & B32_X87J_WR) ? GW : GR);
@@ -1062,12 +1175,15 @@ static int emit_x87(jc *j, const b32_insn *in)
     }
     /* fcmov reads the flags; fcomi sets some of them */
     if (k & (B32_X87J_FCMOV | B32_X87J_FCOMI)) fl_need(j);
+    if (k & B32_X87J_SWAX) flush_fdp(j);           /* eax may be the register */
     if (in->mem) { mop m = GMEM(RDX); O(j, 4, 0xD8u | x, 1, (int)(mrm >> 3) & 7, -1, &m, 0); }
     else { eb(j, 0xD8u | x); eb(j, mrm); }
     if (in->mem && !(k & B32_X87J_CTRL)) {
         /* fdp, after the access: a fault must find the old one */
         uint32_t base = j->c->seg_base[in->seg];
-        if (base) { lea(j, 4, RAX, M(RDX, -(int32_t)base)); mov_mr(j, 4, CPU(O_FPU(fdp)), RAX); }
+        j->dpend = 0;
+        if (j->gdir) { j->dpend = 1; j->dbase = j->gbase; j->ddisp = j->gdisp - (int32_t)base; }
+        else if (base) { lea(j, 4, RAX, M(RDX, -(int32_t)base)); mov_mr(j, 4, CPU(O_FPU(fdp)), RAX); }
         else mov_mr(j, 4, CPU(O_FPU(fdp)), RDX);
     }
     if (k & B32_X87J_FCOMI) fl_set(j);
@@ -1135,10 +1251,20 @@ static int emit_insn(jc *j, const b32_insn *in)
             return 1;
         }
         if ((op & 0xE7) == 0xA3 && !m && in->fn == T->bt_rm_r[v][0]) {
-            /* ... r, r. With a memory operand the bit may be anywhere
-             * in memory: the handler's */
+            /* ... r, r */
             keep_begin(j);
             O(j, SZB(v), 0x0F00u | op, 2, G[in->reg], G[in->rm], NULL, 0);
+            keep_end(j, 2, 0);
+            return 1;
+        }
+        if ((op & 0xE7) == 0xA3 && m && v == 2 && j->fast && in->fn == T->bt_rm_r[2][1]) {
+            /* ... [m], r32: the bit is up to 2^31 bits before or after the
+             * operand, which the host instruction works out the same way.
+             * That stays inside the guest view and its two reserved ends
+             * (256 MiB each way), where the page protection decides. */
+            if (!ea(j, in)) return 0;
+            keep_begin(j);
+            O_d(j, 4, 0x0F00u | op, 2, G[in->reg], rm);
             keep_end(j, 2, 0);
             return 1;
         }
@@ -1179,6 +1305,7 @@ static int emit_insn(jc *j, const b32_insn *in)
     }
     if (op == 0xD7 && in->fn == T->xlat && !in->asz16) {
         movzx_rr(j, RAX, G[B32_EAX], 1);
+        j->gdir = 0;
         lea(j, 4, RDX, MX(G[B32_EBX], RAX, 0, (int32_t)j->c->seg_base[in->seg]));
         guard(j, RDX, 1, GR);
         movzx_rm(j, RAX, GMEM(RDX), 1);
@@ -1280,7 +1407,7 @@ static int emit_insn(jc *j, const b32_insn *in)
             }
             push_addr(j);
             mov_mr(j, 4, GMEM(RDX), RCX);
-            mov_rr(j, 4, RSI, RDX);
+            push_done(j);
             return 1;
         }
         return 0;
@@ -1348,7 +1475,7 @@ static int emit_insn(jc *j, const b32_insn *in)
         if (v != 2 || in->fn != T->push_r[2] || !ss_flat(j)) return 0;
         push_addr(j);
         mov_mr(j, 4, GMEM(RDX), G[in->reg]);
-        mov_rr(j, 4, RSI, RDX);
+        push_done(j);
         return 1;
     case 0x58: case 0x59: case 0x5A: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x5F:
         if (v != 2 || in->fn != T->pop_r[2] || !ss_flat(j)) return 0;
@@ -1361,7 +1488,7 @@ static int emit_insn(jc *j, const b32_insn *in)
         if (v != 2 || in->fn != T->push_i[2] || !ss_flat(j)) return 0;
         push_addr(j);
         mov_mi(j, 4, GMEM(RDX), in->imm);
-        mov_rr(j, 4, RSI, RDX);
+        push_done(j);
         return 1;
     case 0xC9:
         if (v != 2 || in->fn != T->leave[2] || !ss_flat(j)) return 0;
@@ -1506,7 +1633,7 @@ static int term_inline(const b32_cpu *c, const b32_block *b, const b32_insn *in)
     if (in->fn == T->jmp_rm[2][0] || in->fn == T->jmp_rm[2][1]) return in->osz == 4 && !in->asz16;
     if (in->fn == T->call_rm[2][0] || in->fn == T->call_rm[2][1]) return flat && in->osz == 4 && !in->asz16;
     if (in->fn == T->loop) return !in->asz16;
-    if (in->fn == T->hle) return in->imm < (uint32_t)c->hle_count && c->hle[in->imm].leaf;
+    if (in->fn == T->hle) return in->imm < (uint32_t)c->hle_count;
     return 0;
 }
 
@@ -1523,6 +1650,20 @@ static int term_tick(const jc *j, const b32_insn *in)
 
 static void call_handler(jc *j, int i);
 
+/* The host's flags from the lazy state after a host function: nearly
+ * always still what was spilled before the call. Uses rax and rcx. */
+static void mat_after_call(jc *j)
+{
+    int same = lab_new(j), done = lab_new(j);
+    alu_mi(j, 4, 7, CPU(OFF(cc_op)), B32_CC_LAHF);
+    jcc_l(j, 4, same);
+    call_cont(j, j->J->mat_dyn);
+    jmp_l(j, done);
+    lab_bind(j, same);
+    emit_mat(j, B32_CC_LAHF);
+    lab_bind(j, done);
+}
+
 /* A call to a leaf host function (b32_hle_entry): its handler runs from
  * host code, and the thunk's ret, when it follows, runs inline. Whatever
  * the run loop checks between blocks sends control back to it. */
@@ -1537,7 +1678,10 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         else if (nb[0] == 0xC2) ret_n = nb[1] | nb[2] << 8;
     }
     fl_spill(j);
-    call_handler(j, j->cur);
+    mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
+    mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
+    call_cont(j, j->c->hle[in->imm].leaf == 2 ? j->J->call_fn_nx :
+                 j->c->hle[in->imm].leaf == 3 ? j->J->call_fn_fp : j->J->call_fn);
     jcc_l(j, 4, out);                                   /* a stop was asked for */
     alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
     jcc_l(j, 5, out);
@@ -1559,7 +1703,7 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         O(j, 1, 0xF6, 1, 0, RSI, NULL, F_BM);                     /* test sil, 3 */
         eb(j, 3);
         jcc_l(j, 5, dyn);
-        call_cont(j, j->J->mat_dyn);
+        mat_after_call(j);
         j->notrap = 1;                                            /* tested just above */
         mov_rm(j, 4, RAX, GMEM(RSI));
         j->notrap = 0;
@@ -1567,7 +1711,7 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         exit_dyn(j, j->b->real + 1);         /* and the ret */
         lab_bind(j, dyn);
     }
-    call_cont(j, j->J->mat_dyn);
+    mat_after_call(j);
     mov_rm(j, 4, RAX, CPU(OFF(eip)));
     exit_dyn(j, j->b->real);
     lab_bind(j, out);
@@ -1581,7 +1725,17 @@ static void emit_term(jc *j, const b32_insn *in)
     uint32_t next = in->addr + in->len, real = j->b->real;
     int tick = term_tick(j, in);
     flush_fip(j);
-    if (in->fn == T->hle && (uint32_t)j->cur < real) { emit_leaf_hle(j, in); return; }
+    if (in->fn == T->hle && (uint32_t)j->cur < real) {
+        if (j->c->hle[in->imm].leaf) { emit_leaf_hle(j, in); return; }
+        /* Any other host function may run guest code itself, and that can
+         * throw this block away: nothing of the block runs after the
+         * call. hle_go continues at the eip the function leaves. */
+        fl_spill(j);
+        retire(j, real - 1, 0);
+        mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
+        jmp_a(j, j->J->hle_go);
+        return;
+    }
     if ((uint32_t)j->cur >= real || in->fn == T->jmp) {
         fl_need(j);
         retire(j, real, tick);
@@ -1610,7 +1764,7 @@ static void emit_term(jc *j, const b32_insn *in)
         push_addr(j);
         fl_need(j);
         mov_mi(j, 4, GMEM(RDX), next);
-        mov_rr(j, 4, RSI, RDX);
+        push_done(j);
         retire(j, real, tick);
         exit_path(j, in->imm, tick);
         return;
@@ -1650,7 +1804,7 @@ static void emit_term(jc *j, const b32_insn *in)
         push_addr(j);
         fl_need(j);
         mov_mi(j, 4, GMEM(RDX), next);
-        mov_rr(j, 4, RSI, RDX);
+        push_done(j);
         if (park) mov_rm(j, 4, RAX, CPU(OFF(eip)));
         else mov_rr(j, 4, RAX, RCX);
         exit_dyn(j, real);
@@ -1732,6 +1886,7 @@ static void emit_stubs(jc *j)
             r12_add(j, -s->unret);
             if (s->spill) spill_seq(j);
             if (s->fpend >= 0) store_fip(j, s->fpend);
+            if (s->dpend) store_fdp(j, s->dbase, s->ddisp);
             call_handler(j, s->i);
             jcc_l(j, 4, bail);                   /* a stop was asked for */
             if (s->x87) {
@@ -1756,6 +1911,7 @@ static void emit_stubs(jc *j)
         case ST_SLOW_EXIT:
             if (s->spill) spill_seq(j);
             if (s->fpend >= 0) store_fip(j, s->fpend);
+            if (s->dpend) store_fdp(j, s->dbase, s->ddisp);
             call_handler(j, s->i);
             retire(j, j->b->real, 0);
             mov_rm(j, 4, RAX, CPU(OFF(eip)));
@@ -1825,12 +1981,16 @@ static void emit_body(jc *j, uint32_t jn)
     j->cur = -1;
     j->x87k = j->mxk = 0;
     j->fpend = -1;
+    j->dpend = 0;
     j->retired = 0;
     j->unret = 0;
 
     for (i = 0; i < jn && !j->full && !j->toomany; i++) {
         const b32_insn *in = &b->insn[i];
         j->cur = (int)i;
+        j->gdir = 0;
+        /* a record that is not the x87's may change the register fdp waits in */
+        if (j->dpend && (in->two_byte || in->opcode < 0xD8 || in->opcode > 0xDF)) flush_fdp(j);
         j->slow[0] = j->slow[1] = -1;
         j->back = -1;
         j->term = i == n - 1 && (b->real == n || i >= b->real);
@@ -1930,7 +2090,10 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         }
     }
     b->jit = j->start;
-    J->used = ((size_t)(j->p - J->mem) + 15) & ~(size_t)15;
+    /* Blocks start on a cache line. With 16-byte alignment the integer
+     * benchmark ran between 9.7 and 14.3 ms depending on where its loops
+     * happened to fall; with 64 it does not vary. */
+    J->used = ((size_t)(j->p - J->mem) + 63) & ~(size_t)63;
     c->stats.blocks_jitted++;
     return 1;
 }
@@ -1973,9 +2136,14 @@ static void call_img(jc *j, const void *fn)
  * the C caller-saved registers. */
 static void x87_sync(jc *j)
 {
-    int skip = lab_new(j);
+    int skip = lab_new(j), whole = lab_new(j);
     alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
     jcc_l(j, 4, skip);
+    alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 2);
+    jcc_l(j, 5, whole);
+    /* inside call_fn_fp: the guest's control, status and tag words first */
+    { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xD9, 1, 4, -1, &m, 0); }   /* fldenv */
+    lab_bind(j, whole);
     { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xDD, 1, 6, -1, &m, 0); }   /* fnsave */
     { mop m = CPU(OFF(jit_host_fcw)); O(j, 4, 0xD9, 1, 5, -1, &m, 0); }  /* fldcw */
     mov_mi(j, 1, CPU(OFF(jit_x87_live)), 0);
@@ -2090,20 +2258,72 @@ static void gen_shared(jc *j, struct b32_jit *J)
      * the b32_cpu and the flags in the lazy state. Comes back with ZF set
      * when the handler asked for a stop (a write to translated code,
      * b32_cpu_stop). */
-    J->call_fn = j->p;
-    spill(j);
-    mov_mr(j, 8, CPU(OFF(cur)), RAX);
-    mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
-    count_out(j);                                                 /* the count, for a fault */
+    /* call_fn_nx: the same for a host function that leaves the x87 alone
+     * (a leaf of kind 2): the guest's x87 state stays in the host's x87.
+     * Should the function fault, b32_jit_sync takes it back. */
+    /* call_fn_fp: the same for a host function whose only business with
+     * the x87 is the float it returns (a leaf of kind 3; push_st0 in
+     * bridge.c). When the guest's register stack is empty, as it is at
+     * nearly every call, the function gets the x87 as it is, with the
+     * host's control word; the guest's control, status and tag words wait
+     * in the image meanwhile (jit_x87_live = 2) and come back after it,
+     * and its result is pushed here. That is fnstenv and fldenv in place
+     * of fnsave, frstor and the conversions both ways. */
+    for (k = 0; k < 3; k++) {
+        int called = lab_new(j), done = lab_new(j);
+        if (k == 2) J->call_fn_fp = j->p;
+        else if (k) J->call_fn_nx = j->p;
+        else J->call_fn = j->p;
+        spill(j);
+        mov_mr(j, 8, CPU(OFF(cur)), RAX);
+        mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
+        count_out(j);                                             /* the count, for a fault */
+        mx_sync(j);
+        if (!k) x87_sync(j);
+        if (k == 2) {
+            int park = lab_new(j);
+            alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 0);
+            jcc_l(j, 4, called);
+            { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xD9, 1, 6, -1, &m, 0); }    /* fnstenv */
+            alu_mi(j, 2, 7, CPU(OFF(jit_x87_img) + 8), 0xFFFF);                   /* every register empty? */
+            jcc_l(j, 4, park);
+            x87_sync(j);
+            jmp_l(j, called);
+            lab_bind(j, park);
+            { mop m = CPU(OFF(jit_host_fcw)); O(j, 4, 0xD9, 1, 5, -1, &m, 0); }   /* fldcw */
+            mov_mi(j, 1, CPU(OFF(jit_x87_live)), 2);
+        }
+        lab_bind(j, called);
+        mov_rm(j, 8, RAX, CPU(OFF(cur)));
+        mov_rr(j, 8, ARG1, RBX);
+        mov_rr(j, 8, ARG2, RAX);
+        call_m(j, M(RAX, 0));                                     /* call [rax]: fn */
+        if (k == 2) {
+            alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 2);
+            jcc_l(j, 5, done);
+            { mop m = CPU(OFF(jit_x87_img)); O(j, 4, 0xD9, 1, 4, -1, &m, 0); }    /* fldenv */
+            mov_mi(j, 1, CPU(OFF(jit_x87_live)), 1);
+            alu_mi(j, 1, 7, CPU(OFF(jit_fret_set)), 0);
+            jcc_l(j, 4, done);
+            mov_mi(j, 1, CPU(OFF(jit_fret_set)), 0);
+            { mop m = CPU(OFF(jit_fret)); O(j, 4, 0xDB, 1, 5, -1, &m, 0); }       /* fld m80 */
+        }
+        lab_bind(j, done);
+        reload(j);
+        alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
+        jmp_r(j, RBP);
+    }
+
+    /* sync_c(c): a C function, for b32_jit_sync */
+    J->sync_c = j->p;
+    eb(j, 0x53);                                                  /* push rbx */
+    eb(j, 0x48); eb(j, 0x83); eb(j, 0xEC); eb(j, 0x20);           /* sub rsp, 32 */
+    mov_rr(j, 8, RBX, ARG1);
     mx_sync(j);
     x87_sync(j);
-    mov_rm(j, 8, RAX, CPU(OFF(cur)));
-    mov_rr(j, 8, ARG1, RBX);
-    mov_rr(j, 8, ARG2, RAX);
-    call_m(j, M(RAX, 0));                                         /* call [rax]: fn */
-    reload(j);
-    alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
-    jmp_r(j, RBP);
+    eb(j, 0x48); eb(j, 0x83); eb(j, 0xC4); eb(j, 0x20);           /* add rsp, 32 */
+    eb(j, 0x5B);                                                  /* pop rbx */
+    eb(j, 0xC3);
 
     /* mx_load: gives the host the guest's MXCSR and xmm registers when
      * the guest masks every exception */
@@ -2201,6 +2421,51 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_mi(j, 4, CPU(OFF(cc_op)), B32_CC_LAHF);
     alu_rr(j, 4, 6, RAX, RAX);
     jmp_a(j, J->exit);
+
+    /* hle_go: rax is the record of a host function's trap, the last of its
+     * block, whose other instructions are counted; the flags are in the
+     * lazy state. Runs the function, then goes on at the eip it left,
+     * through the eip table. The function may have run guest code (which
+     * counts for itself, from a base of its own) and may have dropped all
+     * translated code, so nothing here goes back to the block; whatever
+     * the run loop would look at between blocks sends control to it. */
+    J->hle_go = j->p;
+    {
+        int stop = lab_new(j), l8;
+        mov_rr(j, 8, RDX, RAX);
+        call_cont(j, J->call_fn);                                 /* ZF: a stop was asked for */
+        mov_rm(j, 8, RAX, CPU(O_ICOUNT));
+        lea(j, 8, RAX, M(RAX, 1));                                /* and the trap itself */
+        mov_mr(j, 8, CPU(OFF(jit_base)), RAX);
+        O(j, 4, 0x0FB7, 2, R12, R12, NULL, 0);                    /* movzx r12d, r12w: count from here */
+        jcc_l(j, 4, stop);
+        alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
+        jcc_l(j, 5, stop);
+        alu_mi(j, 1, 7, CPU(OFF(flush_req)), 0);
+        jcc_l(j, 5, stop);
+        alu_mi(j, 1, 7, CPU(OFF(jit_off)), 0);
+        jcc_l(j, 5, stop);
+        mov_rm(j, 4, RAX, CPU(OFF(code_gen)));
+        mov_rm(j, 8, RCX, CPU(OFF(mem)));
+        alu_rm(j, 4, 7, RAX, M(RCX, (int32_t)offsetof(struct b32_mem, code_gen)));
+        jcc_l(j, 5, stop);
+        lea(j, 8, R12, M(R12, -1));                               /* a step toward the poll */
+        O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);
+        l8 = jecxz8(j, 1);                                        /* the run loop polls */
+        call_cont(j, J->mat_dyn);
+        mov_rm(j, 4, RAX, CPU(OFF(eip)));
+        O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);                    /* movzx ebp, ax */
+        lea_tab(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                       /* jecxz: found */
+        jmp_a(j, J->dyn2);
+        jmp_m(j, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 4)));
+        bind8(j, l8);
+        lab_bind(j, stop);
+        alu_rr(j, 4, 6, RAX, RAX);
+        jmp_a(j, J->exit);
+    }
 
     for (k = 0; k < j->nfix; k++) {
         int at = j->fix[k].at, to = j->lab[j->fix[k].lab];
@@ -2452,7 +2717,7 @@ int b32_jit_create(b32_cpu *c)
     J->tab = (uint8_t *)(((uintptr_t)j->p + 63) & ~(uintptr_t)63);
     j->p = J->tab + 24 * (size_t)TAB_SIZE;
     gen_shared(j, J);
-    J->used = J->base_used = ((size_t)(j->p - J->mem) + 15) & ~(size_t)15;
+    J->used = J->base_used = ((size_t)(j->p - J->mem) + 63) & ~(size_t)63;
 #if defined(_WIN32)
     J->rf.BeginAddress = (DWORD)(J->enter - J->mem);
     J->rf.EndAddress = (DWORD)ARENA_SIZE;
@@ -2484,6 +2749,11 @@ void b32_jit_destroy(b32_cpu *c)
     free(J->scratch);
     free(J);
     c->jit = NULL;
+}
+
+void b32_jit_sync(b32_cpu *c)
+{
+    if (c->jit && (c->jit_x87_live || c->jit_mx_live)) ((void (*)(b32_cpu *))c->jit->sync_c)(c);
 }
 
 void b32_jit_flush(b32_cpu *c)

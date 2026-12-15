@@ -408,6 +408,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
         }
     } else {
         /* A fault: the instructions before the faulting one retired. */
+        b32_jit_sync(c);
         if (c->cur && c->cur_first) c->stats.instructions += (uint64_t)(c->cur - c->cur_first);
         c->cur = NULL;
     }

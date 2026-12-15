@@ -6,12 +6,28 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #21: JIT: guest memory, flags and xmm registers in the host's; direct operands and block exits (branch `claude/project-thread-h9xkl4`)
+### PR #26: JIT: operands in place, host calls and the x87 state at the C runtime; Windows baseline in CI (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
-| 3555f39 | 2026-12-15 19:52 | isnotnullable (Fable 5.2) | Docs for PR #21: README (how it works, change of direction, performance rows for each step, measured again with the #19 commit), PERFORMANCE part 7 and plan, ROADMAP (ARM64 backend after 1.0), `b32_cpu_run` budget wording; CHANGES |
+| 40945f3 | 2026-12-15 21:19 | isnotnullable (Fable 5.2) | Docs for PR #26: README (performance rows for each step, Windows CI figures, change of direction), PERFORMANCE part 8 and plan, ROADMAP; CHANGES |
+| 17ba346 | 2026-12-15 21:14 | isnotnullable (Fable 5.2) | JIT: C runtime functions that return a float (`sqrt`, `atan2`, `sin`, ...) keep the guest's x87 registers in the host's: `fnstenv`/`fldenv` around the call and the result pushed by translated code, in place of a whole state save and restore; unit test `win32.x87_fp_leaf` |
+| 87e9a16 | 2026-12-15 21:06 | isnotnullable (Fable 5.2) | JIT: `fnstenv` and `fldenv` inline; jitdiff covers them |
+| 1ac1bed | 2026-12-15 20:45 | isnotnullable (Fable 5.2) | JIT: `bt`/`bts`/`btr`/`btc` with a register bit offset on memory inline; the guest view's reserved ends grow to 256 MiB; jitdiff covers them |
+| 34a1ff7 | 2026-12-15 20:29 | isnotnullable (Fable 5.2) | JIT: blocks start on a 64-byte boundary; call bridge: short path for calls with plain 32-bit arguments; the flags restored inline after a built-in |
+| f00462d | 2026-12-15 20:24 | isnotnullable (Fable 5.2) | JIT: the x87 state stays in the host's x87 across built-ins that do not use it (leaf kind 2); `b32_jit_sync` takes it back after a fault; unit test `win32.x87_across_fault` |
+| 21f7532 | 2026-12-15 20:17 | isnotnullable (Fable 5.2) | JIT: calls to host functions that may run guest code stay in translated code (`hle_go`); `b32_cpu_run` budget comment in the header |
+| 3fef056 | 2026-12-15 20:12 | isnotnullable (Fable 5.2) | JIT: memory operands at a register plus a constant addressed in place, with reserved address space below the guest view and above 4 GiB; `fdp` stored once per run of x87 instructions; software x87 masks reserved control word bits on load; jitdiff: registers near 0 and 4 GiB, `fldcw`/`fnstcw` |
+| a63dadb | 2026-12-15 19:46 | isnotnullable (Fable 5.2) | CI: the Windows real-world job times the same DLL files loaded natively by a 32-bit process (`b32_bench_native32_dll`) |
+
+### PR #21: JIT: guest memory, flags and xmm registers in the host's; direct operands and block exits (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| b7dd6d0 | 2026-12-15 19:45 | isnotnullable (Fable 5.2) | Merge PR #21 into main |
+| d5aaf1e | 2026-12-15 19:41 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 3555f39 | 2026-12-15 19:39 | isnotnullable (Fable 5.2) | Docs for PR #21: README (how it works, change of direction, performance rows for each step, measured again with the #19 commit), PERFORMANCE part 7 and plan, ROADMAP (ARM64 backend after 1.0), `b32_cpu_run` budget wording; CHANGES |
 | 1583f57 | 2026-12-15 19:31 | isnotnullable (Fable 5.2) | Software x87: `fyl2xp1` with x <= -1 and a zero or infinite y gives the zero or infinity real CPUs give (found by CI's live comparison on an AMD EPYC, same on an Intel Xeon) |
 | 6af5e52 | 2026-12-15 19:27 | isnotnullable (Fable 5.2) | CI: drop the temporary step that dumped the MSVC-built DLLs |
 | 3d2f2ca | 2026-12-15 19:27 | isnotnullable (Fable 5.2) | Merge main (PR #22 to PR #25) |
