@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #12: Milestone 5, part 3: structured exceptions and C++ throws (branch `m5-seh`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Docs: exceptions in README, ROADMAP and THIRD_PARTY |
+| 8bde6ab | 2026-12-15 02:16 | isnotnullable (Opus 5.5) | Structured exceptions and C++ throws |
+
 ### PR #11: Milestone 5, part 2: the built-in kernel32 and C runtime, and the zlib check (branch `m5-win32`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| a846f6d | 2026-12-15 02:15 | isnotnullable (Opus 5.5) | Merge PR #11 into main |
+| c50c9dc | 2026-12-15 02:15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | 25280da | 2026-12-15 02:10 | isnotnullable (Opus 5.5) | Update CHANGES |
 | 83f5e62 | 2026-12-15 02:10 | isnotnullable (Opus 5.5) | Win32 layer: no clashes with windows.h names on MSVC |
 | 3048d59 | 2026-12-15 02:07 | isnotnullable (Opus 5.5) | Docs: the Windows layer and the real-world check in README, ROADMAP and THIRD_PARTY |
