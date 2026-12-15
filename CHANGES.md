@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #6: Milestone 4, part 1: the x87 FPU (branch `m4-fpu-sse`)
+### PR #7: Milestone 4, part 2: MMX, SSE and SSE2 (branch `m4-simd`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 434523f | 2026-12-15 00:26 | isnotnullable (Opus 5.5) | MMX, SSE and SSE2, checked against real CPUs |
+
+### PR #6: Milestone 4, part 1: the x87 FPU (branch `m4-fpu-sse`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| d4f8b65 | 2026-12-14 23:59 | isnotnullable (Opus 5.5) | Merge PR #6 into main |
+| e1a7854 | 2026-12-14 23:59 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
 | e910cc0 | 2026-12-14 23:58 | isnotnullable (Opus 5.5) | x87 FPU on a software 80-bit float core, checked against real CPUs |
 
 ### PR #5: README: feature status table (branch `readme-feature-status`)

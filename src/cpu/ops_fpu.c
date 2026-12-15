@@ -83,6 +83,7 @@ static void begin(b32_cpu *c, const b32_insn *in, f80_env *e)
     e->rc = (FPU->cw >> 10) & 3;
     e->pc = pc_bits(FPU->cw);
     e->exc = 0;
+    e->fmt = 0;
 }
 
 /* Folds exceptions into the status word. C1 takes the round-up bit unless
@@ -776,7 +777,12 @@ static b32_f80 log2_of(f80_env *e, b32_f80 x, int plus1, b32_f80 y)
         if (ky == F80_ZERO) return f80_make(F80_SIGN(y) ^ F80_SIGN(x), 0, 0);
         if (ky == F80_INF) return f80_make(F80_SIGN(y) ^ F80_SIGN(x), 0x7FFF, 0x8000000000000000ull);
         ex = top_exp(x);
-        if (ex < -60) return mul_inexact(e, mul_inexact(e, x, F_LOG2E), y);
+        if (ex < -60) {
+            /* log2(1 + x) = x log2(e) for tiny x: multiply in the order that
+             * keeps the intermediate product out of the denormal range */
+            if (ex < -16000 && top_exp(y) > 0) return mul_inexact(e, mul_inexact(e, x, y), F_LOG2E);
+            return mul_inexact(e, mul_inexact(e, x, F_LOG2E), y);
+        }
         if (ex > 60) l = f80_from_double(e, (double)ex + log2(scaled(x, ex)));
         else l = f80_from_double(e, log1p(scaled(x, 0)) * 1.44269504088896340736);
     }

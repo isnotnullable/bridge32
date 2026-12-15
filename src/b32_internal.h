@@ -253,6 +253,9 @@ int b32_decode(b32_cpu *c, uint32_t eip, b32_insn *out);
 
 /* x87 decoding (ops_fpu.c): picks the handler for opcode D8-DF with the
  * ModRM already in `o`; modrm_byte is the raw byte. */
+int b32_simd_opcode(unsigned op);
+int b32_simd_has_imm8(unsigned op);
+int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx);
 void b32_x87_select(b32_insn *o, unsigned opcode, unsigned modrm_byte);
 void b32_fpu_reset(b32_cpu *c);
 /* 0F AE /0../3: fxsave fxrstor ldmxcsr stmxcsr; 9B: fwait */

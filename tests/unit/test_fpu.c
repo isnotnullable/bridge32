@@ -1,6 +1,6 @@
 /*
- * x87 unit: arithmetic through memory, environment save and restore,
- * deferred exceptions and stack faults. The instruction-level checks
+ * x87 and SSE units: arithmetic through memory, environment save and
+ * restore, deferred x87 exceptions, stack faults, SSE faults. The instruction-level checks
  * against real CPUs are in tests/insn.
  *
  * SPDX-License-Identifier: MIT
@@ -103,10 +103,68 @@ static void stack_overflow(void)
     env_free(&e);
 }
 
+static void put_floats(env *e, uint32_t a, float x0, float x1, float x2, float x3)
+{
+    float v[4];
+    v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3;
+    b32_mem_write(e->m, a, v, sizeof v);
+}
+
+static void simd_basic(void)
+{
+    env e; b32_exit_info i; b32_exit r;
+    float f[4];
+    uint32_t d[4] = { 1, 2, 3, 4 };
+    uint16_t w[8] = { 1, 2, 3, 0xFFFF, 10, 20, 30, 1 }, o[4];
+    CHECK(env_init(&e));
+    put_floats(&e, 0x500000, 1, 2, 3, 4);
+    put_floats(&e, 0x500010, 10, 20, 30, 40);
+    b32_mem_write(e.m, 0x500020, d, sizeof d);
+    b32_mem_write(e.m, 0x500030, w, sizeof w);
+    r = RUN(&e, prog_simd_basic, &i);
+    CHECK_EQ(r, B32_EXIT_INT);
+    b32_mem_read(e.m, 0x500100, f, sizeof f);
+    CHECK(f[0] == 11 && f[1] == 22 && f[2] == 33 && f[3] == 44);
+    CHECK(get_double(&e, 0x500110) == -7.0);
+    CHECK_EQ(env_rd32(&e, 0x500120), 4);
+    CHECK_EQ(env_rd32(&e, 0x50012C), 1);
+    b32_mem_read(e.m, 0x500130, o, sizeof o);
+    CHECK(o[0] == 11 && o[1] == 22 && o[2] == 33 && o[3] == 0);   /* 0xFFFF + 1 wraps */
+    {
+        uint8_t fx[512];
+        b32_cpu_get_fxstate(e.c, fx);
+        CHECK_EQ(fx[4], 0);                       /* emms emptied the x87 stack */
+    }
+    env_free(&e);
+}
+
+static void simd_fault(void)
+{
+    env e; b32_exit_info i; b32_exit r;
+    const uint32_t mx = 0x1D80;
+    uint8_t fx[512];
+    CHECK(env_init(&e));
+    b32_mem_write(e.m, 0x500000, &mx, 4);
+    put_floats(&e, 0x500010, 1, 0, 0, 0);
+    r = RUN(&e, prog_simd_fault, &i);
+    CHECK_EQ(r, B32_EXIT_SIMD);
+    CHECK_EQ(i.eip, PROG_ORG + 18);               /* at the divss */
+    b32_cpu_get_fxstate(e.c, fx);
+    CHECK_EQ(fx[24] & 0x3F, 0x04);                /* ZE */
+    CHECK_EQ(fx[160], 0x00);                      /* xmm0 still 1.0 */
+    CHECK_EQ(fx[163], 0x3F);
+    r = RUN(&e, prog_simd_align, &i);
+    CHECK_EQ(r, B32_EXIT_GP);
+    CHECK_EQ(i.eip, PROG_ORG);
+    env_free(&e);
+}
+
 B32T_SUITE(b32t_fpu) = {
     { "fpu.arith", arith },
     { "fpu.save_restore", save_restore },
     { "fpu.deferred_fault", deferred_fault },
     { "fpu.stack_overflow", stack_overflow },
+    { "simd.basic", simd_basic },
+    { "simd.fault", simd_fault },
     B32T_END
 };
