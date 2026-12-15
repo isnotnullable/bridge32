@@ -23,10 +23,7 @@
 
 * Older and unusual hardware, as edge cases. **v1 (for game dependencies) does what suits them best:** a guest sees a plain SSE2-era Intel CPU. CPUID reports GenuineIntel, family 6 model 13, with FPU, TSC, CX8, CMOV, MMX, FXSR, SSE and SSE2, no SSE3, and no extended leaves, so no 3DNow!. Code that picks a path by CPUID therefore takes its x87, MMX or SSE path. v1 matches modern Intel and AMD CPUs and does not emulate the x87 quirks of Cyrix, VIA and IDT CPUs, the Pentium FDIV bug, or the lower `fsin`/`fcos` precision of older CPUs. In v1, 3DNow! would only be added if a real mod needs it and has no fallback. **Later, for broad compatibility:** offer these as opt-in options (3DNow! and extended CPUID leaves, vendor-specific x87 behaviour, CPUID profiles of older CPUs), next to `b32_cpu_set_fp_model`.
 * Extend `b32_cpu_set_fp_model` beyond `rcpps`/`rsqrtps`: AMD's own answers where the SDM leaves results or flags undefined (integer flags such as AF after `mul`, `bsf`/`bsr` with a zero source, x87 transcendental rounding, `fprem`'s partial step), and more tables if CI ever finds a CPU generation that differs (Zen 3 to Zen 5 and two Xeon generations agree today).
-* Spin the software 80-bit float core (`src/cpu/f80.c`) out as a small
-  standalone C library, so that 64-bit programs can get x87-exact results
-  without an x87 unit. Future CPUs may drop x87, so the x87 tests must not
-  depend on a host x87 either: keep recorded golden vectors for them.
+* Spin the software 80-bit float core (`src/cpu/f80.c`) out as a small standalone C library, so that 64-bit programs can get x87-exact results without an x87 unit. Future CPUs may drop x87, so the x87 tests must not depend on a host x87 either: keep recorded golden vectors for them.
 * x86-64 and ARM64 JIT backends that consume the decoded `b32_insn` records.
 * ARM64 hosts in CI (Linux and Windows on ARM).
 * `lock` semantics for guests that share memory between threads (not needed while guests are single-threaded), and `#UD` for `lock` on forms that don't allow it.

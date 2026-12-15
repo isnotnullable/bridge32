@@ -1,7 +1,7 @@
 # bridge32
 
 > [!WARNING]
-> **Work in progress.** bridge32 can load a DLL and run its integer code, but there is no floating point and no Windows API layer yet, so almost no real DLL will run. The API will change without notice, and nothing here is ready for production use.
+> **Work in progress.** bridge32 can load a DLL and run its integer, x87, MMX and SSE code, and the host and guest can call each other with typed signatures. There is no Windows API layer yet (kernel32 and the C runtime come next), so a real DLL runs only if the host provides every function it imports. The API will change without notice, and nothing here is ready for production use.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
@@ -55,6 +55,7 @@ bridge32 aims at the space between these: a C11 library with no dependencies, MI
 * **Flags** are evaluated lazily. Arithmetic records its operands and the six status flags are worked out only when something reads them.
 * **Faults** (page faults, divide errors, invalid opcodes) stop the run with the guest state as it was before the faulting instruction, so the host can fix the cause and resume.
 * **Host functions** are reached through a trap: `0F 3F` and a 32-bit index, an opcode no x86 CPU defines, followed by `ret` or `ret n`. The loader points each import the host provides at such a thunk. A host function can call back into the guest, to any depth.
+* **Typed calls** cross between host and guest through signature strings such as `"d(dfi)"` (returns a double, takes a double, a float and an int). The bridge lays arguments out the way 32-bit MSVC code expects them and returns results in eax, edx:eax or st(0). A host function can be handed to the guest as a plain function pointer, and variadic functions get the guest address of their arguments, which `b32_format` turns into text with msvcrt's `printf` rules.
 * **The loader** maps a PE32 DLL from memory: sections and protections, base relocations, imports and delay-load imports (bound at load time), forwarded exports, static TLS and `DllMain`. Dependencies the host doesn't provide are asked for through a callback. An import nobody provides becomes a stub that stops the run with its name, so a missing API shows up as a clear error instead of a crash.
 
 ## Building
@@ -123,6 +124,26 @@ uint32_t args[2] = { 2, 3 }, ret;
 if (b32_process_call(p, b32_module_export(mod, "add"), B32_CDECL, args, 2, &ret, NULL) != B32_EXIT_NONE)
     puts(b32_process_last_error(p));
 b32_process_destroy(p);
+```
+
+Typed calls in both directions, with a host function the guest can call through a pointer:
+
+```c
+/* void (*print)(const char *fmt, ...), for the guest to call */
+static void host_print(b32_process *p, void *user, const b32_val *args, b32_val *ret)
+{
+    char text[1024];
+    b32_format(p, text, sizeof text, args[0].p, args[1].p);  /* fmt, first variadic argument */
+    fputs(text, stdout);
+}
+
+uint32_t print_fn = b32_process_host_callback(p, B32_CDECL, "v(p.)", host_print, NULL);
+
+/* double scale(double x, float k, int n), exported by the DLL */
+b32_val a[3], r;
+a[0].d = 1.5; a[1].f = 2.0f; a[2].i = 3;
+if (b32_process_call_sig(p, b32_module_export(mod, "scale"), B32_CDECL, "d(dfi)", a, &r, NULL) == B32_EXIT_NONE)
+    printf("%g\n", r.d);
 ```
 
 Running raw code on the CPU without the loader:
