@@ -73,12 +73,36 @@ What is left is the interpreter itself: the per-instruction work of the x87 hand
 
 * ARM64 hosts keep the software core.
 
+## Step 2, part 1: the JIT's integer core (December 2026)
+
+On x86-64 hosts (Windows, Linux, macOS), guest code is now translated to host code (`src/cpu/jit.c`). It works on the same decoded blocks as the interpreter:
+
+* Integer instructions are translated inline: `mov` in all its forms, `lea`, the ALU group, `test`, `inc`/`dec`, `neg`/`not`, shifts and rotates (not through carry), `imul`, `movzx`/`movsx`, `setcc`, `cmovcc`, `push`/`pop`, `leave`, `call`, `ret`, `jmp`, `jcc` and the `loop` family.
+* Every other instruction calls the interpreter's handler for that record, so all of the ISA works from the start and both paths share one definition of each instruction. Float and SSE code goes this way for now.
+* The guest registers stay in host registers while host code runs. Memory accesses check the page flags inline, as the interpreter's fast path does, and fall back to the handler when the check fails, so faults stay precise and self-modifying code is still caught.
+* Flags stay lazy in memory, so translated code and handlers mix freely, but `cmp` + `jcc` becomes `cmp` + `jcc` on the host: the translator tracks whether the host's own flags still hold the guest's.
+* Blocks jump straight to each other once linked, and through an eip table otherwise (`ret`, indirect jumps).
+* `b32_cpu_set_jit` or the environment variable `BRIDGE32_JIT=0` switch it off; `b32_bench --no-jit` measures the interpreter.
+
+It is checked the same way as the interpreter. `b32_insntest -jit` runs every vector as the first instruction of a translated block. The golden set and the 700,000 live cases match the hardware, and CI runs them on Linux and Windows. The unit tests, zlib, Lua and the exception DLL all run with the JIT on.
+
+| Workload | Native | Interpreter | JIT | Slowdown now |
+|---|---:|---:|---:|---:|
+| Integer (CRC, insertion sort, hashing) | 8.8 ms | 246 ms (29x) | 59 ms | **6.6x** |
+| zlib compress, 2 MB, level 6 | 45 ms | 902 ms (20x) | 144 ms | **3.2x** |
+| zlib uncompress, 2 MB | 3.3 ms | 68 ms (22x) | 11.5 ms | **3.4x** |
+| Lua script (fib, strings, sort, math) | 27 ms | 1500 ms (58x) | 317 ms | **11.6x** |
+| Game frame, 64 entities, x87 | 7 µs | 0.76 ms (112x) | 0.78 ms | 108x |
+| Game frame, 64 entities, SSE | 7 µs | 0.50 ms (71x) | 0.50 ms | 70x |
+
+Integer code is 4x to 7x faster than with the interpreter, and zlib is within about 3x of native. The float kernels have not moved yet, because their x87 and SSE instructions still go through the handlers. That is the next step.
+
 ## Plan towards 2x
 
-1. **Hardware float fast paths (no JIT), done for SSE and x87 on x86-64 hosts (see above).**
-   * On x86-64 hosts, run guest SSE arithmetic on the host's SSE with the guest's MXCSR loaded. It is the same instruction set, so results, flags, NaNs, DAZ and FTZ are bit-exact.
-   * Run the x87 on the host's x87 (`long double` with GCC and Clang, an assembly file for MSVC).
-   * Keep the software core for ARM64 hosts and for hosts without an x87, as the backlog requires.
-   * Expected effect: float-heavy code drops from 120x to 300x down to around the integer level (20x to 40x).
-2. **A JIT from x86-32 to x86-64** that consumes the decoded `b32_insn` blocks. Most guest instructions map to one or two host instructions; flags come from the host's own flags; and guest memory is a single base register plus offset, because the guest address space is one 4 GiB reservation. Expected effect: 1.5x to 3x on integer and SSE code, which is the only realistic way to get near 2x. An ARM64 backend would come later.
+1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
+2. **A JIT from x86-32 to x86-64**, in steps:
+   * **Integer core: done** (see above).
+   * **SSE and x87 inline.** Scalar and packed SSE moves and arithmetic map one to one onto the host's SSE. The x87 needs its register stack, tags and status word kept consistent with the handlers. This is what the game-frame kernels wait for.
+   * **Less overhead per instruction.** Skip lazy-flag stores that a later instruction overwrites, keep the page check out of stack accesses that cannot fault, and predict `ret` targets. Then measure again; if memory checks still dominate, map guest page permissions onto host page protection so that ordinary loads and stores need no check at all.
+   * An ARM64 backend would come later.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.
