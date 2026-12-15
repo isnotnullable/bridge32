@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Docs: remove stale statements from the README warning, describe typed calls, update THIRD_PARTY |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 2f05b16 | 2026-12-15 01:53 | isnotnullable (Opus 5.5) | Docs: remove stale statements from the README warning, describe typed calls, update THIRD_PARTY |
 | ceba1be | 2026-12-15 01:29 | isnotnullable (Opus 5.5) | Typed calls both ways, host callbacks, varargs formatting and a guest heap |
 
 ### PR #9: Roadmap: older and unusual hardware (branch `roadmap-exotic-hw`)
