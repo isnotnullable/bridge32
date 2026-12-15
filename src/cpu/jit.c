@@ -16,8 +16,8 @@
  *     while the guest masks every exception.
  *   - The guest registers live in host registers while host code runs:
  *     eax..edi in r8 r9 r10 r11 rsi rdi r14 r15. rbx holds the b32_cpu,
- *     r12 the page flags, r13 the host address of guest address 0; rax rcx
- *     rdx and rbp are scratch. Guest registers are written back to the
+ *     r12 the instructions left before host code must stop, r13 the host
+ *     address of guest address 0; rax rcx rdx and rbp are scratch. Guest registers are written back to the
  *     b32_cpu before every call into C and loaded again after it.
  *   - Memory accesses go through the guest view of guest memory (mem.c),
  *     whose host page protection follows the guest's, with no check at all.
@@ -39,9 +39,12 @@
  *     cmp + jcc. Where they do not, it rebuilds them from the lazy state.
  *   - A block leaves by jumping to the next block's host code: directly,
  *     once the jump has been linked, or through a direct-mapped eip table.
- *     Each block first compares the retired-instruction count with
- *     jit_limit; budgets, stops and writes to translated code end a run of
- *     host code that way.
+ *     r12 counts the instructions left (jit_limit less the retired count,
+ *     which is written back whenever C code may look). Each block first
+ *     tests it, and subtracts its length when it leaves; budgets end a run
+ *     of host code that way. Stops and writes to translated code set
+ *     jit_limit to 0, which is looked at after handler calls, on backward
+ *     jumps and on jumps through the table.
  *   - Instructions that may run a nested guest call (HLE traps) or end the
  *     run (int, hlt, faults decoded as instructions) are left to the run
  *     loop, which executes them with the interpreter after the host code.
@@ -405,6 +408,10 @@ static stub *stub_new(jc *j, int type)
 
 /* ---- guest state helpers ------------------------------------------------- */
 
+/* n more guest instructions have retired. r12 counts down to the point
+ * where host code must stop (see the head of each block). */
+static void retire(jc *j, uint32_t n) { alu_ri(j, 8, 5, R12, n); }
+
 static void spill(jc *j)
 {
     int i;
@@ -619,14 +626,16 @@ static void guard_x(jc *j, int a, int n, int mode, int aligned)
     mov_rr(j, 4, RAX, a);
     shift_ri(j, 4, 5, RAX, 12);
     if (mode == GR) {
-        mop m = MX(R12, RAX, 0, 0);
-        O(j, 1, 0xF6, 1, 0, -1, &m, 0);      /* test byte [r12+rax], R */
+        mop m = M(RAX, 0);
+        alu_rm(j, 8, 0, RAX, CPU(OFF(pflags)));
+        O(j, 1, 0xF6, 1, 0, -1, &m, 0);      /* test byte [pflags+rax], R */
         eb(j, B32_PF_R);
         jcc_l(j, 4, slow);                   /* jz */
     } else {
         unsigned msk = mode == GW ? B32_PF_W | B32_PF_CODE : B32_PF_R | B32_PF_W | B32_PF_CODE;
         unsigned want = mode == GW ? B32_PF_W : B32_PF_R | B32_PF_W;
-        movzx_rm(j, RAX, MX(R12, RAX, 0, 0), 1);
+        alu_rm(j, 8, 0, RAX, CPU(OFF(pflags)));
+        movzx_rm(j, RAX, M(RAX, 0), 1);
         alu_ri(j, 4, 4, RAX, msk);
         alu_ri(j, 4, 7, RAX, want);
         jcc_l(j, 5, slow);                   /* jne */
@@ -1419,7 +1428,14 @@ static int emit_insn(jc *j, const b32_insn *in)
  * finds the target's host code and aims the jmp at it. */
 static void exit_static(jc *j, uint32_t target)
 {
-    alu_mi(j, 8, 0, CPU(O_ICOUNT), j->b->real);
+    retire(j, j->b->real);
+    if (target <= j->b->insn[j->b->n - 1].addr) {
+        /* a backward jump: a stop asked for from outside (jit_limit = 0)
+         * must not wait for the count to run out */
+        alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
+        mov_ri(j, RAX, target);
+        jcc_a(j, 4, j->J->exit_eip);
+    }
     mov_ri(j, RAX, target);
     eb(j, 0x48); eb(j, 0x8D); eb(j, 0x0D); e32(j, 1);   /* lea rcx, [rip + 1] */
     jmp_a(j, j->J->link);
@@ -1427,7 +1443,7 @@ static void exit_static(jc *j, uint32_t target)
 /* Leaves for the eip in eax. */
 static void exit_dyn(jc *j)
 {
-    alu_mi(j, 8, 0, CPU(O_ICOUNT), j->b->real);
+    retire(j, j->b->real);
     jmp_a(j, j->J->dispatch);
 }
 
@@ -1475,7 +1491,8 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         jcc_l(j, 5, dyn);
         mov_rr(j, 4, RAX, RSI);
         shift_ri(j, 4, 5, RAX, 12);
-        { mop m = MX(R12, RAX, 0, 0); O(j, 1, 0xF6, 1, 0, -1, &m, 0); eb(j, B32_PF_R); }
+        alu_rm(j, 8, 0, RAX, CPU(OFF(pflags)));
+        { mop m = M(RAX, 0); O(j, 1, 0xF6, 1, 0, -1, &m, 0); eb(j, B32_PF_R); }
         jcc_l(j, 4, dyn);
         O(j, 1, 0xF6, 1, 0, RSI, NULL, F_BM);                     /* test sil, 3 */
         eb(j, 3);
@@ -1484,14 +1501,14 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         mov_rm(j, 4, RAX, GMEM(RSI));
         j->notrap = 0;
         lea(j, 4, RSI, M(RSI, 4 + ret_n));
-        alu_mi(j, 8, 0, CPU(O_ICOUNT), 1);                        /* the ret */
+        retire(j, 1);                        /* the ret */
         exit_dyn(j);
         lab_bind(j, dyn);
         mov_rm(j, 4, RAX, CPU(OFF(eip)));
     }
     exit_dyn(j);
     lab_bind(j, out);
-    alu_mi(j, 8, 0, CPU(O_ICOUNT), j->b->real);
+    retire(j, j->b->real);
     mov_rm(j, 4, RAX, CPU(OFF(eip)));
     jmp_a(j, j->J->exit_eip);
 }
@@ -1619,7 +1636,7 @@ static void emit_stubs(jc *j)
                 if (s->remat) call_cont(j, j->J->mat_dyn);
                 jmp_l(j, s->back);
                 lab_bind(j, bail);
-                alu_mi(j, 8, 0, CPU(O_ICOUNT), (uint32_t)s->i + 1);
+                retire(j, (uint32_t)s->i + 1);
                 mov_ri(j, RAX, j->b->insn[s->i].addr + j->b->insn[s->i].len);
                 jmp_a(j, j->J->exit_eip);
                 break;
@@ -1682,9 +1699,8 @@ static void emit_body(jc *j, uint32_t jn)
 
     /* stop here when the run loop wants control back */
     stop = stub_new(j, ST_STOP);
-    mov_rm(j, 8, RCX, CPU(O_ICOUNT));
-    alu_rm(j, 8, 7, RCX, CPU(OFF(jit_limit)));
-    jcc_l(j, 3, stop->lab);                      /* jae */
+    test_rr(j, 8, R12, R12);
+    jcc_l(j, 14, stop->lab);                     /* jle */
 
     for (i = 0; i < jn && !j->full && !j->toomany; i++) {
         const b32_insn *in = &b->insn[i];
@@ -1712,7 +1728,7 @@ static void emit_body(jc *j, uint32_t jn)
     if (jn < n) {
         flush_fip(j);
         /* the run loop executes the last record */
-        alu_mi(j, 8, 0, CPU(O_ICOUNT), jn);
+        retire(j, jn);
         mov_mi(j, 4, CPU(OFF(eip)), b->eip);
         mov_ri64(j, RAX, (uint64_t)(uintptr_t)&b->insn[jn]);
         jmp_a(j, j->J->exit);
@@ -1838,7 +1854,9 @@ static void gen_shared(jc *j, struct b32_jit *J)
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xEC); eb(j, 0x28);          /* sub rsp, 40  */
     mov_rr(j, 8, RBX, ARG1);
     mov_rr(j, 8, RAX, ARG2);
-    mov_rm(j, 8, R12, CPU(OFF(pflags)));
+    mov_rm(j, 8, R12, CPU(OFF(jit_limit)));
+    mov_mr(j, 8, CPU(OFF(jit_end)), R12);
+    alu_rm(j, 8, 5, R12, CPU(O_ICOUNT));                         /* r12 = limit - count */
     mov_rm(j, 8, R13, CPU(OFF(jit_mbase)));
     reload(j);
     mov_mi(j, 1, CPU(OFF(jit_mx_live)), 0);
@@ -1849,6 +1867,9 @@ static void gen_shared(jc *j, struct b32_jit *J)
     J->exit = j->p;
     j->nlab = j->nfix = 0;
     spill(j);
+    mov_rm(j, 8, RCX, CPU(OFF(jit_end)));
+    alu_rr(j, 8, 5, RCX, R12);
+    mov_mr(j, 8, CPU(O_ICOUNT), RCX);
     mx_sync(j);
     mov_rr(j, 8, RBP, RAX);
     x87_sync(j);
@@ -1867,6 +1888,8 @@ static void gen_shared(jc *j, struct b32_jit *J)
 
     /* dispatch: eax is the next eip */
     J->dispatch = j->p;
+    alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
+    jcc_a(j, 4, J->exit_eip);                                     /* a stop was asked for */
     movzx_rr(j, RCX, RAX, 2);
     shift_ri(j, 4, 4, RCX, 4);
     alu_rm(j, 8, 0, RCX, CPU(OFF(jit_tab)));
@@ -1895,6 +1918,9 @@ static void gen_shared(jc *j, struct b32_jit *J)
     spill(j);
     mov_mr(j, 8, CPU(OFF(cur)), RAX);
     mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
+    mov_rm(j, 8, RCX, CPU(OFF(jit_end)));
+    alu_rr(j, 8, 5, RCX, R12);
+    mov_mr(j, 8, CPU(O_ICOUNT), RCX);                             /* the count, for a fault */
     mx_sync(j);
     x87_sync(j);
     mov_rm(j, 8, RAX, CPU(OFF(cur)));
@@ -1902,6 +1928,21 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_rr(j, 8, ARG2, RAX);
     call_m(j, M(RAX, 0));                                         /* call [rax]: fn */
     reload(j);
+    {
+        /* The handler may have asked for a stop (a write to translated
+         * code, b32_cpu_stop): then the next block must not start. Moving
+         * r12 and jit_end down together keeps the count and makes every
+         * block head stop. */
+        int ok = lab_new(j);
+        alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
+        jcc_l(j, 5, ok);
+        test_rr(j, 8, R12, R12);
+        jcc_l(j, 14, ok);                                         /* stopping already */
+        mov_ri64(j, RCX, (uint64_t)1 << 62);
+        alu_rr(j, 8, 5, R12, RCX);
+        { mop m = CPU(OFF(jit_end)); O(j, 8, 0x29, 1, RCX, -1, &m, 0); }   /* sub [jit_end], rcx */
+        lab_bind(j, ok);
+    }
     jmp_r(j, RBP);
 
     /* mx_load: loads the guest's MXCSR when it masks every exception */

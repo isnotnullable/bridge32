@@ -371,7 +371,10 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
                 /* Host code runs this block and those it leads to, until
                  * it needs the loop again. */
                 const b32_insn *rest;
-                c->jit_limit = limit;
+                /* host code counts down to the limit in a signed register:
+                 * no further than 2^61 instructions at a time */
+                c->jit_limit = limit - c->stats.instructions > ((uint64_t)1 << 61)
+                                   ? c->stats.instructions + ((uint64_t)1 << 61) : limit;
                 rest = b32_jit_run(c, b);
                 c->cur = NULL;
                 prev = NULL;
