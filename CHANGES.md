@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Docs for PR #19; CHANGES |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 86682ac | 2026-12-15 17:38 | isnotnullable (Opus 5.5) | Docs for PR #19; CHANGES |
 | beb912f | 2026-12-15 17:36 | isnotnullable (Opus 5.5) | jitdiff: x87 programs and FXSAVE state, -x HEX; interpreter: fld st(i) underflow keeps C1 clear |
 | b644b1b | 2026-12-15 17:33 | isnotnullable (Opus 5.5) | JIT: check the x87 and MXCSR state once per block, defer fip/fop stores |
 
