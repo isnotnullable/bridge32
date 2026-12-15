@@ -6,11 +6,12 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### README: native 32-bit code as the performance baseline (branch `claude/project-thread-udb7d0`)
+### PR #23: README: native 32-bit code as the performance baseline (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | README: the premise (DLLs that cannot be rebuilt); performance table against the same 32-bit code run natively, every row measured again; `native32.c` times Lua; `perf_history.py --native32` |
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| f3d4943 | 2026-12-15 18:38 | isnotnullable (Fable 5.2) | README: the premise (DLLs that cannot be rebuilt); performance table against the same 32-bit code run natively, every row measured again; `native32.c` times Lua; `perf_history.py --native32` |
 
 ### PR #20: README: performance history, baseline to main; the change of direction (branch `claude/project-thread-udb7d0`)
 
