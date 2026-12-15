@@ -9,7 +9,7 @@
 #   tools/perf_history.py --bench-dll build-bench/bench.dll \
 #       --zlib-dll build-zlib32/libzlib.dll --zlib-source zlib-native-src \
 #       --lua-dll build-lua32/lua54.dll --lua-source lua-src \
-#       ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904
+#       ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904 41af043 bb916ad
 #
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 isnotnullable
@@ -27,6 +27,7 @@ def fmt(ms, name):
     for key, n in PER.items():
         if key in name:
             ms /= n
+    if ms >= 100: return "%.0f ms" % ms
     if ms >= 1: return "%.3g ms" % ms
     if ms >= 1e-3: return "%.3g us" % (ms * 1e3)
     return "%.3g ns" % (ms * 1e6)

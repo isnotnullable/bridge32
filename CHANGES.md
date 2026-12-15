@@ -10,7 +10,26 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | README: performance history from the baseline to main, measured on one machine; `tools/perf_history.py`, `tests/bench/native32.c`; docs |
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Merge main (PR #18, PR #19); README rows for both, measured on the same machine |
+| 389b227 | 2026-12-15 17:45 | isnotnullable (Opus 5.5) | README: performance history from the baseline to main, measured on one machine; `tools/perf_history.py`, `tests/bench/native32.c`; docs |
+
+### PR #19: Performance: x87 and MXCSR state checks once per block, deferred fip/fop; x87 in the differential test (branch `jit-x87-state`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-15 | isnotnullable (Opus 5.5) | Update CHANGES for the merge |
+| 86682ac | 2026-12-15 17:38 | isnotnullable (Opus 5.5) | Docs for PR #19; CHANGES |
+| beb912f | 2026-12-15 17:36 | isnotnullable (Opus 5.5) | jitdiff: x87 programs and FXSAVE state, -x HEX; interpreter: fld st(i) underflow keeps C1 clear |
+| b644b1b | 2026-12-15 17:33 | isnotnullable (Opus 5.5) | JIT: check the x87 and MXCSR state once per block, defer fip/fop stores |
+
+### PR #18: Performance: dead lazy-flag stores; JIT differential test (branch `jit-overhead`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 41af043 | 2026-12-15 17:36 | isnotnullable (Opus 5.5) | Merge PR #18 into main |
+| af99e14 | 2026-12-15 17:28 | isnotnullable (Opus 5.5) | Update CHANGES for the merge; tidy the jitdiff header comment |
+| 36dc0ad | 2026-12-15 17:28 | isnotnullable (Opus 5.5) | jitdiff: mask AF on the stack copy of pushf too (AMD CI hosts set it differently after shifts) |
+| a4a9fe8 | 2026-12-15 17:24 | isnotnullable (Opus 5.5) | JIT: leave out lazy-flag stores the next flag write overwrites; b32_jitdiff random-program test; docs |
 
 ### PR #17: Performance: direct C runtime calls, mul/div and x87 transcendentals (branch `crt-fast`)
 

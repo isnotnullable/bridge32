@@ -32,6 +32,13 @@ add_test(NAME insn_golden_run
 add_test(NAME insn_golden_jit
   COMMAND b32_insntest -jit ${CMAKE_CURRENT_SOURCE_DIR}/insn/vectors/golden.b32v)
 
+# Random multi-instruction programs: the JIT against the interpreter.
+add_executable(b32_jitdiff jitdiff/jitdiff.c)
+target_link_libraries(b32_jitdiff PRIVATE bridge32)
+target_compile_options(b32_jitdiff PRIVATE ${B32_WARN})
+add_test(NAME jit_diff COMMAND b32_jitdiff -n 20000)
+set_tests_properties(jit_diff PROPERTIES SKIP_RETURN_CODE 77)
+
 # Loader test on real DLLs. They need a 32-bit Windows compiler, so they are
 # built separately from tests/dll; point BRIDGE32_TEST_DLL_DIR at the result.
 add_executable(b32_dlltest dlltest/dlltest.c)
