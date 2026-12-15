@@ -910,6 +910,28 @@ static void emit_xchg(jc *j, int a, int b, unsigned sz)
     st_greg(j, b, RAX, sz, RDX);
 }
 
+/* For an instruction that changes one status flag where the interpreter
+ * keeps the others (bt: CF, bsf: ZF) while the host leaves them undefined:
+ * keep_begin takes the flags aside in eax before it, keep_end puts them
+ * back with the one flag (setcc code cc, bit `bit` of lahf's byte) from
+ * the instruction. Uses rax and rcx. */
+static void keep_begin(jc *j)
+{
+    fl_need(j);
+    setcc_r(j, 0, RAX);                  /* seto al */
+    eb(j, 0x9F);                         /* lahf    */
+}
+static void keep_end(jc *j, unsigned cc, unsigned bit)
+{
+    setcc_r(j, cc, RCX);
+    O_ah(j, 0x80, 1, 4); eb(j, ~(1u << bit) & 0xFFu);   /* and ah, ~flag */
+    if (bit) shift_ri(j, 1, 4, RCX, bit);
+    O_ah(j, 0x08, 1, RCX);                              /* or ah, cl     */
+    alu_ri(j, 1, 0, RAX, 0x7F);
+    eb(j, 0x9E);                                        /* sahf          */
+    fl_set(j);
+}
+
 static void push_addr(jc *j)
 {
     lea(j, 4, RDX, M(RSI, -4));
@@ -1101,7 +1123,65 @@ static int emit_insn(jc *j, const b32_insn *in)
             return 1;
         }
         if (in->fn == T->nop) return 1;
+        if (op == 0xBA && in->fn == T->bt_rm_i[v][m]) {
+            /* bt bts btr btc r/m, imm8: the bit is inside the operand */
+            if (m) { if (!ea(j, in)) return 0; guard(j, RDX, SZB(v), in->op ? GRW : GR); }
+            keep_begin(j);
+            O_d(j, SZB(v), 0x0FBA, 2, 4 + in->op, rm);
+            eb(j, in->imm & 0xFF);
+            keep_end(j, 2, 0);
+            return 1;
+        }
+        if ((op & 0xE7) == 0xA3 && !m && in->fn == T->bt_rm_r[v][0]) {
+            /* ... r, r. With a memory operand the bit may be anywhere
+             * in memory: the handler's */
+            keep_begin(j);
+            O(j, SZB(v), 0x0F00u | op, 2, G[in->reg], G[in->rm], NULL, 0);
+            keep_end(j, 2, 0);
+            return 1;
+        }
+        if ((op == 0xBC || op == 0xBD) && v == 2 && in->fn == T->bsf[2][m]) {
+            /* bsf / bsr: a zero source leaves the destination alone */
+            if (m) { if (!ea(j, in)) return 0; guard(j, RDX, 4, GR); }
+            keep_begin(j);
+            O_d(j, 4, 0x0F00u | op, 2, G[in->reg], rm);
+            keep_end(j, 4, 6);
+            return 1;
+        }
+        if ((op == 0xA4 || op == 0xA5 || op == 0xAC || op == 0xAD) && v == 2 && in->fn == T->shld[2][m]) {
+            unsigned cnt = in->imm & 31u;
+            if (m) {
+                if (!ea(j, in)) return 0;
+                guard(j, RDX, 4, in->imm2 || cnt ? GRW : GR);
+            }
+            if (!in->imm2 && cnt == 0) {
+                if (m) ld_mem(j, RAX, 2, RDX);           /* only the read */
+                return 1;
+            }
+            fl_need(j);                                  /* a zero count keeps the flags */
+            if (in->imm2) mov_rr(j, 4, RCX, G[B32_ECX]);
+            O_d(j, 4, 0x0F00u | op, 2, G[in->reg], rm);
+            if (!in->imm2) eb(j, cnt);
+            fl_set(j);
+            return 1;
+        }
+        if (op == 0xAE && m && in->fn == b32_h_stmxcsr) {
+            /* the host's MXCSR is the guest's while SSE state is loaded */
+            if (!ea(j, in)) return 0;
+            guard(j, RDX, 4, GW);
+            need_mx(j);
+            { mop mm = GMEM(RDX); O(j, 4, 0x0FAE, 2, 3, -1, &mm, 0); }
+            return 1;
+        }
         return 0;
+    }
+    if (op == 0xD7 && in->fn == T->xlat && !in->asz16) {
+        movzx_rr(j, RAX, G[B32_EAX], 1);
+        lea(j, 4, RDX, MX(G[B32_EBX], RAX, 0, (int32_t)j->c->seg_base[in->seg]));
+        guard(j, RDX, 1, GR);
+        movzx_rm(j, RAX, GMEM(RDX), 1);
+        mov_rr(j, 1, G[B32_EAX], RAX);
+        return 1;
     }
     if (op == 0x9E && in->fn == T->sahf) {
         fl_need(j);                          /* sahf keeps OF */
