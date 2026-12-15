@@ -6,12 +6,13 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### Windows: performance against the DLL files loaded natively; GCC 16 build (branch `claude/project-thread-udb7d0`)
+### PR #25: Windows: performance against the DLL files loaded natively; GCC 16 build (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES |
-| 3410560 | 2026-12-15 18:57 | isnotnullable | `tests/bench/native32_dll.c`: the guest DLLs loaded natively by a 32-bit Windows process; README: Windows figures from a Threadripper 2990WX; GCC 16 `-Werror` fixes in `cpu.c` and `tests/insn/spec.c` |
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| 2082e95 | 2026-12-15 19:01 | isnotnullable (Fable 5.2) | Update CHANGES |
+| 3410560 | 2026-12-15 19:01 | isnotnullable | `tests/bench/native32_dll.c`: the guest DLLs loaded natively by a 32-bit Windows process; README: Windows figures from a Threadripper 2990WX; GCC 16 `-Werror` fixes in `cpu.c` and `tests/insn/spec.c` |
 
 ### PR #22: Docs: corrections from the survey of existing translators (branch `claude/project-thread-0kk9wt`)
 
