@@ -6,12 +6,13 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### Performance history in the README (branch `claude/project-thread-udb7d0`)
+### PR #20: README: performance history, baseline to main; the change of direction (branch `claude/project-thread-udb7d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | README: the change of direction from an interpreter to a translator, and why |
-| b16ae39 | 2026-12-15 17:49 | isnotnullable (Opus 5.5) | Merge main (PR #18, PR #19); README rows for both, measured on the same machine |
+| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| b47dade | 2026-12-15 18:08 | isnotnullable (Fable 5.2) | README: the change of direction from an interpreter to a translator, and why |
+| b16ae39 | 2026-12-15 17:50 | isnotnullable (Opus 5.5) | Merge main (PR #18, PR #19); README rows for both, measured on the same machine |
 | 389b227 | 2026-12-15 17:45 | isnotnullable (Opus 5.5) | README: performance history from the baseline to main, measured on one machine; `tools/perf_history.py`, `tests/bench/native32.c`; docs |
 
 ### PR #19: Performance: x87 and MXCSR state checks once per block, deferred fip/fop; x87 in the differential test (branch `jit-x87-state`)
