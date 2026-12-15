@@ -9,11 +9,11 @@
 
 ## In progress
 
-* **M5: CRT/kernel32 HLE and the call bridge** is next (see Planned).
+* **M5: CRT/kernel32 HLE and the call bridge.** Part 1 (PR #10) is the typed call bridge. Signatures are short strings (`"d(dfi)"`, `"i(p.)"`, `"{12}(ii)"`) covering int8 to int64, float, double, pointers and structs by value, in cdecl, stdcall, thiscall and fastcall with MSVC's rules for results (st(0) for floats, edx:eax, hidden pointers for larger structs). `b32_process_call_sig` calls guest code; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions, the latter as a plain address to put in a function-pointer table. Variadic host functions get the guest address of their first variadic argument, and `b32_format` formats a guest format string with msvcrt.dll's rules (three-digit exponents, `1.#INF`, `%I64d`, `%S`). A guest heap (`b32_process_malloc` and friends) keeps its bookkeeping on the host. Next: the kernel32 and msvcrt subset on top of these, then zlib and other open-source DLLs run unmodified.
 
 ## Planned
 
-* **M5: CRT/kernel32 HLE and the call bridge.** The msvcrt and kernel32 subset that mods import, with logging stubs for anything else. Signature descriptors for host-to-guest and guest-to-host calls (cdecl and stdcall, ints, floats, doubles, pointers, structs), callbacks both ways, and varargs (`printf`-style) formatting.
+* **M5, the rest: the kernel32 and msvcrt subset** that mods import (heap, files limited to a host-chosen directory, strings, time, `rand`, the `printf` and `scanf` families, math including MSVC's `_CI*` and `_ftol` helpers, TLS, `LoadLibraryA`/`GetProcAddress` for a second guest DLL), with logging stubs for anything else.
 * **Real-world DLL suite.** Beyond Quake 2 mods: unmodified 32-bit DLLs built from open-source libraries (zlib, Lua, SQLite and similar, with MSVC and MinGW), plus other plugin-style DLLs, run through bridge32 and compared against the same calls made natively in a 32-bit process. The open-source ones are built from source in CI; anything copyrighted is read from a local path and never committed. Most of these need the CRT and kernel32 layer, so the suite grows alongside M5.
 * **M6 and M7: Quake 2 bring-up and full support, in the GPL consumer repository.** The library side only provides what those need.
 * **M8: mods smoke suite, profiling, and a JIT decision.**
@@ -23,10 +23,7 @@
 
 * Older and unusual hardware, as edge cases. **v1 (for game dependencies) does what suits them best:** a guest sees a plain SSE2-era Intel CPU. CPUID reports GenuineIntel, family 6 model 13, with FPU, TSC, CX8, CMOV, MMX, FXSR, SSE and SSE2, no SSE3, and no extended leaves, so no 3DNow!. Code that picks a path by CPUID therefore takes its x87, MMX or SSE path. v1 matches modern Intel and AMD CPUs and does not emulate the x87 quirks of Cyrix, VIA and IDT CPUs, the Pentium FDIV bug, or the lower `fsin`/`fcos` precision of older CPUs. In v1, 3DNow! would only be added if a real mod needs it and has no fallback. **Later, for broad compatibility:** offer these as opt-in options (3DNow! and extended CPUID leaves, vendor-specific x87 behaviour, CPUID profiles of older CPUs), next to `b32_cpu_set_fp_model`.
 * Extend `b32_cpu_set_fp_model` beyond `rcpps`/`rsqrtps`: AMD's own answers where the SDM leaves results or flags undefined (integer flags such as AF after `mul`, `bsf`/`bsr` with a zero source, x87 transcendental rounding, `fprem`'s partial step), and more tables if CI ever finds a CPU generation that differs (Zen 3 to Zen 5 and two Xeon generations agree today).
-* Spin the software 80-bit float core (`src/cpu/f80.c`) out as a small
-  standalone C library, so that 64-bit programs can get x87-exact results
-  without an x87 unit. Future CPUs may drop x87, so the x87 tests must not
-  depend on a host x87 either: keep recorded golden vectors for them.
+* Spin the software 80-bit float core (`src/cpu/f80.c`) out as a small standalone C library, so that 64-bit programs can get x87-exact results without an x87 unit. Future CPUs may drop x87, so the x87 tests must not depend on a host x87 either: keep recorded golden vectors for them.
 * x86-64 and ARM64 JIT backends that consume the decoded `b32_insn` records.
 * ARM64 hosts in CI (Linux and Windows on ARM).
 * `lock` semantics for guests that share memory between threads (not needed while guests are single-threaded), and `#UD` for `lock` on forms that don't allow it.

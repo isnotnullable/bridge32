@@ -86,7 +86,7 @@ uint32_t b32_proc_alloc(b32_process *p, uint32_t size, uint32_t align)
     return a;
 }
 
-static uint32_t new_thunk(b32_process *p, int hle_index, uint16_t pop_bytes)
+uint32_t b32_proc_new_thunk(b32_process *p, int hle_index, uint16_t pop_bytes)
 {
     uint8_t code[THUNK_SLOT];
     uint32_t a;
@@ -130,7 +130,7 @@ b32_process *b32_process_create(const b32_process_config *cfg)
     p->stack_base = map_anywhere(p->mem, 0x00010000u, p->stack_size, B32_PROT_RW);
     p->heap_size = 4u << 20;
     p->heap_base = map_anywhere(p->mem, 0x00400000u, p->heap_size, B32_PROT_RW);
-    p->thunk_size = 64u * 1024u;
+    p->thunk_size = 256u * 1024u;
     p->thunk_base = map_anywhere(p->mem, 0x7F000000u, p->thunk_size, B32_PROT_RX);
     if (!p->stack_base || !p->heap_base || !p->thunk_base) goto fail;
 
@@ -177,6 +177,8 @@ void b32_process_destroy(b32_process *p)
         free(p->missing);
         p->missing = n2;
     }
+    b32_heap_destroy(p);
+    b32_bridge_destroy(p);
     if (p->cpu) b32_cpu_destroy(p->cpu);
     if (p->mem) b32_mem_destroy(p->mem);
     free(p);
@@ -187,7 +189,7 @@ b32_mem *b32_process_mem(b32_process *p) { return p->mem; }
 
 /* ---- import registry ----------------------------------------------------- */
 
-static b32_status add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
+b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
                              b32_hle_fn fn, void *user, uint16_t pop_bytes)
 {
     b32_import_entry *e;
@@ -218,13 +220,13 @@ b32_status b32_process_add_import(b32_process *p, const char *dll, const char *n
                                   b32_hle_fn fn, void *user, uint16_t pop_bytes)
 {
     if (!name) return B32_ERR_INVAL;
-    return add_import(p, dll, name, 0, fn, user, pop_bytes);
+    return b32_proc_add_import(p, dll, name, 0, fn, user, pop_bytes);
 }
 
 b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, uint16_t ordinal,
                                           b32_hle_fn fn, void *user, uint16_t pop_bytes)
 {
-    return add_import(p, dll, NULL, ordinal, fn, user, pop_bytes);
+    return b32_proc_add_import(p, dll, NULL, ordinal, fn, user, pop_bytes);
 }
 
 static int dll_has_imports(const b32_process *p, const char *key)
@@ -237,7 +239,8 @@ static int dll_has_imports(const b32_process *p, const char *key)
 static b32_import_entry *find_import(b32_process *p, const char *key, const char *name, uint16_t ordinal)
 {
     int i;
-    for (i = 0; i < p->nimports; i++) {
+    /* the latest registration wins, so a host can override a built-in */
+    for (i = p->nimports - 1; i >= 0; i--) {
         b32_import_entry *e = &p->imports[i];
         if (strcmp(e->dll, key)) continue;
         if (name && e->name && !strcmp(e->name, name)) return e;
@@ -268,7 +271,7 @@ static uint32_t missing_stub(b32_process *p, const char *dll, const char *name, 
     idx = b32_cpu_add_hle(p->cpu, missing_called, mi);
     if (idx < 0) return 0;
     b32_proc_log(p, B32_LOG_WARN, "unresolved import %s (stubbed)", mi->what);
-    return new_thunk(p, idx, 0);
+    return b32_proc_new_thunk(p, idx, 0);
 }
 
 /* ---- resolution ---------------------------------------------------------- */
@@ -315,7 +318,7 @@ uint32_t b32_proc_resolve(b32_process *p, const char *dll, const char *name, uin
     if (e) {
         if (!e->thunk) {
             int idx = b32_cpu_add_hle(p->cpu, e->fn, e->user);
-            if (idx >= 0) e->thunk = new_thunk(p, idx, e->pop_bytes);
+            if (idx >= 0) e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
         }
         if (e->thunk) return e->thunk;
     }

@@ -4,7 +4,7 @@ bridge32 contains no third-party source code. This file lists every outside piec
 
 ## Shipped in the library
 
-Nothing. The library depends only on the C standard library and the host OS (`VirtualAlloc` on Windows, `mmap` elsewhere).
+Nothing. The library depends only on the C standard library (including libm, for the x87 transcendentals) and the host OS (`VirtualAlloc` on Windows, `mmap` elsewhere).
 
 ## Used to build or test (not shipped)
 
@@ -24,6 +24,10 @@ The instruction semantics are written from vendor documentation:
 * AMD64 Architecture Programmer's Manual, volumes 1-3
 
 The PE loader is written from Microsoft's PE/COFF specification (the "PE Format" page of the Windows documentation). The few TEB and PEB fields it fills in (the `NT_TIB` header, the TLS array pointer and the image base) follow Microsoft's published documentation.
+
+The `printf` formatting rules (`b32_format`) follow Microsoft's documentation of the msvcrt format specification, plus the output of its spellings of infinities and NaNs.
+
+`src/cpu/approx_tables.h` holds `rcpps`/`rsqrtps` results recorded by running this project's own `b32_approxdump` on Intel and AMD CPUs. It is measured data, not code.
 
 `tests/insn/vectors/golden.b32v` was recorded by running this project's own generated test cases on a real x86 CPU. It contains no third-party data.
 
