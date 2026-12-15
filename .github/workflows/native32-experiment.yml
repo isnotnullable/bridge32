@@ -1,0 +1,32 @@
+name: native32 experiment
+
+on:
+  push:
+    branches: [claude/project-thread-0kk9wt]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S experiments/native32 -B build-n32 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-n32 --config Release
+      - name: Run every mode (a failing mode does not stop the rest)
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          exe=build-n32/native32
+          [ -f build-n32/Release/native32.exe ] && exe=build-n32/Release/native32.exe
+          for m in info basic time long callback cbtime threads fault; do
+            timeout 120 "$exe" $m; echo "exit code: $?"; echo
+          done

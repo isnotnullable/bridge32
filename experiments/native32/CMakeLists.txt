@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(native32_experiment C)
+add_executable(native32 native32.c)
+if(NOT WIN32)
+  find_package(Threads REQUIRED)
+  target_link_libraries(native32 Threads::Threads)
+endif()
