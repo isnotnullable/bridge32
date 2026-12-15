@@ -62,7 +62,23 @@ enum {
     C_DQ2PS, C_PS2DQ, C_DQ2PD, C_PD2DQ   /* in->imm 1: truncate                    */
 };
 
-/* the handlers, for the JIT to recognise */
-extern const b32_handler b32_h_farith, b32_h_smov, b32_h_pint, b32_h_comis, b32_h_cvt;
+/* b32_simd_jit_class: an xmm instruction the host can run as it is, with
+ * the same prefix, opcode and immediate, once its operands are the host's:
+ * the same xmm registers, guest general registers in their host registers
+ * and the memory operand at its host address. Bits 8..15: the size of the
+ * memory operand in bytes. */
+enum {
+    B32_SIMDJ_OK = 1,
+    B32_SIMDJ_WR = 2,      /* writes its memory operand (else reads it)      */
+    B32_SIMDJ_FP = 4,      /* floating point: the handler's under soft_fp    */
+    B32_SIMDJ_GREG = 8,    /* ModRM.reg is a general register                */
+    B32_SIMDJ_GRM = 16,    /* ModRM.rm, when a register, is a general one    */
+    B32_SIMDJ_FLAGS = 32,  /* sets the status flags                          */
+    B32_SIMDJ_AL = 64      /* a 16-byte memory operand must be aligned       */
+};
+unsigned b32_simd_jit_class(const b32_insn *in);
+
+/* the mov handler, for the JIT to recognise movnti */
+extern const b32_handler b32_h_smov;
 
 #endif /* B32_SIMD_H */

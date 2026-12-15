@@ -201,7 +201,9 @@ struct b32_cpu {
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
     uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */
     uint32_t jit_mx_tmp;
-    uint8_t jit_mx_live;      /* host code runs with the guest's MXCSR    */
+    uint8_t jit_mx_live;      /* host code runs with the guest's MXCSR and
+                               * xmm registers on the host                */
+    uint8_t jit_host_xmm[32]; /* the host's xmm6 and xmm7 meanwhile (Windows) */
     uint8_t jit_x87_live;     /* ... and the guest's x87 state, from:     */
     uint8_t jit_x87_img[108]; /* the fnsave/frstor image                  */
     uint16_t jit_host_fcw;    /* the host's x87 control word meanwhile    */
