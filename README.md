@@ -151,13 +151,14 @@ Per-step detail, the profile, larger entity counts and the plan for the remainin
 
 ### On Windows, against the DLL files themselves
 
-**In CI, with the current code.** Since #26 the Windows real-world job of every CI run loads the MSVC-built `bench.dll`, zlib and Lua DLLs natively in a 32-bit process (`tests/bench/native32_dll.c`) and then runs the same files through bridge32, on a GitHub-hosted runner (AMD EPYC 7763, MSVC host build). These are single runs on shared machines, so they move from run to run; two runs of #26's last commits and one of #30 gave:
+**In CI, with the current code.** Since #26 the Windows real-world job of every CI run loads the MSVC-built `bench.dll`, zlib and Lua DLLs natively in a 32-bit process (`tests/bench/native32_dll.c`) and then runs the same files through bridge32, on a GitHub-hosted runner (AMD EPYC 7763, MSVC host build). These are single runs on shared machines, so they move from run to run; two runs of #26's last commits and one each of #30 and #31 gave:
 
 | | Integer | Lua | Game frame, x87 (16 / 64 / 256 entities) | Game frame, SSE (16 / 64 / 256) | zlib compress | zlib uncompress |
 |---|---:|---:|---:|---:|---:|---:|
 | `1ac1bed` | 1.3x | 1.8x | 1.3x / 1.5x / 1.6x | 1.3x / 1.4x / 1.5x | 1.1x | 1.1x |
 | `17ba346` | 1.1x | 2.0x | 1.6x / 1.5x / 1.3x | 1.8x / 1.9x / 1.6x | 1.2x | 1.1x |
 | `9821c79` (#30) | 1.2x | 1.7x | 1.5x / 1.4x / 1.3x | 1.8x / 1.8x / 1.6x | 1.1x | 1.1x |
+| `189b879` (#31) | 1.2x | 1.5x | 1.4x / 1.5x / 1.6x | 1.4x / 1.4x / 1.2x | 1.1x | 1.2x |
 
 The MSVC-built DLLs link the C runtime statically, so its code (the heap, `printf`, the math functions) runs as guest code here, where the MinGW-built DLLs of the Linux table call bridge32's own C runtime. MSVC's x87 build of the game frame is itself much slower natively than its SSE build (27 ms against 12 ms for 100 frames of 256 entities), so its ratio comes out lower than on Linux.
 
