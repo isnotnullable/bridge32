@@ -206,7 +206,7 @@ struct b32_jit {
      * first is taken. In the arena, so that host code reaches it
      * rip-relative. */
     uint8_t *tab;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_dir, *sync_c;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_fd, *call_fn_dir, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -1738,7 +1738,8 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
     lab_bind(j, usual);
     mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
     mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
-    call_cont(j, he->leaf == 2 ? j->J->call_fn_nx : he->leaf == 3 ? j->J->call_fn_fp : j->J->call_fn);
+    call_cont(j, he->leaf == 2 ? j->J->call_fn_nx : he->leaf == 3 ? j->J->call_fn_fp :
+                 he->leaf == 4 ? j->J->call_fn_fd : j->J->call_fn);
     lab_bind(j, called);
     jcc_l(j, 4, out);                                   /* a stop was asked for */
     alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
@@ -2347,9 +2348,13 @@ static void gen_shared(jc *j, struct b32_jit *J)
      * in the image meanwhile (jit_x87_live = 2) and come back after it,
      * and its result is pushed here. That is fnstenv and fldenv in place
      * of fnsave, frstor and the conversions both ways. */
-    for (k = 0; k < 3; k++) {
+    /* call_fn_fd: for one of those whose host side never uses the x87 at
+     * all (a leaf of kind 4): nothing is saved, and the result is pushed
+     * here as well. */
+    for (k = 0; k < 4; k++) {
         int called = lab_new(j), done = lab_new(j);
-        if (k == 2) J->call_fn_fp = j->p;
+        if (k == 3) J->call_fn_fd = j->p;
+        else if (k == 2) J->call_fn_fp = j->p;
         else if (k) J->call_fn_nx = j->p;
         else J->call_fn = j->p;
         spill(j);
@@ -2378,11 +2383,19 @@ static void gen_shared(jc *j, struct b32_jit *J)
             { mop m = CPU(OFF(jit_nx_fcw)); O(j, 4, 0xD9, 1, 7, -1, &m, 0); }     /* fnstcw */
             mov_mi(j, 1, CPU(OFF(jit_nx)), 1);
         }
+        if (k == 3) mov_mi(j, 1, CPU(OFF(jit_fdir)), 1);
         mov_rm(j, 8, RAX, CPU(OFF(cur)));
         mov_rr(j, 8, ARG1, RBX);
         mov_rr(j, 8, ARG2, RAX);
         call_m(j, M(RAX, 0));                                     /* call [rax]: fn */
         if (k == 1) mov_mi(j, 1, CPU(OFF(jit_nx)), 0);
+        if (k == 3) {
+            mov_mi(j, 1, CPU(OFF(jit_fdir)), 0);
+            alu_mi(j, 1, 7, CPU(OFF(jit_fret_set)), 0);
+            jcc_l(j, 4, done);
+            mov_mi(j, 1, CPU(OFF(jit_fret_set)), 0);
+            { mop m = CPU(OFF(jit_fret)); O(j, 4, 0xDB, 1, 5, -1, &m, 0); }       /* fld m80 */
+        }
         if (k == 2) {
             alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 2);
             jcc_l(j, 5, done);
