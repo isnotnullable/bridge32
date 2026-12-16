@@ -50,6 +50,7 @@ typedef struct w32_file {
     int   refs;
     int   std;          /* 0 for a real file; 1 stdin, 2 stdout, 3 stderr */
     int   append;
+    int   last;         /* the last access, 1 read or 2 write: C needs a seek between the two */
     char *unlink_path;  /* FILE_FLAG_DELETE_ON_CLOSE: removed when the last reference goes */
 } w32_file;
 
