@@ -6,11 +6,23 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #41: JIT: the x87 state stays put across an embedder's functions; `fip` across blocks; runs of pushes and pops (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #41: PERFORMANCE part 17 (the three changes, both machines, what was dropped), the history row and the Zen+ row, README, ROADMAP, the translator's header comment; CHANGES, with the hashes of PRs #39 and #40 |
+| b67302a | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a run of pushes and pops moves `esp` once (`sp_flush`); test `cpu.push_run_fault` |
+| f661e75 | 2026-12-16 | isnotnullable (Fable 5.2) | The four-copies experiment taken out again: no gain on either machine |
+| d70bef3 | 2026-12-16 | isnotnullable (Fable 5.2) | A call bridge function registered through the public API is called with the guest's x87 state left in place (`b32_hle_entry.park`, `b32_jit_unpark`); test `bridge.callback_x87` |
+| 4cf0675 | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: up to four copies of a one-block integer loop with the count carried, with switches for timing (`B32X_*`) |
+| ab00113 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: the x87's pending `fip` is carried across jumps and branches inside a unit, as part of a block copy's key |
+
 ### PR #40: Docs: the README as an overview; the performance history and the tests in files of their own (branch `claude/project-thread-nyhvkm`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README rewritten around what bridge32 is, why it was needed, what can use it, where it runs, its timeline, a performance overview and what is left; its step-by-step history, Windows measurements and "change of direction" move to PERFORMANCE.md unchanged in their figures, and its test instructions to a new TESTING.md; ROADMAP's performance entries, PERFORMANCE's plan and THIRD_PARTY's host dependencies brought up to main; CHANGES, with PR #39's hashes |
+| 436f730 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #40 into main |
+| 61716c3 | 2026-12-16 | isnotnullable (Fable 5.2) | README rewritten around what bridge32 is, why it was needed, what can use it, where it runs, its timeline, a performance overview and what is left; its step-by-step history, Windows measurements and "change of direction" move to PERFORMANCE.md unchanged in their figures, and its test instructions to a new TESTING.md; ROADMAP's performance entries, PERFORMANCE's plan and THIRD_PARTY's host dependencies brought up to main; CHANGES, with PR #39's hashes |
 
 ### PR #39: Docs: the Zen+ desktop at PR #38 as merged (branch `claude/project-thread-h9xkl4`)
 
