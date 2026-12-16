@@ -31,7 +31,7 @@ clone openssl openssl/openssl openssl-3.5.10
 # SQLite: the amalgamation, as SQLite ships it
 if [ ! -f sqlite/sqlite3.c ]; then
     curl -fsSL -o sqlite.zip https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
-    unzip -q -o sqlite.zip
+    cmake -E tar xf sqlite.zip
     mv sqlite-amalgamation-3550000 sqlite
     rm sqlite.zip
 fi
