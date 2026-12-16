@@ -10,7 +10,9 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: the x87 control word is kept across a handler that leaves with `longjmp` (Windows restores the one `setjmp` saw; 19 of 20,000 jitdiff programs differed there) |
+| 124858e | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #30 into main |
+| f4a9a1e | 2026-12-16 01:26 | isnotnullable (Fable 5.2) | CHANGES wording |
+| 9821c79 | 2026-12-16 01:23 | isnotnullable (Fable 5.2) | JIT: the x87 control word is kept across a handler that leaves with `longjmp` (Windows restores the one `setjmp` saw; 19 of 20,000 jitdiff programs differed there) |
 | 21b3dd5 | 2026-12-16 01:17 | isnotnullable (Fable 5.2) | Docs for PR #30: README (history row, Lua by part, the fixes of #28 confirmed on the Threadripper), PERFORMANCE part 9 and the call/return experiment's result on Zen+, ROADMAP; CHANGES |
 | bda1519 | 2026-12-16 01:13 | isnotnullable (Fable 5.2) | JIT: built-in leaves with plain 32-bit stack arguments are called by translated code itself (`call_fn_dir`); the heap functions and `FlsGetValue`/`FlsSetValue` are leaves; string instructions keep the guest's x87 state in the host's, single `movs` and `stos` inline; `strcmp` tests the page flags itself; unit test `win32.direct_call`, jitdiff covers the string instructions |
 
