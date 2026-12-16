@@ -339,20 +339,26 @@ b32_status b32_process_add_import_sig(b32_process *p, const char *dll, const cha
                                       const char *signature, b32_bridge_fn fn, void *user)
 {
     bridge *b;
+    b32_status st;
     if (!p || !dll || !name) return B32_ERR_INVAL;
     b = new_bridge(p, cc, signature, fn, user);
     if (!b) return B32_ERR_INVAL;
-    return b32_proc_add_import(p, dll, name, 0, dispatch, b, callee_pops(&b->s));
+    st = b32_proc_add_import(p, dll, name, 0, dispatch, b, callee_pops(&b->s));
+    if (st == B32_OK) b32_proc_last_import_park(p, 1);
+    return st;
 }
 
 b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, uint16_t ordinal, b32_callconv cc,
                                               const char *signature, b32_bridge_fn fn, void *user)
 {
     bridge *b;
+    b32_status st;
     if (!p || !dll) return B32_ERR_INVAL;
     b = new_bridge(p, cc, signature, fn, user);
     if (!b) return B32_ERR_INVAL;
-    return b32_proc_add_import(p, dll, NULL, ordinal, dispatch, b, callee_pops(&b->s));
+    st = b32_proc_add_import(p, dll, NULL, ordinal, dispatch, b, callee_pops(&b->s));
+    if (st == B32_OK) b32_proc_last_import_park(p, 1);
+    return st;
 }
 
 uint32_t b32_process_host_callback(b32_process *p, b32_callconv cc, const char *signature,
@@ -365,6 +371,7 @@ uint32_t b32_process_host_callback(b32_process *p, b32_callconv cc, const char *
     if (!b) return 0;
     idx = b32_cpu_add_hle(p->cpu, dispatch, b);
     if (idx < 0) return 0;
+    p->cpu->hle[idx].park = 1;
     return b32_proc_new_thunk(p, idx, callee_pops(&b->s));
 }
 

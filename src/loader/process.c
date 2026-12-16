@@ -277,6 +277,11 @@ static b32_import_entry *find_import(b32_process *p, const char *key, const char
     return NULL;
 }
 
+void b32_proc_last_import_park(b32_process *p, int park)
+{
+    if (p && p->nimports > 0) p->imports[p->nimports - 1].park = (uint8_t)park;
+}
+
 void b32_proc_last_import_leaf(b32_process *p, int kind)
 {
     if (p && p->nimports > 0) p->imports[p->nimports - 1].leaf = kind;
@@ -296,6 +301,7 @@ static uint32_t import_addr(b32_process *p, b32_import_entry *e)
         int idx = b32_cpu_add_hle(p->cpu, e->fn, e->user);
         if (idx >= 0) {
             p->cpu->hle[idx].leaf = e->leaf;   /* the table all threads' CPUs share */
+            p->cpu->hle[idx].park = e->park;
             if (e->leaf == 2) b32_bridge_direct(p, idx);
             e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
         }

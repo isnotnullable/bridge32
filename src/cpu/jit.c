@@ -95,6 +95,7 @@ void b32_jit_flush(b32_cpu *c) { (void)c; }
 int b32_jit_compile(b32_cpu *c, b32_block *b) { (void)c; (void)b; return 0; }
 const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b) { (void)c; (void)b; return NULL; }
 void b32_jit_sync(b32_cpu *c) { (void)c; }
+void b32_jit_unpark(b32_cpu *c) { (void)c; }
 
 #else
 
@@ -293,7 +294,7 @@ struct b32_jit {
     uint8_t *emap;        /* em.base */
     smap em;
     uint8_t *emap_miss;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_fd, *call_fn_dir, *sync_c;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *hle_go_fp, *call_fn_nx, *call_fn_fp, *call_fn_fd, *call_fn_dir, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -2123,7 +2124,7 @@ static void emit_term(jc *j, const b32_insn *in)
         fl_spill(j);
         retire(j, real - 1 + take_acc(j), 0);
         mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
-        jmp_a(j, j->J->hle_go);
+        jmp_a(j, j->c->hle[in->imm].park ? j->J->hle_go_fp : j->J->hle_go);
         return;
     }
     if ((uint32_t)j->cur >= real || in->fn == T->jmp) {
@@ -3105,11 +3106,14 @@ static void gen_shared(jc *j, struct b32_jit *J)
      * counts for itself, from a base of its own) and may have dropped all
      * translated code, so nothing here goes back to the block; whatever
      * the run loop would look at between blocks sends control to it. */
-    J->hle_go = j->p;
-    {
+    /* hle_go_fp: the same for a call bridge function that may be called
+     * with the x87 parked (b32_hle_entry.park) */
+    for (k = 0; k < 2; k++) {
+        if (k) J->hle_go_fp = j->p; else J->hle_go = j->p;
+        {
         int stop = lab_new(j), l8;
         mov_rr(j, 8, RDX, RAX);
-        call_cont(j, J->call_fn);                                 /* ZF: a stop was asked for */
+        call_cont(j, k ? J->call_fn_fp : J->call_fn);                             /* ZF: a stop was asked for */
         mov_rm(j, 8, RAX, CPU(O_ICOUNT));
         lea(j, 8, RAX, M(RAX, 1));                                /* and the trap itself */
         mov_mr(j, 8, CPU(OFF(jit_base)), RAX);
@@ -3141,6 +3145,7 @@ static void gen_shared(jc *j, struct b32_jit *J)
         lab_bind(j, stop);
         alu_rr(j, 4, 6, RAX, RAX);
         jmp_a(j, J->exit);
+        }
     }
 
     for (k = 0; k < j->nfix; k++) {
@@ -3540,6 +3545,11 @@ void b32_jit_sync(b32_cpu *c)
 {
     if (c->jit && (c->jit_x87_live || c->jit_mx_live)) ((void (*)(b32_cpu *))c->jit->sync_c)(c);
     c->jit_nx = 0;
+}
+
+void b32_jit_unpark(b32_cpu *c)
+{
+    if (c->jit && c->jit_x87_live == 2) ((void (*)(b32_cpu *))c->jit->sync_c)(c);
 }
 
 void b32_jit_flush(b32_cpu *c)

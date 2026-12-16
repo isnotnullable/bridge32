@@ -40,6 +40,7 @@ typedef struct b32_import_entry {
     uint16_t pop_bytes;
     uint32_t thunk;        /* guest address once built, else 0 */
     uint8_t  leaf;         /* fn never runs guest code: see b32_hle_entry */
+    uint8_t  park;         /* see b32_hle_entry */
     uint8_t  makes_threads; /* CreateThread and the like: see b32_process.may_thread */
 } b32_import_entry;
 
@@ -168,6 +169,11 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
  * those that does not use the host's x87 either, so that the guest's
  * state can stay there across it. Otherwise kind is 1. */
 void b32_proc_last_import_leaf(b32_process *p, int kind);
+/* Says whether the import registered last, a call bridge function that is
+ * not a leaf, may be called with the guest's x87 state parked (see
+ * b32_hle_entry). The built-in functions that look at guest state
+ * directly are not. */
+void b32_proc_last_import_park(b32_process *p, int park);
 /* Lets translated code call the function behind HLE entry idx itself when
  * that is a call bridge function with only 32-bit stack arguments and
  * result (bridge.c). For leaves of kind 2. */
