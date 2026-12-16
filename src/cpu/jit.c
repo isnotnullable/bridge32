@@ -163,6 +163,7 @@ enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL,
  * r12 has already counted for the records after this one. */
 typedef struct {
     int type, lab, back, i, areg, nbytes, slow, x87, mx, fpend, dpend, dbase;
+    uint32_t fipa;        /* fip an earlier block of the unit left pending, or 0 */
     int32_t ddisp;
     int spill, remat, respill, sk, dyn, at;
     int32_t unret;
@@ -173,7 +174,7 @@ typedef struct {
 /* A block as part of a unit: its host code is at label lab, and counts on
  * the x87 / MXCSR state x87k / mxk says, and on r12 being acc instructions
  * behind (see jc.acc). */
-typedef struct { b32_block *b; int lab, x87k, mxk, done; uint32_t acc, gen, top; } unit_blk;
+typedef struct { b32_block *b; int lab, x87k, mxk, done; uint32_t acc, gen, top, fip; } unit_blk;
 
 typedef struct jc {
     b32_cpu *c;
@@ -209,6 +210,11 @@ typedef struct jc {
      * (x87k) and the host's MXCSR the guest's (mxk). fpend is the last x87
      * record whose fip and fop are not yet stored, or -1. */
     int x87k, mxk, fpend;
+    /* fipin: the address of an x87 record of an earlier block of the unit
+     * whose fip is not stored yet (0: none), until this block runs an x87
+     * record of its own; kfip: the same for the code the terminator being
+     * emitted leads to inside the unit (part of the unit's block key). */
+    uint32_t fipin, kfip;
     /* dpend: fdp of the last x87 record with a memory operand is not yet
      * stored; it is guest register dbase (as a host register) plus ddisp */
     int dpend, dbase;
@@ -687,6 +693,7 @@ static int slow_label_v(jc *j, int v)
         stub *s = stub_new(j, j->term ? ST_SLOW_EXIT : ST_SLOW);
         s->i = j->cur;
         s->fpend = j->fpend;
+        s->fipa = j->fpend < 0 ? j->fipin : 0;
         s->dpend = j->dpend; s->dbase = j->dbase; s->ddisp = j->ddisp;
         s->spill = !v;
         s->unret = j->unret - retire_d(j->acc, 0);
@@ -1182,7 +1189,9 @@ static void flush_fdp(jc *j)
 static void flush_fip(jc *j)
 {
     if (j->fpend >= 0) store_fip(j, j->fpend);
+    else if (j->fipin) mov_mi(j, 4, CPU(O_FPU(fip)), j->fipin);
     j->fpend = -1;
+    j->fipin = j->kfip = 0;
     flush_fdp(j);
 }
 
@@ -1262,7 +1271,7 @@ static int emit_x87(jc *j, const b32_insn *in)
         guard(j, RDX, (int)n, (k & B32_X87J_WR) ? GW : GR);
     }
     if (in->opcode == 0x9B) return 1;      /* fwait: nothing can be pending */
-    if (!(k & B32_X87J_CTRL)) j->fpend = j->cur;   /* fip and fop: see flush_fip */
+    if (!(k & B32_X87J_CTRL)) { j->fpend = j->cur; j->fipin = 0; }   /* fip and fop: see flush_fip */
     if (k & B32_X87J_FLDCW) {
         /* a control word that unmasks an exception is the handler's */
         int slow = slow_label(j);
@@ -1763,7 +1772,7 @@ static int unit_label(jc *j, uint32_t target, int fall)
     edge_key(j, target, &g, &t);
     for (k = 0; k < j->nub; k++)
         if (j->ub[k].b->eip == target && j->ub[k].x87k == j->x87k && j->ub[k].mxk == j->mxk && j->ub[k].acc == j->acc &&
-            j->ub[k].gen == g && j->ub[k].top == t) break;
+            j->ub[k].gen == g && j->ub[k].top == t && j->ub[k].fip == j->kfip) break;
     if (k == j->nub) {
         b32_block *b;
         if (j->nub >= MAXU || pos(j) > UNIT_BYTES || j->nlab > MAXL / 2 || j->nfix > MAXF / 2 ||
@@ -1773,7 +1782,7 @@ static int unit_label(jc *j, uint32_t target, int fall)
         /* host code that counts on nothing serves every way into its
          * block, so there is one of it: b32_jit_compile hands this unit's
          * to the block, and a block that has its own is jumped to */
-        if (b->jit && !j->x87k && !j->mxk && !g) return -1;
+        if (b->jit && !j->x87k && !j->mxk && !g && !j->kfip) return -1;
         j->ub[k].b = b;
         j->ub[k].lab = lab_new(j);
         j->ub[k].x87k = j->x87k;
@@ -1782,6 +1791,7 @@ static int unit_label(jc *j, uint32_t target, int fall)
         j->ub[k].acc = j->acc;
         j->ub[k].gen = g;
         j->ub[k].top = t;
+        j->ub[k].fip = j->kfip;
         j->nub++;
     }
     if (fall && !j->ub[k].done) { j->nextu = k; return -2; }
@@ -1798,12 +1808,15 @@ static void leave(jc *j, uint32_t target, int check, int last)
     if (lab == -2) return;
     if (lab < 0) {
         flush_acc(j);
+        /* a pending fip is stored on this way out; other ways keep it */
+        if (j->kfip) mov_mi(j, 4, CPU(O_FPU(fip)), j->kfip);
         if (!check && owes_tick(j, target)) { r12_add(j, -1); check = 1; }
         exit_path(j, target, check);
         return;
     }
     if (!check) { jmp_l(j, lab); return; }
     p = stub_new(j, ST_POLL);
+    p->fipa = j->kfip;
     p->target = target;
     p->back = lab_new(j);
     O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);              /* movzx ecx, r12w */
@@ -2057,6 +2070,36 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
     jmp_a(j, j->J->exit_eip);
 }
 
+/* Whether a block has an x87 record */
+static int has_x87(const b32_block *b)
+{
+    uint32_t i;
+    for (i = 0; i < b->real; i++)
+        if (!b->insn[i].two_byte && b->insn[i].opcode >= 0xD8 && b->insn[i].opcode <= 0xDF) return 1;
+    return 0;
+}
+/* The fip of the last x87 record need not be stored at a jmp or jcc whose
+ * ways on are blocks with x87 records of their own, which replace it:
+ * inside the unit it stays pending (those blocks are translated for it,
+ * and store it where something can look), and a way out of the unit
+ * stores it. Not with BRIDGE32_X87_POINTERS=exact, where fop and fdp are
+ * pending with it. */
+static int fip_goes_on(jc *j, const b32_insn *in)
+{
+    const b32_block *b;
+    uint32_t next = in->addr + in->len;
+    int cond = in->fn == T->jcc && (uint32_t)j->cur < j->b->real;
+    if (!j->ext || !j->c->x87_ptr_fault || j->dpend || !(j->fpend >= 0 || j->fipin)) return 0;
+    if (!cond && !((uint32_t)j->cur >= j->b->real || in->fn == T->jmp)) return 0;
+    b = b32_block_peek(j->c, in->imm);
+    if (!b || !has_x87(b)) return 0;
+    if (cond) {
+        b = b32_block_peek(j->c, next);
+        if (!b || !has_x87(b)) return 0;
+    }
+    return 1;
+}
+
 static void emit_term(jc *j, const b32_insn *in)
 {
     uint32_t next = in->addr + in->len, real = j->b->real;
@@ -2065,7 +2108,8 @@ static void emit_term(jc *j, const b32_insn *in)
     int pend = j->fpend;
     if (j->retired) { j->off = j->roff; j->offto = in->imm; }
     if (tick) j->gen = j->top = 0;
-    flush_fip(j);
+    if (fip_goes_on(j, in)) j->kfip = j->fpend >= 0 ? j->b->insn[j->fpend].addr : j->fipin;
+    else flush_fip(j);
     if (in->fn == T->hle && (uint32_t)j->cur < real) {
         if (j->c->hle[in->imm].leaf) { emit_leaf_hle(j, in); return; }
         /* Any other host function may run guest code itself, and that can
@@ -2093,7 +2137,7 @@ static void emit_term(jc *j, const b32_insn *in)
         if (!tick || j->polled) {
             int lab = unit_label(j, in->imm, 0), k;
             /* a jump that leaves the unit wants everything counted */
-            if (lab < 0) flush_acc(j);
+            if (lab < 0) { flush_acc(j); flush_fip(j); }
             /* the way on is to code this unit has already: the jcc goes
              * there, and what it jumped to can follow */
             for (k = 0; j->polled != 1 && k < j->nub; k++) {
@@ -2101,7 +2145,7 @@ static void emit_term(jc *j, const b32_insn *in)
                 uint32_t g, t;
                 edge_key(j, next, &g, &t);
                 if (ub->b->eip == next && ub->done && ub->x87k == j->x87k && ub->mxk == j->mxk && ub->acc == j->acc &&
-                    ub->gen == g && ub->top == t) {
+                    ub->gen == g && ub->top == t && ub->fip == j->kfip) {
                     jcc_l(j, in->op ^ 1u, ub->lab);
                     leave(j, in->imm, 0, 1);
                     return;
@@ -2293,6 +2337,7 @@ static void emit_stubs(jc *j)
             r12_add(j, -s->unret);
             if (s->spill) spill_seq(j);
             if (s->fpend >= 0) store_fip(j, s->fpend);
+            else if (s->fipa) mov_mi(j, 4, CPU(O_FPU(fip)), s->fipa);
             if (s->dpend) store_fdp(j, s->dbase, s->ddisp);
             call_handler(j, s->i);
             jcc_l(j, 4, bail);                   /* a stop was asked for */
@@ -2319,6 +2364,7 @@ static void emit_stubs(jc *j)
             r12_add(j, -s->unret);
             if (s->spill) spill_seq(j);
             if (s->fpend >= 0) store_fip(j, s->fpend);
+            else if (s->fipa) mov_mi(j, 4, CPU(O_FPU(fip)), s->fipa);
             if (s->dpend) store_fdp(j, s->dbase, s->ddisp);
             call_handler(j, s->i);
             retire(j, j->b->real, 0);
@@ -2363,12 +2409,14 @@ static void emit_stubs(jc *j)
             /* the two records after this point are counted, and are not
              * done if this stops */
             r12_add(j, -retire_d(2, 0));
+            if (s->fipa) mov_mi(j, 4, CPU(O_FPU(fip)), s->fipa);
             mov_ri(j, RAX, j->b->insn[s->i].addr);
             call_cont(j, j->J->poll);
             r12_add(j, retire_d(2, 0));
             jmp_l(j, s->back);
             break;
         default:   /* ST_POLL */
+            if (s->fipa) mov_mi(j, 4, CPU(O_FPU(fip)), s->fipa);
             if (!s->dyn) mov_ri(j, RAX, s->target);
             call_cont(j, j->J->poll);
             jmp_l(j, s->back);
@@ -2393,6 +2441,7 @@ static void emit_body(jc *j, uint32_t jn)
     j->notrap = 0;
     j->cur = -1;
     j->fpend = -1;
+    j->kfip = 0;
     j->dpend = 0;
     j->retired = 0;
     j->off = 0;
@@ -2415,6 +2464,7 @@ static void emit_body(jc *j, uint32_t jn)
             int hf = j->hf, fmem = j->fmem, sk = j->sk, fpend = j->fpend, dpend = j->dpend;
             int nlab = j->nlab, nfix = j->nfix, nstub = j->nstub, nsite = j->nsite;
             int tick = term_tick(j, &b->insn[n - 1]), ok, at = -1, lab = -1;
+            uint32_t fipin = j->fipin, kf = 0;
             acc0 = j->acc;
             j->rtick = tick; j->roff = j->off;
             /* A loop's jump back: the test for the poll goes here, ahead
@@ -2432,8 +2482,10 @@ static void emit_body(jc *j, uint32_t jn)
                 r12_add(j, j->unret + retire_d(take_acc(j), 0));
                 if (ahead) {
                     stub *s;
-                    flush_fip(j);
+                    if (fip_goes_on(j, &b->insn[n - 1])) kf = j->fpend >= 0 ? j->b->insn[j->fpend].addr : j->fipin;
+                    else flush_fip(j);
                     s = stub_new(j, ST_POLL_AHEAD);
+                    s->fipa = kf;
                     s->i = (int)i;
                     back = s->back = lab_new(j);
                     lab = s->lab;
@@ -2445,7 +2497,7 @@ static void emit_body(jc *j, uint32_t jn)
                 if (ok && (!ahead || pos(j) - (at + 1) + 11 <= 127)) break;
                 j->p = p0;
                 j->acc = acc0;
-                j->fpend = fpend; j->dpend = dpend;
+                j->fpend = fpend; j->dpend = dpend; j->fipin = fipin;
                 j->hf = hf; j->fmem = fmem; j->sk = sk;
                 j->nlab = nlab; j->nfix = nfix; j->nstub = nstub; j->nsite = nsite;
                 j->slow[0] = j->slow[1] = -1;
@@ -2523,6 +2575,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         j->ub[0].done = 0;
         j->ub[0].acc = 0;
         j->ub[0].gen = j->ub[0].top = 0;
+        j->ub[0].fip = 0;
         /* the blocks of the unit: the one a block ends at first, then
          * those that are jumped to */
         while (u >= 0 && !j->full && !j->toomany) {
@@ -2539,6 +2592,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
             j->acc = ub->acc;
             j->gen = ub->gen;
             j->top = ub->top;
+            j->fipin = ub->fip;
             j->nextu = -1;
             emit_body(j, bn);
             u = j->nextu;
@@ -2581,7 +2635,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
     b->jit = j->start;
     for (k = 1; k < j->nub; k++) {
         unit_blk *ub = &j->ub[k];
-        if (ub->x87k || ub->mxk || ub->gen || ub->b->jit || !ub->done || j->lab[ub->lab] < 0) continue;
+        if (ub->x87k || ub->mxk || ub->gen || ub->fip || ub->b->jit || !ub->done || j->lab[ub->lab] < 0) continue;
         if (ub->b->real == ub->b->n && ub->b->n == 1 && !term_inline(c, ub->b, &ub->b->insn[0])) continue;
         ub->b->jit = j->start + j->lab[ub->lab];
         ub->b->jit_tried = 1;
