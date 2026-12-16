@@ -427,7 +427,28 @@ The pair loop is now 31 host instructions for the 27 of the native code: one cou
 
 **The Lua integer loop on Zen+** (part 12's open question): with the shadow off it runs in 78 ms there (1.31x), with it in 102 ms, and a variant that loads the shadow's slot into a register and jumps through the register is as slow as the jump through memory. So it is not the form of the jump. What differs otherwise is what runs ahead of it (the route through the eip table has a taken `jecxz` there); a variant with such a jump was built for timing, and its result decides whether the shadow stays on for that CPU. Function calls are faster with the shadow there (27.5 ms against 31.3 ms), and the whole Lua script is the same either way.
 
-**What is left.** In the Lua profile about 10% of the host instructions in translated code are the per-block counts, 6% the poll at returns and indirect jumps, and every return goes through the eip table (9 host instructions and an indirect jump, once per 50 guest instructions). Candidates: counts added up along the paths inside a unit, and a table for returns that is indexed with the address itself.
+**What is left.** In the Lua profile about 10% of the host instructions in translated code are the per-block counts, 6% the poll at returns and indirect jumps, and every return goes through the eip table (9 host instructions and an indirect jump, once per 50 guest instructions). Candidates: counts added up along the paths inside a unit, and a table for returns that is indexed with the address itself. Part 14 does both.
+
+## Step 2, part 14: returns, counts, and the Zen+ desktop at part 13 (December 2026)
+
+**The Zen+ desktop at part 13's code** (`68b76d2`, against native 32-bit): integer 1.16x, Lua 1.60x, x87 frames 1.22x / 1.12x / 1.10x, SSE frames 1.35x / 1.30x / 1.27x, zlib 1.19x and 1.10x. Lua gained 12% from units there, where the Linux machine gained 3%. Timed with and without units (`BRIDGE32_JIT_UNITS=0`): Lua 9% faster with them, SSE frames 6 to 9%, the 16-entity x87 frame 5%; the 256-entity x87 frame 4% slower (not understood; its loop is the one counted in part 13). The Lua integer loop, slower since part 11, is now fastest with the shadow on (75.8 ms; 84.6 ms with it off; 82.4 ms with a taken `jecxz` put ahead of the shadow jump as an experiment). So what that CPU objected to was the code around the dispatch as it was then, not the jump through the shadow, and the experiments were removed.
+
+**Returns and indirect jumps.** A `ret`, an indirect `call` or `jmp` looked its target up in the direct-mapped eip table: take the low 16 bits, load the tag, compare, jump through the table, with a `jecxz` taken on the way. In the Lua benchmark one guest instruction in 50 is one of these, and each cost 11 host instructions. There is now an eip map with an 8-byte slot for every eip, at `emap + 8*eip`: 32 GiB of address space reserved, a host page of it (512 slots) committed when a jump first wants one of them. The jump is `jmp [emap + eip*8]`, with the map's address loaded ahead of it. A slot that has not been filled leads to a routine that finds the block in the eip tables and stores its address; a jump to a page that is not there faults, and the run loop makes the page. A flush decommits what was committed. `BRIDGE32_JIT_EIPMAP=0` keeps the old lookup. On the Linux machine Lua is 6% faster (`string.format` 7%, sort 4%, math 3%); on the Zen+ desktop 3% (sort 6%, the two scripts that format numbers 5% and 9%), and guest-to-host calls 6% cheaper. A first version committed 32 KiB per guest code page, and the unit tests' peak commit on Windows went from 60 MB to 118 MB; hence the single pages.
+
+**One count per chain.** Each block added its instruction count to `r12` on the way out. Where the translator knows the x87 or MXCSR state, the code belongs to this unit alone, and a block that goes on inside the unit now leaves its count to the next block: the three blocks of a pair loop count once, at the jump back. A slow path or an exit adds what is outstanding first (and a slow path that comes back takes it off again). Code that counts on no state is shared with every other way into its block, which expects nothing outstanding, so integer code counts per block as before. Linux: the SSE frames of 64 and 256 entities 5% and 10% faster; the x87 frames do not move, their loop being bound by the x87's latencies by now.
+
+**`dec` and `jz` for the poll.** Where the instruction ahead of a loop's `jcc` is register-only and sets the flags whatever they were (`cmp`, `test`, `sub`, `dec` and the like), the test for the poll ahead of it is `dec r12w` and `jz`: `dec` leaves the carry alone, as the guest's `inc` and `dec` expect, and the rest is overwritten. A stop must not show the flags the host's `dec` left, so the stub runs the instruction itself and stops ahead of the `jcc`. On the Linux machine this is between nothing and 3% for integer code, within the noise; it is being timed on the Zen+ desktop.
+
+On the Linux machine (`01125dc` against `b878632`, median of seven):
+
+| | Before | After |
+|---|---:|---:|
+| Integer | 1.17x (9.83 ms) | 1.18x (9.95 ms) |
+| Lua | 1.51x (56.6 ms) | 1.43x (53.8 ms) |
+| x87 frame, 16 / 64 / 256 entities | 1.09x / 1.15x / 1.21x | 1.09x / 1.16x / 1.21x |
+| SSE frame, 16 / 64 / 256 entities | 1.17x / 1.21x / 1.26x | 1.14x / 1.15x / 1.13x |
+
+Every figure but Lua is now between 1.1x and 1.2x here.
 
 ## Plan towards 2x
 

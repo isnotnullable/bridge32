@@ -6,11 +6,21 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #36: JIT: an eip map for returns and indirect jumps; one count per chain of blocks (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #36: README (history row, the Zen+ desktop at #35 and with the map, Windows CI at #35, `BRIDGE32_JIT_EIPMAP`), PERFORMANCE part 14, ROADMAP, the translator's header comment; CHANGES, with PR #35's hashes |
+| 01125dc | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: where the x87 or MXCSR state is known, a block that goes on inside its unit leaves its instruction count to the next block, so a chain counts once; the eip map is committed one host page (512 eips) at a time |
+| c7458cf | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: the poll test ahead of a loop's compare is `dec r12w` and `jz` where the compare is register-only and sets the flags whatever they were; the stop's stub runs the compare itself. Three more loops in `cpu.loop_slices` |
+| 76e126d | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: `ret` and indirect `call` and `jmp` go through the eip map, `jmp [emap + eip*8]` (32 GiB reserved, committed on demand, filled from the eip tables, decommitted by a flush); `BRIDGE32_JIT_EIPMAP=0` keeps the eip table. The jump table shadow and the map share their memory handling |
+
 ### PR #35: JIT: loops (the poll ahead of the compare, blocks translated together); fast x87 pointers by default (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #35: README (history row, the Zen+ desktop at `ef569ea`, the two switches), PERFORMANCE part 13, ROADMAP; CHANGES, with PR #34's hashes |
+| 295f370 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #35 into main |
+| 98fd6b7 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #35: README (history row, the Zen+ desktop at `ef569ea`, the two switches), PERFORMANCE part 13, ROADMAP; CHANGES, with PR #34's hashes |
 | b878632 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: the two experimental forms of the shadow jump (`BRIDGE32_JIT_SHADOW=2` and `3`) removed again; units described in the header comment |
 | 68b76d2 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a block is translated together with blocks it leads to (a unit): direct jumps inside it, the x87 and MXCSR state known across its blocks, code that counts on no state shared with every other way into its block; `BRIDGE32_JIT_UNITS=0` for block by block, which the instruction tests use. `fop` and `fdp` recorded only while an x87 exception is unmasked by default; `BRIDGE32_X87_POINTERS=exact` for every instruction. Test `cpu.units` |
 | ef569ea | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a block that ends in a `jcc` back to a loop's top tests for the poll ahead of the instruction before the `jcc`, and the `jcc` goes to the top itself. Test `cpu.loop_slices` (four kinds of loop in slices of 1 to 40 instructions against single steps) |
