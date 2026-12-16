@@ -1299,8 +1299,11 @@ FN(k_SetCurrentDirectoryA)
 static void full_path(b32_win32 *w, const char *s, char *full, size_t size)
 {
     char *c;
-    if ((isalpha((unsigned char)s[0]) && s[1] == ':') || s[0] == '\\') snprintf(full, size, "%s", s);
-    else snprintf(full, size, "%s\\%s", w->guest_dir, s[0] == '.' && (s[1] == '\\' || s[1] == '/') ? s + 2 : s);
+    int n;
+    /* a path too long for full is cut short; callers check the length they get */
+    if ((isalpha((unsigned char)s[0]) && s[1] == ':') || s[0] == '\\') n = snprintf(full, size, "%s", s);
+    else n = snprintf(full, size, "%s\\%s", w->guest_dir, s[0] == '.' && (s[1] == '\\' || s[1] == '/') ? s + 2 : s);
+    if (n < 0) full[0] = 0;
     for (c = full; *c; c++) if (*c == '/') *c = '\\';
 }
 /* GetFullPathName(name, size, buffer, &file part) */
