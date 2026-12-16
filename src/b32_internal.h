@@ -224,6 +224,11 @@ struct b32_cpu {
     uint8_t jit_nx;           /* inside a function called by call_fn_nx   */
     uint8_t jit_fdir;         /* inside one called by call_fn_fd          */
     uint8_t jit_off;          /* the user turned the JIT off              */
+    /* The shadow of the guest's jump tables (jit.c): the slot a miss fills,
+     * and what a jump that found its slot's page absent asks for. */
+    uint64_t jit_sh_slot;
+    uint8_t *jit_sh_site;
+    uint32_t jit_sh_ea;
     uint8_t flush_req;        /* translated code assumed something that changed */
 
     /* x87: physical registers; st(i) is st[(top + i) & 7] */
