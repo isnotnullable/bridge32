@@ -10,7 +10,9 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | Claude (Fable 5.2) | CI: the temporary import list removed (the MSVC-built zlib and Lua DLLs import no thread-creating function, so their critical sections stay free); CHANGES |
+| (merge) | 2026-12-16 | Claude (Fable 5.2) | Merge PR #27 into main |
+| (this) | 2026-12-16 | Claude (Fable 5.2) | Update CHANGES for the merge |
+| 372bda2 | 2026-12-15 | Claude (Fable 5.2) | CI: the temporary import list removed (the MSVC-built zlib and Lua DLLs import no thread-creating function, so their critical sections stay free); CHANGES |
 | 98d8ee2 | 2026-12-15 | Claude (Fable 5.2) | Windows layer: the current TEB's address kept in the process; a short path for critical sections; CI: temporary list of the static CRT's thread imports |
 | 48a10e9 | 2026-12-15 | Claude (Fable 5.2) | Docs for PR #27: README (threads row, how it works), ROADMAP (done: threads one at a time; planned: guest threads in parallel), header comments; CHANGES |
 | 54385a2 | 2026-12-15 23:47 | Claude (Fable 5.2) | Guest threads: a process becomes multithreaded when the guest calls `CreateThread`/`_beginthread(ex)` or a host thread attaches (`b32_process_thread_attach`), and runs as before until then; each thread has its own `b32_cpu`, stack, TEB, static TLS and `errno`, and the threads take turns holding the process (`src/loader/thread.c`), with time slices in the run loop; kernel32: threads, events, mutexes, semaphores, critical sections, `WaitForSingleObject`/`WaitForMultipleObjects`, `Sleep` (`src/win32/thread.c`); `DLL_THREAD_ATTACH`/`DETACH` and TLS callbacks per thread; `b32_process_blocking_begin`/`end` for host functions that wait; host threads and locks in `src/host.c`; the JIT's arena list is locked; test `b32_threadtest` on `tests/dll/threaddll.c`, with the JIT and interpreted |
