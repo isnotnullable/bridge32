@@ -167,6 +167,10 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
  * the bridge pushes; it may use the host's x87 itself. Otherwise kind
  * is 1. */
 void b32_proc_last_import_leaf(b32_process *p, int kind);
+/* Lets translated code call the function behind HLE entry idx itself when
+ * that is a call bridge function with only 32-bit stack arguments and
+ * result (bridge.c). For leaves of kind 2. */
+void b32_bridge_direct(b32_process *p, int idx);
 /* Marks the import registered last as one that makes threads. */
 void b32_proc_last_import_makes_threads(b32_process *p);
 /* A data import: the import resolves to addr itself. */

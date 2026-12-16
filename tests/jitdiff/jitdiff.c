@@ -58,7 +58,7 @@ static uint32_t pick(uint32_t n) { return rnd() % n; }
 static const int free_regs[5] = { EAX, ECX, EDX, ESI, EDI };
 static int freg(void) { return free_regs[pick(5)]; }
 
-typedef struct { uint8_t b[16]; int n; } insn;
+typedef struct { uint8_t b[24]; int n; } insn;
 static void put(insn *i, unsigned v) { i->b[i->n++] = (uint8_t)v; }
 static void put32(insn *i, uint32_t v) { put(i, v); put(i, v >> 8); put(i, v >> 16); put(i, v >> 24); }
 static uint32_t rimm(void)
@@ -346,7 +346,25 @@ static void gen(insn *i, int allow_fault)
     }
     case 32: case 33: {                                                               /* loads and stores */
         int hard = allow_fault && pick(6) == 0;
-        switch (pick(10)) {
+        switch (pick(13)) {
+        case 10: case 11: case 12: {
+            /* movs cmps stos lods scas, one element or rep with a small
+             * count, in whichever direction DF says. esi and edi point
+             * into the data page, 64 bytes or more from its ends; a hard
+             * one starts in its last bytes and runs over the end, or
+             * starts where nothing is mapped. */
+            static const uint8_t sop[5] = { 0xA4, 0xAA, 0xA6, 0xAC, 0xAE };
+            unsigned k = pick(8), o = sop[k < 5 ? k : k & 1], rep = pick(3);
+            uint32_t a1 = DATA + 64 + pick(DATA_SIZE - 128), a2 = DATA + 64 + pick(DATA_SIZE - 128);
+            if (hard) { if (pick(2)) a2 = DATA + DATA_SIZE - 1 - pick(3); else a1 = pick(2) ? UNMAPPED : DATA + DATA_SIZE - 1 - pick(3); }
+            put(i, 0xBE); put32(i, a1);                                               /* mov esi */
+            put(i, 0xBF); put32(i, a2);                                               /* mov edi */
+            if (rep) { put(i, 0xB9); put32(i, pick(6)); }                             /* mov ecx */
+            if (pick(6) == 0) put(i, 0x66);
+            if (rep) put(i, rep == 2 && (o == 0xA6 || o == 0xAE) ? 0xF2 : 0xF3);
+            put(i, o + pick(2));
+            break;
+        }
         case 0: put(i, 0x89); memop(i, (unsigned)s, hard); break;                     /* mov [m], r */
         case 1: put(i, 0x66); put(i, 0x89); memop(i, (unsigned)s, hard); break;
         case 2: put(i, 0x88); memop(i, pick(3), hard); break;
@@ -531,7 +549,7 @@ int main(int argc, char **argv)
     }
 
     for (p = 0; p < n; p++) {
-        uint8_t code[1024] = { 0xDB, 0xE3 };                     /* fninit */
+        uint8_t code[4096] = { 0xDB, 0xE3 };                     /* fninit */
         int len = 2, count = 1 + (int)pick(40), k, r;
         for (k = 0; k < count; k++) {
             insn i;
