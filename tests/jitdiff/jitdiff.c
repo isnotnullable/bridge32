@@ -314,8 +314,12 @@ static void gen(insn *i, int allow_fault)
             put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d); break; }
         case 7: put(i, 0xF7); put(i, 0xC0u | (4u + pick(2)) << 3 | (unsigned)s);      /* mul / imul */
                 put(i, 0x85); put(i, 0xC0); break;
-        case 8: if (pick(2)) { put(i, 0x31); put(i, 0xD2); put(i, 0xF7); put(i, 0xF0u | (unsigned)s); }   /* div */
-                else { put(i, 0x99); put(i, 0xF7); put(i, 0xF8u | (unsigned)s); }                         /* idiv */
+        case 8: switch (pick(3)) {
+                case 0: put(i, 0x31); put(i, 0xD2); put(i, 0xF7); put(i, 0xF0u | (unsigned)s); break;     /* div */
+                case 1: put(i, 0x99); put(i, 0xF7); put(i, 0xF8u | (unsigned)s); break;                   /* cdq; idiv */
+                default: put(i, 0xC1); put(i, 0xFA); put(i, 30);                                          /* sar edx, 30: a 64-bit dividend */
+                         put(i, 0xF7); put(i, 0xF8u | (unsigned)s); break;
+                }
                 break;
         case 9: put(i, 0x6B); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); put(i, rimm());   /* imul r, r, imm */
                 put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d); break;

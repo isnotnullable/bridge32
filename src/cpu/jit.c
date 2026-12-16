@@ -173,6 +173,7 @@ typedef struct jc {
      * being emitted starts when it has a prefix; notrap: its accesses are
      * checked by other means. */
     int fast, istart, notrap, nsite;
+    int eacur;            /* the record whose mov r32, [mem] left its address in rdx, or -1 */
     /* gdir: the record's memory operand is left where it is, guest memory
      * at host register gbase plus gdisp (see ea) */
     int gdir, gbase;
@@ -206,6 +207,22 @@ struct b32_jit {
      * first is taken. In the arena, so that host code reaches it
      * rip-relative. */
     uint8_t *tab;
+    /* The shadow of the guest's jump tables. A jump through a table of code
+     * addresses, jmp [table + index*4], loads its target from guest memory
+     * and then has to find the host code for it. The shadow holds that
+     * answer where the jump can load it instead: the 4-byte guest slot at
+     * address a has an 8-byte host slot at shadow + 2*a, with the address
+     * of the host code for the eip the guest slot holds, or of shadow_miss,
+     * which looks it up and fills the slot. The whole 8 GiB are reserved;
+     * the two host pages of a guest page are there only while the guest
+     * page is mapped, readable and not writable, and it then counts as a
+     * page with translated code (B32_PF_CODE), so that whatever changes it
+     * flushes the translator and the shadow with it. A jump to a slot
+     * whose pages are absent faults and asks b32_jit_run for them. */
+    uint8_t *shadow;
+    uint32_t *shpage;     /* guest pages with a shadow */
+    size_t nshpage, capshpage;
+    uint8_t *shadow_miss;
     uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_fd, *call_fn_dir, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
@@ -890,8 +907,18 @@ static void emit_muldiv(jc *j, unsigned op, opd src)
     } else {
         /* a 64-bit idiv cannot overflow once -1 is ruled out; then the
          * quotient must fit in 32 bits */
+        uint8_t *wide, *done;
         alu_ri(j, 4, 7, RCX, 0xFFFFFFFFu);
         jcc_l(j, 4, slow_label(j));
+        /* the usual case follows cdq: the dividend is a 32-bit value, and
+         * the 32-bit idiv (much the faster one) cannot overflow */
+        mov_rr(j, 4, RAX, eax);
+        eb(j, 0x99);                                  /* cdq */
+        alu_rr(j, 4, 7, RDX, edx);
+        eb(j, 0x75); eb(j, 0); wide = j->p;           /* jne wide */
+        unary_r(j, 4, 7, RCX);                        /* idiv ecx */
+        eb(j, 0xEB); eb(j, 0); done = j->p;           /* jmp done */
+        wide[-1] = (uint8_t)(j->p - wide);
         mov_rr(j, 4, RAX, edx);
         shift_ri(j, 8, 4, RAX, 32);
         mov_rr(j, 4, RDX, eax);
@@ -902,6 +929,7 @@ static void emit_muldiv(jc *j, unsigned op, opd src)
         O(j, 8, 0x63, 1, RBP, RAX, NULL, 0);          /* movsxd rbp, eax */
         alu_rr(j, 8, 7, RBP, RAX);
         jcc_l(j, 5, slow_label(j));                   /* quotient too big */
+        done[-1] = (uint8_t)(j->p - done);
     }
     mov_rr(j, 4, eax, RAX);
     mov_rr(j, 4, edx, RDX);
@@ -1423,6 +1451,7 @@ static int emit_insn(jc *j, const b32_insn *in)
         if (in->fn != T->mov_r_rm[s][m]) return 0;
         if (m) { if (!ea(j, in)) return 0; guard(j, RDX, SZB(s), GR); }
         emit_mov(j, o_reg(in->reg), rm, s);
+        if (m && s == 2 && !j->gdir) j->eacur = j->cur;
         return 1;
     case 0xC6: case 0xC7:
         s = op & 1 ? v : 0;
@@ -1626,6 +1655,59 @@ static void exit_path(jc *j, uint32_t target, int check)
     if (p) jmp_l(j, p->lab);
 }
 
+/* jmp [mem] can go through the shadow of the jump tables: the operand is a
+ * 4-byte slot at a multiple of 4, for all the instruction says. */
+static int shadow_ok(const jc *j, const b32_insn *in)
+{
+    uint32_t d = in->disp + j->c->seg_base[in->seg];
+    if (!j->fast || !j->J->shadow || in->asz16 || in->base != B32_NOREG || (d & 3)) return 0;
+    if (in->index != B32_NOREG) return in->scale == 2;
+    /* one slot: only when it can have a shadow */
+    return (j->c->mem->pflags[d >> 12] & (B32_PF_MAPPED | B32_PF_R | B32_PF_W)) == (B32_PF_MAPPED | B32_PF_R);
+}
+
+/* A jump through a jump table: the host code's address from the table's
+ * shadow. The slot's guest address is m's operand, or is in rdx already
+ * (m NULL). The jump faults when the slot has no shadow, and the slot
+ * leads to shadow_miss when it is not filled yet. What follows this is the
+ * usual way, for when the poll is due or the shadow gave up. */
+static void emit_shadow_jmp(jc *j, const b32_insn *in, const b32_insn *m, uint32_t real)
+{
+    int32_t rd = retire_d(real, 1);
+    int jz, l8, at, lf = lab_new(j);
+    fl_need(j);
+    r12_add(j, rd);
+    O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);              /* movzx ecx, r12w */
+    jz = pos(j);
+    l8 = jecxz8(j, 1);                                  /* jrcxz: the usual way */
+    if (!m) {
+        mov_rr(j, 4, RBP, RDX);
+    } else {
+        uint32_t d = m->disp + j->c->seg_base[m->seg];
+        if (m->index == B32_NOREG) mov_ri(j, RBP, d);
+        else lea(j, 4, RBP, MX(-1, G[m->index], 2, (int32_t)d));
+    }
+    mov_ri64(j, RDX, (uint64_t)(uintptr_t)j->J->shadow);
+    at = pos(j);
+    jmp_m(j, MX(RDX, RBP, 1, 0));
+    if (j->nsite >= MAXT) { j->toomany = 1; return; }
+    j->site[j->nsite].at = at;
+    j->site[j->nsite].lab = lf;
+    j->nsite++;
+    /* no shadow there: b32_jit_run makes one, or turns the jrcxz into a
+     * jmp; then this instruction again */
+    lab_bind(j, lf);
+    r12_add(j, retire_d(real - 1, 0) - rd);
+    eb(j, 0x48); eb(j, 0x8D); eb(j, 0x15);              /* lea rdx, [the jrcxz] */
+    e32(j, (uint32_t)(int32_t)(jz - (pos(j) + 4)));
+    mov_mr(j, 8, CPU(OFF(jit_sh_site)), RDX);
+    mov_mr(j, 4, CPU(OFF(jit_sh_ea)), RBP);
+    mov_ri(j, RAX, in->addr);
+    jmp_a(j, j->J->exit_eip_hf);
+    bind8(j, l8);
+    r12_add(j, -rd);
+}
+
 /* Leaves for the eip in eax, after n more instructions: through the eip
  * table, or to the run loop when the block is not there. */
 static void exit_dyn(jc *j, uint32_t n)
@@ -1783,6 +1865,7 @@ static void emit_term(jc *j, const b32_insn *in)
 {
     uint32_t next = in->addr + in->len, real = j->b->real;
     int tick = term_tick(j, in);
+    int pend = j->fpend;
     flush_fip(j);
     if (in->fn == T->hle && (uint32_t)j->cur < real) {
         if (j->c->hle[in->imm].leaf) { emit_leaf_hle(j, in); return; }
@@ -1837,6 +1920,14 @@ static void emit_term(jc *j, const b32_insn *in)
         return;
     }
     if (in->fn == T->jmp_rm[2][0] || in->fn == T->jmp_rm[2][1]) {
+        if (in->mem && shadow_ok(j, in)) {
+            emit_shadow_jmp(j, in, in, real);
+        } else if (!in->mem && pend < 0 && j->hf && j->cur > 0 && j->eacur == j->cur - 1 &&
+                   j->b->insn[j->cur - 1].reg == in->rm && shadow_ok(j, &j->b->insn[j->cur - 1])) {
+            /* mov reg, [table + index*4] and jmp reg: the same, and the
+             * mov has left the slot's address in rdx */
+            emit_shadow_jmp(j, in, NULL, real);
+        }
         if (in->mem) {
             ea(j, in);
             guard(j, RDX, 4, GR);
@@ -2055,6 +2146,7 @@ static void emit_body(jc *j, uint32_t jn)
     j->nlab = j->nfix = j->nstub = 0;
     j->nsite = 0;
     j->istart = -1;
+    j->eacur = -1;
     j->notrap = 0;
     j->fast = j->J->fast;
     j->cur = -1;
@@ -2303,6 +2395,37 @@ static void gen_shared(jc *j, struct b32_jit *J)
     eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                           /* jecxz: found */
     jmp_a(j, J->exit_eip_hf);
     jmp_m(j, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 16)));
+
+    /* shadow_miss: a jump through the shadow met a slot that is not filled.
+     * rbp is the guest address of the table's slot, whose page is readable
+     * while it has a shadow. Finds the block as exit_dyn and dyn2 do and
+     * puts its code in the slot. Keeps the host flags. */
+    if (J->shadow) {
+        int l1, l2;
+        J->shadow_miss = j->p;
+        mov_rm(j, 4, RAX, MX(R13, RBP, 0, 0));
+        mov_ri64(j, RDX, (uint64_t)(uintptr_t)J->shadow);
+        lea(j, 8, RDX, MX(RDX, RBP, 1, 0));
+        mov_mr(j, 8, CPU(OFF(jit_sh_slot)), RDX);
+        O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);                    /* movzx ebp, ax */
+        lea_tab(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        l1 = jecxz8(j, 0);
+        tab2_index(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, (int32_t)(TAB_SIZE * 12)));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                       /* jecxz: found */
+        jmp_a(j, J->exit_eip_hf);
+        mov_rm(j, 8, RCX, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 16)));
+        eb(j, 0xEB); eb(j, 0); l2 = pos(j) - 1;
+        bind8(j, l1);
+        mov_rm(j, 8, RCX, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 4)));
+        bind8(j, l2);
+        mov_rm(j, 8, RDX, CPU(OFF(jit_sh_slot)));
+        mov_mr(j, 8, M(RDX, 0), RCX);
+        jmp_r(j, RCX);
+    }
 
     /* link: eax is the next eip, rbp the rel32 of the jump that came here
      * through its stub. Keeps the host flags. */
@@ -2777,6 +2900,80 @@ static void code_free(void *p, size_t n)
 #endif
 }
 
+/* ---- the shadow of the jump tables ---------------------------------------- */
+
+#define SHADOW_SIZE ((size_t)1 << 33)
+
+static uint8_t *shadow_reserve(void)
+{
+#if defined(_WIN32)
+    return (uint8_t *)VirtualAlloc(NULL, SHADOW_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+#else
+    void *p = mmap(NULL, SHADOW_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    return p == MAP_FAILED ? NULL : (uint8_t *)p;
+#endif
+}
+static void shadow_release(uint8_t *p)
+{
+    if (!p) return;
+#if defined(_WIN32)
+    VirtualFree(p, 0, MEM_RELEASE);
+#else
+    munmap(p, SHADOW_SIZE);
+#endif
+}
+/* the shadow of one guest page: every slot leads to shadow_miss */
+static int shadow_commit(struct b32_jit *J, uint32_t page)
+{
+    uint8_t *p = J->shadow + (size_t)page * 2 * B32_PAGE_SIZE;
+    size_t i;
+    if (J->nshpage == J->capshpage) {
+        size_t cap = J->capshpage ? J->capshpage * 2 : 64;
+        uint32_t *t = (uint32_t *)realloc(J->shpage, cap * sizeof *t);
+        if (!t) return 0;
+        J->shpage = t;
+        J->capshpage = cap;
+    }
+#if defined(_WIN32)
+    if (!VirtualAlloc(p, 2 * B32_PAGE_SIZE, MEM_COMMIT, PAGE_READWRITE)) return 0;
+#else
+    if (mprotect(p, 2 * B32_PAGE_SIZE, PROT_READ | PROT_WRITE) != 0) return 0;
+#endif
+    for (i = 0; i < 2 * B32_PAGE_SIZE; i += 8) memcpy(p + i, &J->shadow_miss, 8);
+    J->shpage[J->nshpage++] = page;
+    return 1;
+}
+static void shadow_clear(struct b32_jit *J)
+{
+    size_t i;
+    for (i = 0; i < J->nshpage; i++) {
+        uint8_t *p = J->shadow + (size_t)J->shpage[i] * 2 * B32_PAGE_SIZE;
+#if defined(_WIN32)
+        VirtualFree(p, 2 * B32_PAGE_SIZE, MEM_DECOMMIT);
+#else
+        if (mmap(p, 2 * B32_PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+            mprotect(p, 2 * B32_PAGE_SIZE, PROT_NONE);
+#endif
+    }
+    J->nshpage = 0;
+}
+/* A jump found no shadow at the guest address c->jit_sh_ea: the page gets
+ * one if it may, and else the jump (whose jrcxz is at c->jit_sh_site)
+ * stops trying. */
+static void shadow_request(b32_cpu *c)
+{
+    struct b32_jit *J = c->jit;
+    uint8_t *site = c->jit_sh_site;
+    uint32_t page = c->jit_sh_ea >> 12;
+    c->jit_sh_site = NULL;
+    if ((c->mem->pflags[page] & (B32_PF_MAPPED | B32_PF_R | B32_PF_W)) == (B32_PF_MAPPED | B32_PF_R) &&
+        shadow_commit(J, page)) {
+        b32_mem_code_built(c->mem, page);
+        return;
+    }
+    if (site >= J->mem && site < J->mem + ARENA_SIZE && *site == 0xE3) *site = 0xEB;
+}
+
 /* no eip in any slot: slot i holds ~eip, and eip's low bits are i */
 static void tab_clear(struct b32_jit *J)
 {
@@ -2848,6 +3045,7 @@ int b32_jit_create(b32_cpu *c)
     J->slot = c->mem->gbase ? arena_add(J) : -1;
     J->fast = J->slot >= 0;
     c->jit_mbase = J->fast ? c->mem->gbase : c->mbase;
+    J->shadow = J->fast ? shadow_reserve() : NULL;
 #if defined(_WIN32)
     {
         /* UNWIND_INFO for the prolog in gen_shared: version 1, prolog 16
@@ -2874,6 +3072,7 @@ int b32_jit_create(b32_cpu *c)
     J->rf_added = RtlAddFunctionTable(&J->rf, 1, (DWORD64)(uintptr_t)J->mem) ? 1 : 0;
     if (!J->rf_added) {
         arena_remove(J->slot);
+        shadow_release(J->shadow);
         code_free(J->mem, ARENA_SIZE);
         free(J->scratch);
         free(J);
@@ -2894,6 +3093,9 @@ void b32_jit_destroy(b32_cpu *c)
 #endif
     arena_remove(J->slot);
     free(J->trap);
+    shadow_clear(J);
+    shadow_release(J->shadow);
+    free(J->shpage);
     code_free(J->mem, ARENA_SIZE);
     free(J->scratch);
     free(J);
@@ -2911,6 +3113,7 @@ void b32_jit_flush(b32_cpu *c)
     if (!c->jit) return;
     c->jit->used = c->jit->base_used;
     c->jit->ntrap = 0;
+    shadow_clear(c->jit);
     tab_clear(c->jit);
 }
 
@@ -2918,8 +3121,11 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b)
 {
     struct b32_jit *J = c->jit;
     enter_fn f = (enter_fn)(uintptr_t)J->enter;
+    const b32_insn *r;
     if (b->eip != c->sentinel) tab_put(J, b->eip, b->jit);
-    return f(c, b->jit);
+    r = f(c, b->jit);
+    if (c->jit_sh_site) shadow_request(c);
+    return r;
 }
 
 #endif /* B32_HOST_JIT */

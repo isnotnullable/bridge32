@@ -195,6 +195,134 @@ static void step_mode(void)
     env_free(&e);
 }
 
+/* Jumps through tables of code addresses, which the JIT takes through a
+ * shadow of the table when the table's page is read-only: jmp [t + i*4]
+ * with a table that runs over a page boundary, mov r, [t + i*4] and jmp r
+ * with a writable and with a read-only table, and jmp [slot]. The tables
+ * change between runs, by a host write and by a change of protection. JIT
+ * and interpreter must agree with the model below, in one run and in
+ * slices. */
+#define JT_RO 0x800000u
+#define JT_T1 (JT_RO + 0xFF0u)      /* entries 4..7 are on the next page */
+#define JT_T3 (JT_RO + 0x1100u)
+#define JT_T4 (JT_RO + 0x1200u)
+#define JT_T2 0x500000u
+
+static void jt_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+static void jt_rel(uint8_t *code, uint32_t at, uint32_t to) { jt_put32(code + at, to - (at + 4)); }
+
+static size_t jt_program(uint8_t *code, uint32_t n)
+{
+    static const uint8_t head[] = { 0x89, 0xC8, 0x83, 0xE0, 0x07 };       /* mov eax, ecx; and eax, 7 */
+    uint32_t k;
+    memset(code, 0xCC, 0x400);
+    code[0] = 0x31; code[1] = 0xDB;                                       /* xor ebx, ebx */
+    code[2] = 0xB9; jt_put32(code + 3, n);                                /* mov ecx, n */
+    memcpy(code + 0x07, head, 5);                                         /* loop: */
+    code[0x0C] = 0x83; code[0x0D] = 0xF8; code[0x0E] = 0x03;              /* cmp eax, 3 */
+    code[0x0F] = 0xFF; code[0x10] = 0x24; code[0x11] = 0x85; jt_put32(code + 0x12, JT_T1);   /* jmp [T1 + eax*4] */
+    memcpy(code + 0x20, head, 5);
+    code[0x25] = 0x8B; code[0x26] = 0x14; code[0x27] = 0x85; jt_put32(code + 0x28, JT_T2);   /* mov edx, [T2 + eax*4] */
+    code[0x2C] = 0xFF; code[0x2D] = 0xE2;                                 /* jmp edx */
+    memcpy(code + 0x40, head, 5);
+    code[0x45] = 0x8B; code[0x46] = 0x14; code[0x47] = 0x85; jt_put32(code + 0x48, JT_T3);
+    code[0x4C] = 0xFF; code[0x4D] = 0xE2;
+    code[0x60] = 0xFF; code[0x61] = 0x25; jt_put32(code + 0x62, JT_T4);   /* jmp [T4] */
+    code[0x70] = 0x49;                                                    /* dec ecx */
+    code[0x71] = 0x0F; code[0x72] = 0x85; jt_rel(code, 0x73, 0x07);       /* jnz loop */
+    code[0x77] = 0xCC;
+    code[0x80] = 0x43;                                                    /* the other target of [T4]: inc ebx */
+    code[0x81] = 0xE9; jt_rel(code, 0x82, 0x70);
+    for (k = 0; k < 8; k++) {
+        uint8_t *a = code + 0x100 + 16 * k, *b = code + 0x200 + 16 * k, *c = code + 0x300 + 16 * k;
+        a[0] = 0x8D; a[1] = 0x5C; a[2] = 0x5B; a[3] = (uint8_t)(k + 1);   /* lea ebx, [ebx + ebx*2 + k + 1] */
+        a[4] = 0x83; a[5] = 0xD3; a[6] = 0x00;                            /* adc ebx, 0: the cmp's carry */
+        a[7] = 0xE9; jt_rel(code, 0x100 + 16 * k + 8, 0x20);
+        b[0] = 0x8D; b[1] = 0x5C; b[2] = 0x9B; b[3] = (uint8_t)k;         /* lea ebx, [ebx + ebx*4 + k] */
+        b[4] = 0xE9; jt_rel(code, 0x200 + 16 * k + 5, 0x40);
+        c[0] = 0x8D; c[1] = 0x5C; c[2] = 0x1B; c[3] = (uint8_t)(k + 3);   /* lea ebx, [ebx + ebx + k + 3] */
+        c[4] = 0xE9; jt_rel(code, 0x300 + 16 * k + 5, 0x60);
+    }
+    return 0x400;
+}
+
+static void jt_tables(env *e, const uint8_t *p1, const uint8_t *p2, const uint8_t *p3, int alt, int reprotect)
+{
+    uint8_t t[32];
+    uint32_t k;
+    if (reprotect) CHECK_EQ(b32_mem_protect(e->m, JT_RO, 0x2000, B32_PROT_RW), B32_OK);
+    for (k = 0; k < 8; k++) jt_put32(t + 4 * k, PROG_ORG + 0x100 + 16 * p1[k]);
+    b32_mem_write(e->m, JT_T1, t, 32);
+    for (k = 0; k < 8; k++) jt_put32(t + 4 * k, PROG_ORG + 0x200 + 16 * p2[k]);
+    b32_mem_write(e->m, JT_T2, t, 32);
+    for (k = 0; k < 8; k++) jt_put32(t + 4 * k, PROG_ORG + 0x300 + 16 * p3[k]);
+    b32_mem_write(e->m, JT_T3, t, 32);
+    jt_put32(t, PROG_ORG + (alt ? 0x80 : 0x70));
+    b32_mem_write(e->m, JT_T4, t, 4);
+    if (reprotect) CHECK_EQ(b32_mem_protect(e->m, JT_RO, 0x2000, B32_PROT_READ), B32_OK);
+}
+
+static uint32_t jt_model(uint32_t n, const uint8_t *p1, const uint8_t *p2, const uint8_t *p3, int alt)
+{
+    uint32_t ebx = 0, ecx;
+    for (ecx = n; ecx; ecx--) {
+        uint32_t i = ecx & 7;
+        ebx = ebx * 3 + p1[i] + 1u + (i < 3);
+        ebx = ebx * 5 + p2[i];
+        ebx = ebx * 2 + p3[i] + 3u;
+        if (alt) ebx++;
+    }
+    return ebx;
+}
+
+static void jump_tables(void)
+{
+    static const uint8_t perm[3][8] = { { 0, 1, 2, 3, 4, 5, 6, 7 }, { 5, 2, 7, 0, 3, 6, 1, 4 }, { 7, 7, 1, 0, 2, 2, 6, 3 } };
+    static const uint8_t far[] = { 0xB8, 0x00, 0x00, 0x10, 0x00,                 /* mov eax, 0x100000 */
+                                   0xFF, 0x24, 0x85, 0x00, 0x10, 0x80, 0x00,     /* jmp [0x801000 + eax*4] */
+                                   0xCC };
+    uint8_t code[0x400];
+    const uint32_t n = 3000;
+    uint64_t count[2] = { 0, 0 };
+    int pass, round;
+    for (pass = 0; pass < 2; pass++) {
+        env e; b32_exit_info i; b32_exit r;
+        if (!env_init(&e)) { CHECK(0); return; }
+        CHECK_EQ(b32_mem_map(e.m, JT_RO, 0x2000, B32_PROT_RW), B32_OK);
+        CHECK_EQ(b32_mem_protect(e.m, JT_RO, 0x2000, B32_PROT_READ), B32_OK);
+        b32_cpu_set_jit(e.c, pass);
+        jt_program(code, n);
+        env_load(&e, code, sizeof code);
+        for (round = 0; round < 6; round++) {
+            const uint8_t *p1 = perm[round % 3], *p2 = perm[(round + 1) % 3], *p3 = perm[(round + 2) % 3];
+            int alt = round & 1;
+            /* the tables change under translated code: by a host write
+             * alone, and with the protection lifted meanwhile */
+            jt_tables(&e, p1, p2, p3, alt, round >= 3);
+            b32_cpu_set_reg(e.c, B32_ESP, ENV_ESP);
+            b32_cpu_set_eip(e.c, PROG_ORG);
+            if (round == 2 || round == 5) {
+                /* in slices, so that the poll falls on the jumps too */
+                int guard = 0;
+                do r = b32_cpu_run(e.c, 77 + (uint64_t)round, &i); while (r == B32_EXIT_BUDGET && ++guard < 100000);
+            } else {
+                r = b32_cpu_run(e.c, 0, &i);
+                if (round == 0) count[pass] = i.executed;
+            }
+            CHECK_EQ(r, B32_EXIT_INT);
+            CHECK_EQ(REG(&e, EBX), jt_model(n, p1, p2, p3, alt));
+        }
+        /* an index that leaves the table for an unmapped page: the guest's fault */
+        r = RUN(&e, far, &i);
+        CHECK_EQ(r, B32_EXIT_PAGE_FAULT);
+        CHECK_EQ(i.fault_addr, 0x801000u + 0x400000u);
+        CHECK_EQ(i.eip, PROG_ORG + 5);
+        CHECK_EQ(i.executed, 1);
+        env_free(&e);
+    }
+    CHECK_EQ(count[0], count[1]);
+}
+
 B32T_SUITE(b32t_cpu) = {
     { "cpu.divide_error", divide_error },
     { "cpu.page_fault_restart", page_fault_restart },
@@ -208,5 +336,6 @@ B32T_SUITE(b32t_cpu) = {
     { "cpu.sentinel_call", sentinel_call },
     { "cpu.int_and_ud", int_and_ud },
     { "cpu.step_mode", step_mode },
+    { "cpu.jump_tables", jump_tables },
     B32T_END
 };
