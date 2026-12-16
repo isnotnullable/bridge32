@@ -468,6 +468,32 @@ Each of these was built, passed every test on both machines, and was timed on th
 
 Linux machine, `d8019ad` against part 14's `2eb251d` (median of seven): integer 1.16x (9.8 ms), Lua 1.40x (52.6 ms), x87 frames 1.09x / 1.14x / 1.21x, SSE frames 1.13x / 1.15x / 1.13x: the same as part 14 within noise, as it should be. Zen+ desktop at the same code: integer 1.17x, Lua 1.62x, x87 frames 1.12x / 1.09x / 1.06x, SSE frames 1.29x / 1.28x / 1.25x, zlib 1.18x and 1.10x.
 
+## Step 2, part 16: a loop that tests for the poll every other time round (December 2026)
+
+A loop's jump back takes a step toward the next poll and tests for it: a `movzx` and a `jrcxz` on every iteration, beside the `lea` that counts. Part 15 tried to make the test shorter. This part makes it rarer.
+
+**Copies.** A jump back inside a unit may put its step off: it jumps to a second copy of the code it would have jumped to, and takes no step and makes no test. The copy is marked as one step behind (`gen` in the unit's block key). It may not put off another, so at its own jump back it takes the step and tests, and goes to the first copy again. A loop then runs its two copies in turn and tests every other time round. A jump out of the loop (to an address past the jump that put the step off, kept as `top`) goes to ordinary code, which is behind nothing; a jump that leaves the unit from a copy without having met a test takes the step itself. So every way round any loop still meets a test, by the same argument as before: a cycle needs a jump back, and of two jumps back in a row the second tests.
+
+**Units twice the size.** The copies need room, so a unit now holds 2048 bytes of host code and 48 blocks (1024 and 24 before). The larger unit alone was level or slightly better everywhere on both machines.
+
+**What was timed and left out.** The experiment (`3c5044d`) had switches, and the Zen+ desktop timed six settings (below). Copies of x87 and SSE loops cost the frames 2 to 3% there and gained nothing elsewhere, so the merged code copies only loops in code that counts on no x87 or MXCSR state. Four copies in place of two made integer code 4% faster there and the SSE frames up to 8% slower. A copy that also takes on the first copy's instruction count (so that the first has no `lea` either) was level for one-block loops and made the frames 7 to 10% slower for loops of several blocks, on the Xeon: each way round such a loop arrives with a different count, and each count is another copy. One more thing was tried for Lua on the Xeon and dropped as not measurable: the call to a built-in C function made at the call site and not in a shared routine (13 instructions and an indirect jump fewer for each call).
+
+**Where Lua's time goes on the Xeon,** from samples of the whole script: 15% is in host C code (string compares 5%, the argument checks of the string functions 4%, the heap 3%), 10% in the translated side of calls to it (the import's stub and its thunk 5%, the shared call routine 5%), and the rest in translated Lua code, where no block or loop stands out. Its parts against native: calls 1.21x, integer loop 1.46x (a third of it one 64-bit `div`), math 1.18x, sort and `string.format` 1.47x.
+
+Zen+ desktop, `3c5044d` in six settings (emulated time, min of seven interleaved rounds; ratio to the same code run natively):
+
+| | PR 37's rules | larger units only | copies of every loop | four copies | copies of x87/SSE loops only | units of 4096 bytes, 64 blocks |
+|---|---:|---:|---:|---:|---:|---:|
+| integer | 1.16x | 1.16x | 1.17x | 1.12x | 1.16x | 1.18x |
+| x87 frames, 16 / 64 / 256 | 1.13x / 1.08x / 1.07x | 1.15x / 1.07x / 1.05x | 1.16x / 1.11x / 1.08x | 1.19x / 1.12x / 1.08x | 1.15x / 1.10x / 1.07x | 1.19x / 1.13x / 1.14x |
+| SSE frames, 16 / 64 / 256 | 1.29x / 1.27x / 1.24x | 1.29x / 1.28x / 1.22x | 1.28x / 1.28x / 1.26x | 1.30x / 1.31x / 1.32x | 1.30x / 1.29x / 1.27x | 1.24x / 1.25x / 1.22x |
+| zlib compress / uncompress | 1.18x / 1.09x | 1.18x / 1.08x | 1.14x / 1.06x | 1.16x / 1.05x | 1.17x / 1.11x | 1.17x / 1.07x |
+| Lua (min; medians 129, 125, 123, 125, 125, 121 ms) | 1.61x | 1.58x | 1.48x | 1.54x | 1.58x | 1.54x |
+
+Lua's parts there with copies of every loop, against PR 37's rules: calls 1.11x (1.11x), integer loop 1.20x (1.25x), math 1.31x (1.46x), sort 1.63x (1.70x), `string.format` 1.77x (1.81x). The merged setting, copies of integer loops only, is not timed on that machine yet.
+
+Linux machine, `738448b` against part 15's `710ec5e` (median of seven): integer 1.12x (9.5 ms; 1.16x), Lua 1.38x (51.6 ms; 1.42x), x87 frames 1.08x / 1.15x / 1.20x (1.09x / 1.14x / 1.20x), SSE frames 1.15x / 1.16x / 1.13x (1.16x / 1.19x / 1.15x), zlib uncompress 2% faster, guest-to-host calls 18.0 ns (18.8 ns).
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
