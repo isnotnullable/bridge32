@@ -14,6 +14,9 @@
  * block that a hlt ends, using the interpreter; -jit does the same with the
  * JIT, so the translated form of every instruction is checked as well.
  */
+#if !defined(_WIN32)
+#  define _POSIX_C_SOURCE 200112L   /* setenv */
+#endif
 #include "bridge32/bridge32.h"
 #include "spec.h"
 
@@ -346,6 +349,15 @@ int main(int argc, char **argv)
     const char *only = NULL;
     long total = 0, failed = 0, shown = 0;
     static char line[LINE_MAX_LEN];
+
+    /* One instruction at a time: with -jit, a run of budget 1 must come
+     * back after the block of the one instruction, where the JIT would
+     * otherwise go on with the code a jump leads to. */
+#if defined(_WIN32)
+    _putenv_s("BRIDGE32_JIT_UNITS", "0");
+#else
+    setenv("BRIDGE32_JIT_UNITS", "0", 1);
+#endif
 
     e.mem = b32_mem_create();
     if (!e.mem) { fprintf(stderr, "cannot reserve guest memory\n"); return 1; }

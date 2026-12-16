@@ -97,8 +97,9 @@ static size_t block_bytes(uint32_t n)
 }
 
 /* Decodes a block at eip. Faults if the very first instruction cannot be
- * fetched; later fetch faults just end the block. */
-static b32_block *build_block(b32_cpu *c, uint32_t eip)
+ * fetched; later fetch faults just end the block. quiet: no fault and no
+ * flush; NULL when it would take one. */
+static b32_block *build_block_q(b32_cpu *c, uint32_t eip, int quiet)
 {
     b32_cache *k = c->cache;
     b32_insn tmp[B32_BLOCK_MAX + 1];
@@ -112,6 +113,7 @@ static b32_block *build_block(b32_cpu *c, uint32_t eip)
         int r = b32_decode(c, pc, &tmp[n]);
         if (r < 0) {
             if (n == 0) {
+                if (quiet) return NULL;
                 c->cur = NULL;
                 c->eip = eip;
                 b32_raise_page_fault(c, tmp[0].imm, 0, 1);
@@ -137,7 +139,10 @@ static b32_block *build_block(b32_cpu *c, uint32_t eip)
     }
 
     need = block_bytes(n);
-    if (k->used + need > B32_ARENA_SIZE) cache_flush(c);
+    if (k->used + need > B32_ARENA_SIZE) {
+        if (quiet) return NULL;
+        cache_flush(c);
+    }
     b = (b32_block *)(k->arena + k->used);
     k->used += need;
     b->eip = eip;
@@ -162,6 +167,17 @@ static b32_block *build_block(b32_cpu *c, uint32_t eip)
     }
     c->stats.blocks_built++;
     return b;
+}
+
+static b32_block *build_block(b32_cpu *c, uint32_t eip) { return build_block_q(c, eip, 0); }
+
+/* The block at eip for the translator, which continues a block's host
+ * code with that of the blocks it leads to: NULL when there is none to be
+ * had without a fault or a flush. */
+b32_block *b32_block_peek(b32_cpu *c, uint32_t eip)
+{
+    b32_block *b = cache_find(c, eip);
+    return b ? b : build_block_q(c, eip, 1);
 }
 
 /* ---- public API ---------------------------------------------------------- */
@@ -193,7 +209,7 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
     c->slice_end = ~(uint64_t)0;
     {
         const char *env = getenv("BRIDGE32_X87_POINTERS");
-        if (env && env[0] == 'f') c->x87_ptr_fault = 1;
+        c->x87_ptr_fault = !(env && env[0] == 'e');
         env = getenv("BRIDGE32_JIT");
         if (env && env[0] == '0') c->jit_off = 1;
         else b32_jit_create(c);

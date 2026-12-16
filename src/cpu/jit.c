@@ -127,11 +127,11 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 
 /* ---- translation state --------------------------------------------------- */
 
-#define MAXL 1024
-#define MAXF 2048
-#define MAXS 512
-#define MAXI 72          /* records per block: B32_BLOCK_MAX and the goto */
-#define MAXT 512         /* trap sites per block */
+#define MAXL 4096
+#define MAXF 8192
+#define MAXS 2048
+#define MAXT 2048        /* trap sites per unit */
+#define MAXU 24          /* blocks per unit */
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
@@ -149,7 +149,12 @@ typedef struct {
     int spill, remat, respill, sk, dyn, at;
     int32_t unret;
     uint32_t target;
+    b32_block *b;         /* the block of record i */
 } stub;
+
+/* A block as part of a unit: its host code is at label lab, and counts on
+ * the x87 / MXCSR state x87k / mxk says. */
+typedef struct { b32_block *b; int lab, x87k, mxk, done; } unit_blk;
 
 typedef struct jc {
     b32_cpu *c;
@@ -189,6 +194,12 @@ typedef struct jc {
      * stored; it is guest register dbase (as a host register) plus ddisp */
     int dpend, dbase;
     int32_t ddisp;
+    /* The unit: the block asked for and blocks it leads to, translated
+     * after it as one run of host code. ext: units may have more than one
+     * block; nextu: the block to go on with, right where the last ended,
+     * or -1. */
+    int ext, nub, nextu;
+    unit_blk ub[MAXU];
     int lab[MAXL];
     struct { int at, lab; } fix[MAXF];
     stub st[MAXS];
@@ -200,7 +211,8 @@ struct b32_jit {
     uint8_t *mem;
     size_t used, base_used;
     int fast;             /* guest memory through the guest view, unchecked */
-    int shadow_reg;       /* BRIDGE32_JIT_SHADOW=2 (an experiment): the shadow's slot is loaded, then jumped to */
+    int units;            /* a block's host code goes on with the blocks it leads to (BRIDGE32_JIT_UNITS=0: not) */
+    int shadow_reg;       /* BRIDGE32_JIT_SHADOW=2, 3: experiments with the form of the jump through the shadow */
     int slot;             /* in the fault handler's list of arenas, or -1 */
     trap_ent *trap;       /* by pc, ascending */
     size_t ntrap, captrap;
@@ -442,6 +454,7 @@ static stub *stub_new(jc *j, int type)
     memset(s, 0, sizeof *s);
     s->type = type;
     s->lab = lab_new(j);
+    s->b = j->b;
     return s;
 }
 
@@ -1665,6 +1678,58 @@ static void exit_path(jc *j, uint32_t target, int check)
     if (p) jmp_l(j, p->lab);
 }
 
+/* The label of the block at `target` as part of this unit, for the x87 and
+ * MXCSR state known here, or -1: the block joins the unit if it is not in
+ * it yet and the unit may still grow. fall: the caller is at the end of
+ * its block; -2 then says that the target's code comes next, right here. */
+#define UNIT_BYTES 1024
+static int unit_label(jc *j, uint32_t target, int fall)
+{
+    int k;
+    if (!j->ext) return -1;
+    for (k = 0; k < j->nub; k++)
+        if (j->ub[k].b->eip == target && j->ub[k].x87k == j->x87k && j->ub[k].mxk == j->mxk) break;
+    if (k == j->nub) {
+        b32_block *b;
+        if (j->nub >= MAXU || pos(j) > UNIT_BYTES || j->nlab > MAXL / 2 || j->nfix > MAXF / 2 ||
+            j->nstub > MAXS / 2 || j->nsite > MAXT / 2 || target == j->c->sentinel) return -1;
+        b = b32_block_peek(j->c, target);
+        if (!b) return -1;
+        /* host code that counts on nothing serves every way into its
+         * block, so there is one of it: b32_jit_compile hands this unit's
+         * to the block, and a block that has its own is jumped to */
+        if (b->jit && !j->x87k && !j->mxk) return -1;
+        j->ub[k].b = b;
+        j->ub[k].lab = lab_new(j);
+        j->ub[k].x87k = j->x87k;
+        j->ub[k].mxk = j->mxk;
+        j->ub[k].done = 0;
+        j->nub++;
+    }
+    if (fall && !j->ub[k].done) { j->nextu = k; return -2; }
+    return j->ub[k].lab;
+}
+
+/* Leaves a block for a known eip, as exit_path does, but stays in the unit
+ * when the target is part of it. last: nothing of the block follows, so
+ * the target's code may. */
+static void leave(jc *j, uint32_t target, int check, int last)
+{
+    int lab = unit_label(j, target, last && !check);
+    stub *p;
+    if (lab == -2) return;
+    if (lab < 0) { exit_path(j, target, check); return; }
+    if (!check) { jmp_l(j, lab); return; }
+    p = stub_new(j, ST_POLL);
+    p->target = target;
+    p->back = lab_new(j);
+    O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);              /* movzx ecx, r12w */
+    eb(j, 0xE3); eb(j, 5);                              /* jrcxz: poll     */
+    lab_bind(j, p->back);
+    jmp_l(j, lab);
+    jmp_l(j, p->lab);
+}
+
 /* jmp [mem] can go through the shadow of the jump tables: the operand is a
  * 4-byte slot at a multiple of 4, for all the instruction says. */
 static int shadow_ok(const jc *j, const b32_insn *in)
@@ -1698,8 +1763,14 @@ static void emit_shadow_jmp(jc *j, const b32_insn *in, const b32_insn *m, uint32
         else lea(j, 4, RBP, MX(-1, G[m->index], 2, (int32_t)d));
     }
     mov_ri64(j, RDX, (uint64_t)(uintptr_t)j->J->shadow);
+    if (j->J->shadow_reg == 3) {
+        /* an experiment: a jecxz that is always taken ahead of the jump,
+         * as the route through the eip table has */
+        mov_ri(j, RCX, 0);
+        eb(j, 0x67); eb(j, 0xE3); eb(j, 0);
+    }
     at = pos(j);
-    if (j->J->shadow_reg) {
+    if (j->J->shadow_reg == 2) {
         j->notrap = 1;
         mov_rm(j, 8, RDX, MX(RDX, RBP, 1, 0));
         j->notrap = 0;
@@ -1898,28 +1969,46 @@ static void emit_term(jc *j, const b32_insn *in)
     if ((uint32_t)j->cur >= real || in->fn == T->jmp) {
         fl_need(j);
         retire(j, real, tick);
-        exit_path(j, in->imm, tick);
+        leave(j, in->imm, tick, 1);
         return;
     }
     if (in->fn == T->jcc) {
         fl_need(j);
         if (!j->retired) retire(j, real, tick);
         if (!tick || j->polled) {
-            eb(j, 0x0F); eb(j, 0x80u + in->op);
-            link_rel(j, in->imm);
-            exit_path(j, next, 0);
+            int lab = unit_label(j, in->imm, 0), k;
+            /* the way on is to code this unit has already: the jcc goes
+             * there, and what it jumped to can follow */
+            for (k = 0; !j->polled && k < j->nub; k++) {
+                unit_blk *ub = &j->ub[k];
+                if (ub->b->eip == next && ub->done && ub->x87k == j->x87k && ub->mxk == j->mxk) {
+                    jcc_l(j, in->op ^ 1u, ub->lab);
+                    leave(j, in->imm, 0, 1);
+                    return;
+                }
+            }
+            if (lab >= 0) {
+                jcc_l(j, in->op, lab);
+            } else {
+                eb(j, 0x0F); eb(j, 0x80u + in->op);
+                link_rel(j, in->imm);
+            }
             if (j->polled) {
+                /* the jrcxz of the test ahead needs its way out close by */
+                leave(j, next, 0, 0);
                 bind8(j, j->ahead_at);
                 jmp_l(j, j->ahead_lab);
+            } else {
+                leave(j, next, 0, 1);
             }
         } else {
             /* a loop's jump back: that way falls through. Both ways test
              * for the poll, as every exit that took the step must. */
             int lf = lab_new(j);
             jcc_l(j, in->op ^ 1u, lf);
-            exit_path(j, in->imm, 1);
+            leave(j, in->imm, 1, 0);
             lab_bind(j, lf);
-            exit_path(j, next, 1);
+            leave(j, next, 1, 1);
         }
         return;
     }
@@ -2068,6 +2157,7 @@ static void emit_stubs(jc *j)
     for (k = 0; k < j->nstub; k++) {
         stub *s = &j->st[k];
         lab_bind(j, s->lab);
+        j->b = s->b;
         switch (s->type) {
         case ST_SLOW: {
             /* x87 / mx: the handler took the guest's x87 / MXCSR back, and
@@ -2167,20 +2257,13 @@ static void emit_body(jc *j, uint32_t jn)
     /* a block that ends in jcc counts its instructions before the record
      * ahead of the jcc, so that a cmp and the jcc stay next to each other */
     int early = jn == n && b->real == n && n >= 2 && b->insn[n - 1].fn == T->jcc;
-    j->start = j->p = j->J->mem + j->J->used;
-    j->end = j->J->mem + ARENA_SIZE;
-    j->full = j->toomany = 0;
     j->hf = 1;
     j->fmem = 0;
     j->sk = -1;
-    j->nlab = j->nfix = j->nstub = 0;
-    j->nsite = 0;
     j->istart = -1;
     j->eacur = -1;
     j->notrap = 0;
-    j->fast = j->J->fast;
     j->cur = -1;
-    j->x87k = j->mxk = 0;
     j->fpend = -1;
     j->dpend = 0;
     j->retired = 0;
@@ -2281,7 +2364,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
     struct b32_jit *J = c->jit;
     jc *j;
     uint32_t n = b->n, jn = n;
-    int k;
+    int k, ext;
 
     b->jit_tried = 1;
     if (!J) return 0;
@@ -2289,12 +2372,49 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
     if (jn == 0) return 0;
 
     j = J->scratch;
-    j->c = c; j->J = J; j->b = b;
-    emit_body(j, jn);
-    j->cur = -1;
-    emit_stubs(j);
-    if (j->full) return -1;
-    if (j->toomany) return 0;
+    j->c = c; j->J = J;
+    for (ext = J->units; ; ext = 0) {
+        int u = 0, fell = 0;
+        j->start = j->p = J->mem + J->used;
+        j->end = J->mem + ARENA_SIZE;
+        j->full = j->toomany = 0;
+        j->nlab = j->nfix = j->nstub = 0;
+        j->nsite = 0;
+        j->fast = J->fast;
+        j->ext = ext;
+        j->nub = 1;
+        j->ub[0].b = b;
+        j->ub[0].lab = lab_new(j);
+        j->ub[0].x87k = j->ub[0].mxk = 0;
+        j->ub[0].done = 0;
+        /* the blocks of the unit: the one a block ends at first, then
+         * those that are jumped to */
+        while (u >= 0 && !j->full && !j->toomany) {
+            unit_blk *ub = &j->ub[u];
+            b32_block *ubk = ub->b;
+            uint32_t bn = ub == j->ub ? jn : ubk->real == ubk->n && !term_inline(c, ubk, &ubk->insn[ubk->n - 1]) ? ubk->n - 1 : ubk->n;
+            ub->done = 1;
+            /* not reached from the code before it: free to start on a boundary */
+            if (u && !fell) while (pos(j) & 15) eb(j, 0xCC);
+            lab_bind(j, ub->lab);
+            j->b = ubk;
+            j->x87k = ub->x87k;
+            j->mxk = ub->mxk;
+            j->nextu = -1;
+            emit_body(j, bn);
+            u = j->nextu;
+            fell = u >= 0;
+            if (u < 0)
+                for (u = 0; u < j->nub && j->ub[u].done; u++) {}
+            if (u == j->nub) u = -1;
+        }
+        j->cur = -1;
+        emit_stubs(j);
+        j->b = b;
+        if (j->full) return -1;
+        if (!j->toomany) break;
+        if (!ext) return 0;     /* once more, the block alone */
+    }
     for (k = 0; k < j->nfix; k++) {
         int at = j->fix[k].at, to = j->lab[j->fix[k].lab];
         uint32_t rel = (uint32_t)(int32_t)(to - (at + 4));
@@ -2320,6 +2440,14 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         }
     }
     b->jit = j->start;
+    for (k = 1; k < j->nub; k++) {
+        unit_blk *ub = &j->ub[k];
+        if (ub->x87k || ub->mxk || ub->b->jit || !ub->done || j->lab[ub->lab] < 0) continue;
+        if (ub->b->real == ub->b->n && ub->b->n == 1 && !term_inline(c, ub->b, &ub->b->insn[0])) continue;
+        ub->b->jit = j->start + j->lab[ub->lab];
+        ub->b->jit_tried = 1;
+        c->stats.blocks_jitted++;
+    }
     /* Blocks start on a cache line. With 16-byte alignment the integer
      * benchmark ran between 9.7 and 14.3 ms depending on where its loops
      * happened to fall; with 64 it does not vary. */
@@ -3108,7 +3236,9 @@ int b32_jit_create(b32_cpu *c)
         /* BRIDGE32_JIT_SHADOW=0: jump tables through the eip table, as other indirect jumps */
         const char *env = getenv("BRIDGE32_JIT_SHADOW");
         J->shadow = J->fast && !(env && env[0] == '0') ? shadow_reserve() : NULL;
-        J->shadow_reg = env && env[0] == '2';
+        J->shadow_reg = env && env[0] >= '2' ? env[0] - '0' : 0;
+        env = getenv("BRIDGE32_JIT_UNITS");
+        J->units = !(env && env[0] == '0');
     }
 #if defined(_WIN32)
     {
