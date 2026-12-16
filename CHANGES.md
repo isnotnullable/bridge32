@@ -6,11 +6,26 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #37: JIT: the shorter poll test taken out again; four experiments timed and dropped (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #37: PERFORMANCE part 15 (the experiments and their figures on both machines, the SSE frames on the Zen+ desktop, Lua part by part), README (history row, the Zen+ desktop at #37), ROADMAP; CHANGES, with PR #36's hashes |
+| d8019ad | 2026-12-16 | isnotnullable (Fable 5.2) | Revert `4709484`: a wash on the Zen+ desktop |
+| 4709484 | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: `test r12w, r12w` and `jz` as a loop's poll test again, for register and memory compares, with the loop's layout left alone |
+| 682808a | 2026-12-16 | isnotnullable (Fable 5.2) | Revert `a90dd0d`: no row moved on either machine |
+| a90dd0d | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: guest SSE code runs with the host's MXCSR as it is when that already matches the guest's |
+| a1c127e | 2026-12-16 | isnotnullable (Fable 5.2) | Revert `4277b1d`: no gain on Lua, the frames 2 to 6% slower on the Zen+ desktop |
+| 4277b1d | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: guest calls and rets as host calls and rets, on a return stack of their own (`BRIDGE32_JIT_HOSTRET`) |
+| b9c700a | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: one form of the poll test ahead of a loop's compare again (`movzx` and `jrcxz`); the stub, `flag_killer` and the second polled state of `c7458cf` go |
+| 40f32a0 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: `test r12w, r12w` and `jz` in place of `dec r12w` and `jz` (9% slower on the Zen+ desktop, replaced by `b9c700a`) |
+
 ### PR #36: JIT: an eip map for returns and indirect jumps; one count per chain of blocks (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #36: README (history row, the Zen+ desktop at #35 and with the map, Windows CI at #35, `BRIDGE32_JIT_EIPMAP`), PERFORMANCE part 14, ROADMAP, the translator's header comment; CHANGES, with PR #35's hashes |
+| ba5e7ae | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #36 into main |
+| 2eb251d | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #36: README (history row, the Zen+ desktop at #35 and with the map, Windows CI at #35, `BRIDGE32_JIT_EIPMAP`), PERFORMANCE part 14, ROADMAP, the translator's header comment; CHANGES, with PR #35's hashes |
 | 01125dc | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: where the x87 or MXCSR state is known, a block that goes on inside its unit leaves its instruction count to the next block, so a chain counts once; the eip map is committed one host page (512 eips) at a time |
 | c7458cf | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: the poll test ahead of a loop's compare is `dec r12w` and `jz` where the compare is register-only and sets the flags whatever they were; the stop's stub runs the compare itself. Three more loops in `cpu.loop_slices` |
 | 76e126d | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: `ret` and indirect `call` and `jmp` go through the eip map, `jmp [emap + eip*8]` (32 GiB reserved, committed on demand, filled from the eip tables, decommitted by a flush); `BRIDGE32_JIT_EIPMAP=0` keeps the eip table. The jump table shadow and the map share their memory handling |
