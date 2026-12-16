@@ -33,4 +33,9 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b);
  * (x87, xmm, MXCSR) was still in the host's registers. */
 void b32_jit_sync(b32_cpu *c);
 
+/* Inside a host function called with the guest's x87 state parked
+ * (b32_hle_entry.park): takes that state back, before C code looks at it
+ * or runs guest code. Does nothing otherwise. */
+void b32_jit_unpark(b32_cpu *c);
+
 #endif /* B32_JIT_H */

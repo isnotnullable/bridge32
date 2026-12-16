@@ -326,6 +326,7 @@ int b32_cpu_add_hle(b32_cpu *c, b32_hle_fn fn, void *user)
     c->hle[c->hle_count].fn = fn;
     c->hle[c->hle_count].user = user;
     c->hle[c->hle_count].leaf = 0;
+    c->hle[c->hle_count].park = 0;
     c->hle[c->hle_count].dfn = NULL;
     c->hle_count++;
     {
@@ -378,6 +379,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
 
     /* Runs nest: an HLE callback may call back into the guest. The outer
      * run's state is saved here and put back on the way out. */
+    b32_jit_unpark(c);   /* a nested run, from a host function called with the x87 parked */
     memset(&c->exit, 0, sizeof c->exit);
     c->exit.hle_index = -1;
     c->jb = &jb;
@@ -508,6 +510,7 @@ b32_exit b32_cpu_step(b32_cpu *c, b32_exit_info *info)
     jmp_buf *volatile saved = c->jb;
     b32_insn in;
 
+    b32_jit_unpark(c);   /* a nested run, from a host function called with the x87 parked */
     memset(&c->exit, 0, sizeof c->exit);
     c->exit.hle_index = -1;
     c->jb = &jb;

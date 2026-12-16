@@ -281,7 +281,9 @@ void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n)
     for (i = 0; i < n; i++) {
         b32_status s = b32_process_add_import_sig(w->p, dll, t[i].name, t[i].cc, t[i].sig, t[i].fn, w);
         if (s != B32_OK) b32_proc_log(w->p, B32_LOG_ERROR, "built-in %s!%s: bad table entry", dll, t[i].name);
-        else if (is_leaf(t[i].name) == 1) b32_proc_last_import_leaf(w->p, is_sse_leaf(t[i].name) ? 4 : 3);
+        else b32_proc_last_import_park(w->p, 0);   /* these may look at the b32_cpu themselves */
+        if (s != B32_OK) continue;
+        if (is_leaf(t[i].name) == 1) b32_proc_last_import_leaf(w->p, is_sse_leaf(t[i].name) ? 4 : 3);
         else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p, 2);
     }
 }
