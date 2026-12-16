@@ -16,6 +16,7 @@
  * instruction leaves the FPU as it was.
  */
 #include "ops.h"
+#include "jit.h"
 
 #include <math.h>
 
@@ -1134,6 +1135,7 @@ static uint64_t get64(const uint8_t *p) { return get32(p) | (uint64_t)get32(p + 
 void b32_cpu_get_fxstate(const b32_cpu *c, uint8_t out[512])
 {
     unsigned i, abridged = 0;
+    b32_jit_unpark((b32_cpu *)(uintptr_t)c);
     memset(out, 0, 512);
     for (i = 0; i < 8; i++) if (!((FPU->empty >> i) & 1)) abridged |= 1u << i;
     put16(out + 0, FPU->cw);
@@ -1158,6 +1160,7 @@ b32_status b32_cpu_set_fxstate(b32_cpu *c, const uint8_t in[512])
 {
     unsigned i;
     uint32_t mx = get32(in + 24);
+    b32_jit_unpark(c);
     if (mx & ~MXCSR_MASK) return B32_ERR_INVAL;
     FPU->cw = CW_LOAD(get16(in));
     set_sw(c, (uint16_t)get16(in + 2));
@@ -1458,7 +1461,8 @@ void b32_cpu_fpu_push(b32_cpu *c, double d)
 {
     f80_env e;
     e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
+    b32_jit_unpark(c);
     push(c, f80_from_double(&e, d));
 }
 
-double b32_cpu_fpu_pop(b32_cpu *c) { return f80_to_double(b32_fpu_pop80(c)); }
+double b32_cpu_fpu_pop(b32_cpu *c) { b32_jit_unpark(c); return f80_to_double(b32_fpu_pop80(c)); }
