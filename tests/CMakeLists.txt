@@ -125,6 +125,10 @@ if(BRIDGE32_LUA_SOURCE)
   if(NOT WIN32)
     target_link_libraries(b32_lua_native PUBLIC m)
   endif()
+  if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    # the reference build calls the math functions bridge32 gives guests there
+    target_compile_options(b32_lua_native PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/harness/crt_math.h)
+  endif()
   target_link_libraries(b32_luatest PRIVATE b32_lua_native)
   target_compile_definitions(b32_luatest PRIVATE B32_HAVE_NATIVE_LUA)
 endif()
@@ -140,6 +144,11 @@ set(BRIDGE32_BENCH_DLL "" CACHE FILEPATH "The benchmark kernels built as a 32-bi
 add_executable(b32_bench bench/bench.c bench/kernels.c bench/vec_x87.c bench/vec_sse.c)
 target_include_directories(b32_bench PRIVATE bench)
 target_link_libraries(b32_bench PRIVATE bridge32)
+if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  # the native side of the game frames calls the math functions bridge32 gives guests there
+  set_source_files_properties(bench/vec_x87.c bench/vec_sse.c PROPERTIES
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/harness/crt_math.h")
+endif()
 if(NOT WIN32)
   target_link_libraries(b32_bench PRIVATE m)
 endif()

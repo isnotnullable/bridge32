@@ -1511,6 +1511,12 @@ static int emit_insn(jc *j, const b32_insn *in)
     case 0x58: case 0x59: case 0x5A: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x5F:
         if (v != 2 || in->fn != T->pop_r[2] || !ss_flat(j)) return 0;
         guard(j, RSI, 4, GR);
+        if (in->reg != B32_ESP) {
+            /* a load that faults leaves its register alone */
+            mov_rm(j, 4, G[in->reg], GMEM(RSI));
+            lea(j, 4, RSI, M(RSI, 4));
+            return 1;
+        }
         mov_rm(j, 4, RAX, GMEM(RSI));
         lea(j, 4, RSI, M(RSI, 4));
         mov_rr(j, 4, G[in->reg], RAX);
@@ -3046,7 +3052,11 @@ int b32_jit_create(b32_cpu *c)
     J->slot = c->mem->gbase ? arena_add(J) : -1;
     J->fast = J->slot >= 0;
     c->jit_mbase = J->fast ? c->mem->gbase : c->mbase;
-    J->shadow = J->fast ? shadow_reserve() : NULL;
+    {
+        /* BRIDGE32_JIT_SHADOW=0: jump tables through the eip table, as other indirect jumps */
+        const char *env = getenv("BRIDGE32_JIT_SHADOW");
+        J->shadow = J->fast && !(env && env[0] == '0') ? shadow_reserve() : NULL;
+    }
 #if defined(_WIN32)
     {
         /* UNWIND_INFO for the prolog in gen_shared: version 1, prolog 16
