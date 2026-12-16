@@ -47,6 +47,14 @@
  *     jcc straight to it, once a stub has looked the target up and aimed
  *     the jump (the stub runs once), or through a direct-mapped eip table
  *     for returns and indirect jumps.
+ *   - A block is translated together with blocks it leads to, as one
+ *     unit: the way on from a jcc follows it directly, a jmp's target
+ *     comes next, and what a jcc jumps to follows later in the same run
+ *     of host code, while the unit is small. Inside a unit the translator
+ *     knows whether the host's x87 and MXCSR hold the guest's, so a loop
+ *     tests for that once and not in every block; a block may be in a
+ *     unit twice for it, once for each state. Code that counts on no such
+ *     state is its block's host code for every other way in as well.
  *   - r12 counts: its upper 48 bits the instructions retired since host
  *     code was entered (added, with lea, where a block leaves; written to
  *     stats.instructions whenever C code may look), its low 16 bits the
@@ -55,6 +63,9 @@
  *     host code when the budget is used up or a stop was asked for
  *     (jit_limit = 0), and otherwise starts the next countdown. A budget
  *     can therefore be overrun by the instructions between two polls. A
+ *     loop that ends in a compare and a jcc back tests for the poll ahead
+ *     of the compare, so that the jcc itself goes to the loop's top; a
+ *     stop there leaves the two instructions for the next run. A
  *     handler that asks for a stop (a write to translated code) gets it
  *     right after its own instruction.
  *   - Instructions that may run a nested guest call (HLE traps) or end the
@@ -212,7 +223,6 @@ struct b32_jit {
     size_t used, base_used;
     int fast;             /* guest memory through the guest view, unchecked */
     int units;            /* a block's host code goes on with the blocks it leads to (BRIDGE32_JIT_UNITS=0: not) */
-    int shadow_reg;       /* BRIDGE32_JIT_SHADOW=2, 3: experiments with the form of the jump through the shadow */
     int slot;             /* in the fault handler's list of arenas, or -1 */
     trap_ent *trap;       /* by pc, ascending */
     size_t ntrap, captrap;
@@ -1763,21 +1773,8 @@ static void emit_shadow_jmp(jc *j, const b32_insn *in, const b32_insn *m, uint32
         else lea(j, 4, RBP, MX(-1, G[m->index], 2, (int32_t)d));
     }
     mov_ri64(j, RDX, (uint64_t)(uintptr_t)j->J->shadow);
-    if (j->J->shadow_reg == 3) {
-        /* an experiment: a jecxz that is always taken ahead of the jump,
-         * as the route through the eip table has */
-        mov_ri(j, RCX, 0);
-        eb(j, 0x67); eb(j, 0xE3); eb(j, 0);
-    }
     at = pos(j);
-    if (j->J->shadow_reg == 2) {
-        j->notrap = 1;
-        mov_rm(j, 8, RDX, MX(RDX, RBP, 1, 0));
-        j->notrap = 0;
-        jmp_r(j, RDX);
-    } else {
-        jmp_m(j, MX(RDX, RBP, 1, 0));
-    }
+    jmp_m(j, MX(RDX, RBP, 1, 0));
     if (j->nsite >= MAXT) { j->toomany = 1; return; }
     j->site[j->nsite].at = at;
     j->site[j->nsite].lab = lf;
@@ -3236,7 +3233,6 @@ int b32_jit_create(b32_cpu *c)
         /* BRIDGE32_JIT_SHADOW=0: jump tables through the eip table, as other indirect jumps */
         const char *env = getenv("BRIDGE32_JIT_SHADOW");
         J->shadow = J->fast && !(env && env[0] == '0') ? shadow_reserve() : NULL;
-        J->shadow_reg = env && env[0] >= '2' ? env[0] - '0' : 0;
         env = getenv("BRIDGE32_JIT_UNITS");
         J->units = !(env && env[0] == '0');
     }
