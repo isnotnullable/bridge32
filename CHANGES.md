@@ -6,11 +6,22 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #33: JIT: jump tables through a shadow of host code addresses; more leaves (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #33; CHANGES for the merge |
+| 6866fde | 2026-12-16 | isnotnullable (Fable 5.2) | Merge main (PR #32, the build flags) into the branch; this pull request is #33 in the docs; CHANGES: PR #32's hashes |
+| 11bc2d6 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #33: README (history row), PERFORMANCE part 11 (jump tables, and what the per-block costs in tight loops are worth), ROADMAP; CHANGES, with PR #31's hashes |
+| 7c046e3 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: `jmp [table + index*4]` and `mov reg, [table + index*4]`; `jmp reg` load the host code's address from a shadow of the guest's table (8 GiB reserved, pages made on demand for read-only guest pages, flushed with the translator); 32-bit host `idiv` after `cdq`. Tests `cpu.jump_tables`, jitdiff `idiv` with a 64-bit dividend |
+| b7b45eb | 2026-12-16 | isnotnullable (Fable 5.2) | Win32: character classification and conversion, integer and string conversions, `MultiByteToWideChar`, `WideCharToMultiByte` and other small kernel32 functions are leaves for the JIT. Test `win32.leaf_calls` |
+
 ### PR #32: Builds pin real-world behaviour instead of "undefined behaviour" (branch `claude/project-thread-mew063`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Opus 5.5) | CHANGES for the merge |
+| 1ffec48 | 2026-12-16 | isnotnullable (Opus 5.5) | Merge PR #32 into main |
+| 929b2a6 | 2026-12-16 | isnotnullable (Opus 5.5) | CHANGES for the merge |
 | 964a4b4 | 2026-12-16 02:32 | isnotnullable (Opus 5.5) | MSVC: the undocumented signed-overflow switch (`/d2UndefIntOverflow-`, `/d2SSAOptimizerUndefinedIntOverflow-`) only if the compiler takes it; Visual Studio 2022 rejects both (C1007) |
 | 098f397 | 2026-12-16 02:31 | isnotnullable (Opus 5.5) | CMake: `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` (GCC), `-fno-strict-aliasing`, `-fno-delete-null-pointer-checks`, `-fno-finite-loops` on GCC/Clang, `/d2UndefIntOverflow-` on MSVC, C only; README (Building), ROADMAP |
 

@@ -353,6 +353,37 @@ The Lua difference is within the run-to-run spread (four alternating pairs of ru
 
 An integer pass was looked at as well. The poll check at each backward jump (three host instructions) costs the integer benchmark 4% (9.8 ms to 9.4 ms with it removed as an experiment); the rest of its 1.17x is the instruction count and the split of the loop into blocks. Nothing was changed there.
 
+## Step 2, part 11: jump tables, and what is left in tight loops (December 2026)
+
+**Jump tables.** A jump through a table of code addresses, `jmp [table + index*4]` or `mov reg, [table + index*4]` followed by `jmp reg`, is how a compiler builds a `switch` and how an interpreter such as Lua's dispatches every instruction it runs. Translated code loaded the target from the guest's table and then had to find the host code for it in the eip table: a hash, a load, a compare and a second load, ten host instructions with the poll. The guest's table now has a shadow: the 4-byte guest slot at address `a` has an 8-byte host slot at `shadow + 2*a` that holds the address of the host code for the eip in the guest slot. The jump is one indirect jump again.
+
+The shadow is 8 GiB of reserved address space per JIT, of which a guest page's two host pages exist only while the guest page is mapped, readable and not writable. The first jump into a page without them faults; `b32_jit_run` then makes them, with every slot leading to a routine that looks the block up as before and fills the slot. The page counts as a page with translated code from then on, so a write to it, or a change of its protection or mapping, flushes the translator and the shadow with it. A jump whose table is on a writable page is patched to take the old way. Only operands that are certain to be 4-byte aligned take part (no base register, a scale of 4 or no index, an aligned displacement), since a misaligned slot would read across two host slots. Test `cpu.jump_tables` runs all the forms against a model, with the tables changed between runs by host writes and under lifted protection, in one run and in slices.
+
+**Leaves.** A Lua built with a C runtime of its own (the WinLibs GCC 16 build measured on the Zen+ desktop) formats numbers in guest code and calls `__p___mb_cur_max`, `WideCharToMultiByte` and `MultiByteToWideChar` several times per number. Those and about forty more conversion and classification functions are leaves now, so such a call no longer ends the block and saves the whole x87 state.
+
+**`idiv`.** After `cdq`, the usual case, the dividend is a 32-bit value and the 32-bit host `idiv` cannot overflow; it runs instead of the 64-bit one, which is two to three times slower on most CPUs. None of the tracked workloads divides this way often enough to show it.
+
+| Workload | 32-bit native | Before (`08888a7`) | After (`7c046e3`) |
+|---|---:|---:|---:|
+| Lua | 36.9 ms | 1.58x (58.2 ms) | **1.51x (55.9 ms)** |
+| Lua part: function calls | | 14.3 ms | 13.1 ms |
+| Lua part: integer loop | | 53.9 ms | 50.1 ms |
+| Lua part: `tostring` in a loop, WinLibs build | | 27.2 ms | 24.7 ms |
+| Lua part: `string.format`, WinLibs build | | 39.6 ms | 36.9 ms |
+| integer | 8.40 ms | 1.17x (9.81 ms) | 1.17x (9.85 ms) |
+| game frames, zlib | | | unchanged |
+
+**What is left in tight loops.** The hot loop of the SSE game frame (a distance test over pairs of entities) is three blocks and about 30 host instructions per pass where the native code has about 19. The extra ones were removed one kind at a time as experiments, to see what each costs:
+
+| Per pass | Host instructions | Cost |
+|---|---:|---|
+| the check that the guest's SSE state is in the host's registers, once per block that uses SSE | 3 | 3 to 5% of the SSE frames |
+| the instruction count, one `lea` per block | 3 | 2% of the integer benchmark and the SSE frames, nothing measurable elsewhere |
+| the poll at backward jumps and indirect exits | 3 each | 4% of the integer benchmark, 5% of Lua |
+| the second jump of a block that ends in a conditional jump | 1 to 2 | not measured alone |
+
+Each is a few percent and each is there for a reason (exact instruction counts and budgets, a stop within a bounded time, lazy loading of the float state), so none was removed. Translating a block together with the blocks it falls through to was considered and not built: on this loop it saves one jump per pass, because the loop's other two transfers are taken conditional jumps, which already go straight to their block. Lua's string formatting and sort are flat profiles of small functions; the return through the eip table is the largest single item there, and pairing calls with returns on the host stack was measured in part 8 at 2 to 4% on Intel and nothing on Zen+.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
