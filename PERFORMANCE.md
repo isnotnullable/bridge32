@@ -298,9 +298,39 @@ What changed:
 * **More instructions inline:** `bt`/`bts`/`btr`/`btc` with a register bit offset on memory (the guest view's reserved ends are 256 MiB, as far as such an offset reaches), `fnstenv` and `fldenv`. MSVC's C runtime uses all of them.
 * **The software x87** now masks the reserved bits of a loaded control word as CPUs do, and `fyl2xp1` with a zero or infinite `y` and `x` at or below -1 gives what CPUs give. Both were found by the wider tests.
 
-Tried and not kept: guest `call` and `ret` as host `call` and `ret`, with a check of the return address at each return site, so that the CPU's return predictor works. It passed every test, and the pairs matched (16 misses in 7.5 million returns of the Lua benchmark), but Lua ran 4% slower and integer code 2% slower on the Intel machine: its predictor already handles the table jump, and the frame and the check cost more than the lookup they replace. It may be different on older CPUs; the patch is kept outside the tree until that can be measured.
+Tried and not kept: guest `call` and `ret` as host `call` and `ret`, with a check of the return address at each return site, so that the CPU's return predictor works. It passed every test, and the pairs matched (16 misses in 7.5 million returns of the Lua benchmark), but Lua ran 4% slower and integer code 2% slower on the Intel machine: its predictor already handles the table jump, and the frame and the check cost more than the lookup they replace. It was then measured on the older AMD desktop (Zen+) behind a switch: Lua took 176 ms either way, and calls from guest code to the host were 25% slower with it. So return prediction is not what separates that machine from the Intel one, and the experiment (PR #29) was closed without merging.
 
 Where the Lua benchmark's time goes now, by part of the script, against the same part run natively as 32-bit code: recursive calls 1.4x, the math loop 1.5x, an integer loop (64-bit arithmetic and a division) 1.9x, the sort 2.0x, string formatting 2.7x. The last two are dominated by calls into the C runtime (`strcoll`, `snprintf`, the heap, critical sections): about 18 ns each here against one or two natively, and in the formatting part about a third of the time is on the host side of the bridge.
+
+## Step 2, part 9: the way into the C runtime (December 2026)
+
+Part 8 ended with Lua at 1.9x on the Intel machine and 2.3x on the Zen+ desktop, and with the remark that a third of the string formatting time was on the host side of the bridge. A sampling profile of the whole Lua run, taken only while guest code or a function it called was running, made that exact: 27% of the run was host C code, and most of that was not the C runtime's work but the way to it.
+
+| Where (share of the Lua run) | Before |
+|---|---:|
+| The call bridge's `dispatch` (argument copy, result) | 7.3% |
+| The trap handler in front of it | 3.4% |
+| `b32_mem_host_ptr` (the bridge checking the argument area) | 2.0% |
+| `strcmp` and its page checks | 3.8% |
+| The host's `memcpy`, `strlen` and the like | 4.0% |
+| The heap | 2.1% |
+
+The run makes 1.24 million such calls: `strcoll` 303,000, `EnterCriticalSection` and `LeaveCriticalSection` 187,000 each, `memcpy` 140,000, then `strspn`, `strchr`, `strlen`, `realloc` and others. This part (PR #30) changes three things.
+
+* **Direct calls.** A built-in function that is a leaf (it never runs guest code) and takes plain 32-bit arguments from the stack is now called by translated code itself. The call site checks that the arguments lie in one readable page, copies them into the `b32_cpu`, and a shared routine (`call_fn_dir`) calls the function with the registers C expects. The trap handler, `dispatch` and the lookup of the argument area are not run at all. Arguments across a page boundary, other signatures and functions the host registers take the path they took before.
+* **The x87 state at heap calls and string instructions.** The MSVC-built Lua links its C runtime statically, so its `malloc` is `HeapAlloc`, which was not on the list of leaves: each call left translated code and saved the whole x87 state, and the next x87 instruction loaded it again. The heap functions and `FlsGetValue`/`FlsSetValue` are leaves now. The same happened at every string instruction, because those still run through their handlers: 40,000 times per run at one `stosd` of the C runtime's `memset`. Their handlers have no business with the x87, so the state now stays in the host's x87 across them.
+* **Single `movs` and `stos` inline,** with the step taken from DF at run time. With `rep` they still go through the handler, which copies or fills whole ranges at once.
+
+| Workload | 32-bit native | Before (`17ba346`) | After (`bda1519`) |
+|---|---:|---:|---:|
+| Lua (MinGW build, calls bridge32's C runtime) | 36.9 ms | 1.93x (71.2 ms) | **1.61x (59.4 ms)** |
+| integer | 8.43 ms | 1.17x (9.86 ms) | 1.18x (9.91 ms) |
+| game frame, 16 entities, x87 | 2.53 µs | 1.60x (4.05 µs) | 1.60x (4.04 µs) |
+| game frame, 16 entities, SSE | 2.09 µs | 1.73x (3.61 µs) | 1.74x (3.63 µs) |
+
+The MSVC-built Lua DLL, which the Windows CI job times, went from 76 ms to 64 ms on the same machine (single runs outside `perf_history.py`). By part of the script the MinGW build is now at 1.4x for recursive calls and for the math loop, 1.6x for an integer loop and for the sort, and 1.7x for string formatting (2.0x and 2.7x for the last two before).
+
+After this change 14% of the Lua run is host C code, and it is the functions' own work: `strcmp`, the heap, `strlen`, `memcpy`. The profile of translated code is flat: no stretch has more than 3% of the samples.
 
 ## Plan towards 2x
 

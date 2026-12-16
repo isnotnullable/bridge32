@@ -214,10 +214,14 @@ struct b32_cpu {
     uint8_t jit_x87_live;     /* ... and the guest's x87 state, from:     */
                               /* (2: during a host function that returns a
                                * float; see call_fn_fp in jit.c)          */
+    uint64_t jit_args[33];    /* a direct call's arguments (call_fn_dir)  */
+    uint64_t jit_ret;         /* and its result                           */
     uint8_t jit_fret_set;     /* that function's result waits in:         */
     uint8_t jit_fret[10];     /* as an 80-bit value, for fld              */
     uint8_t jit_x87_img[108]; /* the fnsave/frstor image                  */
     uint16_t jit_host_fcw;    /* the host's x87 control word meanwhile    */
+    uint16_t jit_nx_fcw;      /* the x87 control word at call_fn_nx       */
+    uint8_t jit_nx;           /* inside a function called by call_fn_nx   */
     uint8_t jit_off;          /* the user turned the JIT off              */
     uint8_t flush_req;        /* translated code assumed something that changed */
 
@@ -242,7 +246,15 @@ struct b32_cpu {
      * translated code may call it directly (jit.c); 2 when it also leaves
      * the x87 alone, 3 when all it does with the guest's x87 is return a
      * float through the call bridge (see b32_proc_last_import_leaf) */
-    struct b32_hle_entry { b32_hle_fn fn; void *user; int leaf; } *hle;
+    struct b32_hle_entry {
+        b32_hle_fn fn; void *user; int leaf;
+        /* A call bridge function translated code may call itself, without
+         * fn (b32_bridge_direct): its arguments are dn 32-bit values on
+         * the stack and its result one more or none. */
+        uint8_t dn, dvoid;
+        void (*dfn)(void *p, void *duser, const void *args, void *ret);
+        void *dp, *duser;
+    } *hle;
     int hle_count, hle_cap;
     int hle_cur;              /* HLE function running now, or -1          */
 

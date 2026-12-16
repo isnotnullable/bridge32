@@ -296,6 +296,7 @@ static uint32_t import_addr(b32_process *p, b32_import_entry *e)
         int idx = b32_cpu_add_hle(p->cpu, e->fn, e->user);
         if (idx >= 0) {
             p->cpu->hle[idx].leaf = e->leaf;   /* the table all threads' CPUs share */
+            if (e->leaf == 2) b32_bridge_direct(p, idx);
             e->thunk = b32_proc_new_thunk(p, idx, e->pop_bytes);
         }
     }
