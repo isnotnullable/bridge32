@@ -437,7 +437,7 @@ The pair loop is now 31 host instructions for the 27 of the native code: one cou
 
 **One count per chain.** Each block added its instruction count to `r12` on the way out. Where the translator knows the x87 or MXCSR state, the code belongs to this unit alone, and a block that goes on inside the unit now leaves its count to the next block: the three blocks of a pair loop count once, at the jump back. A slow path or an exit adds what is outstanding first (and a slow path that comes back takes it off again). Code that counts on no state is shared with every other way into its block, which expects nothing outstanding, so integer code counts per block as before. Linux: the SSE frames of 64 and 256 entities 5% and 10% faster; the x87 frames do not move, their loop being bound by the x87's latencies by now.
 
-**`dec` and `jz` for the poll.** Where the instruction ahead of a loop's `jcc` is register-only and sets the flags whatever they were (`cmp`, `test`, `sub`, `dec` and the like), the test for the poll ahead of it is `dec r12w` and `jz`: `dec` leaves the carry alone, as the guest's `inc` and `dec` expect, and the rest is overwritten. A stop must not show the flags the host's `dec` left, so the stub runs the instruction itself and stops ahead of the `jcc`. On the Linux machine this is between nothing and 3% for integer code, within the noise; it is being timed on the Zen+ desktop.
+**`dec` and `jz` for the poll** was tried here and taken out in part 15: where the instruction ahead of a loop's `jcc` is register-only and sets the flags whatever they were, the test for the poll was `dec r12w` and `jz`, with a stub that ran the instruction itself before a stop.
 
 On the Linux machine (`01125dc` against `b878632`, median of seven):
 
@@ -449,6 +449,24 @@ On the Linux machine (`01125dc` against `b878632`, median of seven):
 | SSE frame, 16 / 64 / 256 entities | 1.17x / 1.21x / 1.26x | 1.14x / 1.15x / 1.13x |
 
 Every figure but Lua is now between 1.1x and 1.2x here.
+
+## Step 2, part 15: four things that did not pay (December 2026)
+
+Each of these was built, passed every test on both machines, and was timed on the cloud Xeon and on the Zen+ desktop. None stayed. The code after this part is part 14's without the `dec` and `jz` poll test.
+
+**Shorter poll tests in loops.** `dec r12w` and `jz` in place of `movzx` and `jrcxz` (part 14) made the integer benchmark 3.5% slower on the Zen+ desktop; `test r12w, r12w` and `jz` after a count that takes the step, 9% slower. A second version left the loop's layout alone (the first could invert a loop's closing `jcc`) and covered loops that end in a compare with memory, by loading the operand first: on the Zen+ desktop integer code was level with it and 9% slower with the memory form switched off, the SSE frames 1 to 2% faster, the x87 frames 1 to 3% slower, zlib's uncompress 4% faster. The same loops got the same test in both settings, so the 9% is where the code happened to land, not the test. On the Xeon all forms were within noise of each other. A wash, so the one form that has always been there stays.
+
+**One count per chain in integer code.** Part 14's rule for floating-point code, extended to code that counts on no state: either a block that is reached with something uncounted gets a copy of its own (code 20% larger; integer 4 to 6% faster, Lua 4% slower), or its one copy expects a fixed amount and other ways in adjust `r12` (no more code; no gain for integer, the SSE frames up to 10% slower, since the adjustments land on hot edges). The bound was measured first: with no counts at all outside poll sites, integer code is 9% faster and Lua 2 to 6%.
+
+**Guest calls and rets as host calls and rets.** A `ret` is an indirect jump through the eip map, which the host predicts as an indirect jump and not with its return stack. A Lua loop that only calls a C function runs at 1.4x, against 1.13x for a loop of Lua-to-Lua calls, which made this the suspect. So: every guest `call` a host `call`, every guest `ret` a host `ret`, the code after the host call checking that the guest's return address is the expected one; host return addresses on a stack of their own per CPU, C called on the thread's stack, the stack started again from the poll past 64 KiB, the host's predictor kept even at entry and at the end of a run. It worked on both machines, Windows included. Xeon: Lua 3% slower, zlib 2% faster. Zen+: Lua the same, the frames 2 to 6% slower, guest-to-host calls 19% slower. Both CPUs predict the indirect jump of a `ret` well enough; what the scheme adds (a test for the poll at every call, a check after every return) costs more than the return stack saves.
+
+**The host's MXCSR left alone when it already matches the guest's.** Saves two `ldmxcsr` for every host function called from SSE code. No row moved on either machine.
+
+**What the Zen+ desktop says about the SSE frames.** Through bridge32 the 256-entity SSE frame is faster than the x87 one in absolute time (17.8 ms against 28.7 ms for 100 frames); its ratio is worse (1.25x against 1.06x) because the native SSE code runs at about 9.5 billion instructions a second there and the x87 code at 6.5 billion. Native x87 code is held back by the x87 unit and bridge32's extra instructions fit in the slack; SSE code runs near the core's full width, so each extra host instruction shows. The frame's inner loop is 19 guest instructions and 22 to 23 host ones: the three extra are the count and the poll test. The Xeon's wider core absorbs them (1.13x).
+
+**Where Lua's time goes, part by part** (Zen+ desktop, against the same DLL run natively): Lua-to-Lua calls 1.11x, an integer loop 1.25x, a float loop with `math.sqrt` 1.46x, a sort of strings 1.69x, string formatting 1.80x. No instruction on those paths goes to a handler, and the x87 state is loaded a few dozen times in a whole run. Formatting calls 23 host functions for every string (critical sections, `memcpy`, `strlen`, `strchr`, `realloc`, `localeconv`); on the Xeon 19% of its time is in those functions and 5% in the way in and out of them.
+
+Linux machine, `d8019ad` against part 14's `2eb251d` (median of seven): integer 1.16x (9.8 ms), Lua 1.40x (52.6 ms), x87 frames 1.09x / 1.14x / 1.21x, SSE frames 1.13x / 1.15x / 1.13x: the same as part 14 within noise, as it should be. Zen+ desktop at the same code: integer 1.17x, Lua 1.62x, x87 frames 1.12x / 1.09x / 1.06x, SSE frames 1.29x / 1.28x / 1.25x, zlib 1.18x and 1.10x.
 
 ## Plan towards 2x
 
