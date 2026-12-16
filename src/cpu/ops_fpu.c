@@ -655,12 +655,29 @@ static int trig(f80_env *e, unsigned op, b32_f80 x, b32_f80 *out)
     return 1;
 }
 
+/* The handlers below call the host's math library, which on some hosts
+ * (MinGW) computes with the x87 itself. host_arith may have left the
+ * guest's control word loaded; with 24- or 53-bit precision selected the
+ * library's results would be good to that many bits only. */
+static void host_cw_back(b32_cpu *c)
+{
+#if B32_HOST_X87
+    if (c->host_cw_saved) {
+        b32_x87_fldcw(c->host_cw);
+        c->host_cw_saved = 0;
+    }
+#else
+    (void)c;
+#endif
+}
+
 static void x_unary(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
     b32_f80 x, r;
     int k;
     begin(c, in, &e);
+    host_cw_back(c);
     if (in->op == U_SIN || in->op == U_COS) FPU->sw &= (uint16_t)~SW_C2;
     if (is_empty(c, 0)) {
         if (in->op == U_XAM) { set_cc(c, SW_C3 | SW_C0 | ((st(c, 0).se >> 6) & SW_C1)); return; }
@@ -730,6 +747,7 @@ static void x_push2(b32_cpu *c, const b32_insn *in)
     b32_f80 x, r0, r1;
     int k;
     begin(c, in, &e);
+    host_cw_back(c);
     if (in->op != 2) FPU->sw &= (uint16_t)~SW_C2;
     if (is_empty(c, 0)) {
         if (stack_underflow(c)) return;
@@ -904,6 +922,7 @@ static void x_binary(b32_cpu *c, const b32_insn *in)
     f80_env e;
     b32_f80 x, y, r;
     begin(c, in, &e);
+    host_cw_back(c);
     if (in->op >= B_PREM) FPU->sw &= (uint16_t)~SW_C2;
     if (is_empty(c, 0) || is_empty(c, 1)) {
         if (stack_underflow(c)) return;
