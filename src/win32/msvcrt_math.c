@@ -47,42 +47,177 @@ static double sse_sqrt(double x) { __m128d v = _mm_set_sd(x); return _mm_cvtsd_f
 static double sse_sqrt(double x) { return sqrt(x); }
 #endif
 
+/* The host's math functions. On a MinGW host the compiler's own library
+ * (libmingwex) is largely x87 code, which costs every call the save and
+ * restore of the guest's x87 environment (leaf kind 3 in win32.c). There
+ * the Windows C runtime's functions are called instead, through the import
+ * table: SSE code, as on an MSVC host, and what a guest that imports them
+ * from msvcrt.dll means anyway. w32_math_keeps_x87 tells win32.c which of
+ * them really leave the x87 alone. */
+#if defined(__MINGW32__) && defined(__x86_64__)
+#define B32_CRT_MATH 1
+extern double (*__imp_sin)(double);
+extern double (*__imp_cos)(double);
+extern double (*__imp_tan)(double);
+extern double (*__imp_asin)(double);
+extern double (*__imp_acos)(double);
+extern double (*__imp_atan)(double);
+extern double (*__imp_sinh)(double);
+extern double (*__imp_cosh)(double);
+extern double (*__imp_tanh)(double);
+extern double (*__imp_exp)(double);
+extern double (*__imp_log)(double);
+extern double (*__imp_log10)(double);
+extern double (*__imp_floor)(double);
+extern double (*__imp_ceil)(double);
+extern double (*__imp_atan2)(double, double);
+extern double (*__imp_pow)(double, double);
+extern double (*__imp_fmod)(double, double);
+extern double (*__imp__hypot)(double, double);
+extern double (*__imp_ldexp)(double, int);
+extern double (*__imp_frexp)(double, int *);
+extern double (*__imp_modf)(double, double *);
+#define h_sin (*__imp_sin)
+#define h_cos (*__imp_cos)
+#define h_tan (*__imp_tan)
+#define h_asin (*__imp_asin)
+#define h_acos (*__imp_acos)
+#define h_atan (*__imp_atan)
+#define h_sinh (*__imp_sinh)
+#define h_cosh (*__imp_cosh)
+#define h_tanh (*__imp_tanh)
+#define h_exp (*__imp_exp)
+#define h_log (*__imp_log)
+#define h_log10 (*__imp_log10)
+#define h_floor (*__imp_floor)
+#define h_ceil (*__imp_ceil)
+#define h_atan2 (*__imp_atan2)
+#define h_pow (*__imp_pow)
+#define h_fmod (*__imp_fmod)
+#define h_hypot (*__imp__hypot)
+#define h_ldexp (*__imp_ldexp)
+#define h_frexp (*__imp_frexp)
+#define h_modf (*__imp_modf)
+
+/* Calls host function `name` with the x87 register stack full, as
+ * translated code may: 1 when the eight values, the stack top and the
+ * status word's error bits come back untouched. */
+static int x87_kept(const char *name)
+{
+    static const double arg[] = { 0.5, -3.25, 0.0, 1.0, 1e-310, 1e300, 123456.789, -1e-5, 30.0 };
+    double in[8], out[8];
+    volatile double sink = 0;
+    uint16_t cw = 0, sw = 0;
+    int e = 0;
+    size_t i, k, n = sizeof arg / sizeof arg[0];
+    for (i = 0; i < 8; i++) in[i] = 1.5 + (double)i;
+    __asm__ volatile("fnstcw %0" : "=m"(cw));
+    __asm__ volatile("fninit");
+    for (i = 0; i < 8; i++) __asm__ volatile("fldl %0" : : "m"(in[i]));
+    for (i = 0; i < n; i++) {
+        double x = arg[i], y = arg[(i + 4) % n], ip = 0;
+        if (!strcmp(name, "sin")) sink += h_sin(x);
+        else if (!strcmp(name, "cos")) sink += h_cos(x);
+        else if (!strcmp(name, "tan")) sink += h_tan(x);
+        else if (!strcmp(name, "asin")) sink += h_asin(x);
+        else if (!strcmp(name, "acos")) sink += h_acos(x);
+        else if (!strcmp(name, "atan")) sink += h_atan(x);
+        else if (!strcmp(name, "sinh")) sink += h_sinh(x);
+        else if (!strcmp(name, "cosh")) sink += h_cosh(x);
+        else if (!strcmp(name, "tanh")) sink += h_tanh(x);
+        else if (!strcmp(name, "exp")) sink += h_exp(x);
+        else if (!strcmp(name, "log")) sink += h_log(x);
+        else if (!strcmp(name, "log10")) sink += h_log10(x);
+        else if (!strcmp(name, "floor")) sink += h_floor(x);
+        else if (!strcmp(name, "ceil")) sink += h_ceil(x);
+        else if (!strcmp(name, "atan2")) sink += h_atan2(x, y);
+        else if (!strcmp(name, "pow")) sink += h_pow(x, y);
+        else if (!strcmp(name, "fmod")) sink += h_fmod(x, y);
+        else if (!strcmp(name, "_hypot") || !strcmp(name, "hypot")) sink += h_hypot(x, y);
+        else if (!strcmp(name, "ldexp")) for (k = 0; k < 3; k++) sink += h_ldexp(x, (int)k * 700 - 700);
+        else if (!strcmp(name, "frexp")) sink += h_frexp(x, &e);
+        else if (!strcmp(name, "modf")) sink += h_modf(x, &ip);
+        else break;
+    }
+    __asm__ volatile("fnstsw %0" : "=m"(sw));
+    for (i = 8; i-- > 0; ) __asm__ volatile("fstpl %0" : "=m"(out[i]));
+    __asm__ volatile("fninit");
+    __asm__ volatile("fldcw %0" : : "m"(cw));
+    (void)sink;
+    return !(sw & 0x0041) && ((sw >> 11) & 7) == 0 && !memcmp(in, out, sizeof in);
+}
+
+int w32_math_keeps_x87(const char *name)
+{
+    static const char *const names[] = {
+        "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10",
+        "floor", "ceil", "atan2", "pow", "fmod", "_hypot", "hypot", "ldexp", "frexp", "modf"
+    };
+    size_t i;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (!strcmp(names[i], name)) return x87_kept(name);
+    return 0;
+}
+#else
+#define h_sin sin
+#define h_cos cos
+#define h_tan tan
+#define h_asin asin
+#define h_acos acos
+#define h_atan atan
+#define h_sinh sinh
+#define h_cosh cosh
+#define h_tanh tanh
+#define h_exp exp
+#define h_log log
+#define h_log10 log10
+#define h_floor floor
+#define h_ceil ceil
+#define h_atan2 atan2
+#define h_pow pow
+#define h_fmod fmod
+#define h_hypot hypot
+#define h_ldexp ldexp
+#define h_frexp frexp
+#define h_modf modf
+#endif
+
 #define MATH1(name, expr) FN(m_##name) { double x; USE; x = a[0].d; r->d = check(w, (expr), x, 0); }
 #define MATH2(name, expr) FN(m_##name) { double x, y; USE; x = a[0].d; y = a[1].d; r->d = check(w, (expr), x, y); }
-MATH1(sin, sin(x))
-MATH1(cos, cos(x))
-MATH1(tan, tan(x))
-MATH1(asin, asin(x))
-MATH1(acos, acos(x))
-MATH1(atan, atan(x))
-MATH1(sinh, sinh(x))
-MATH1(cosh, cosh(x))
-MATH1(tanh, tanh(x))
-MATH1(exp, exp(x))
-MATH1(log, x == 0 ? -HUGE_VAL : log(x))
-MATH1(log10, x == 0 ? -HUGE_VAL : log10(x))
+MATH1(sin, h_sin(x))
+MATH1(cos, h_cos(x))
+MATH1(tan, h_tan(x))
+MATH1(asin, h_asin(x))
+MATH1(acos, h_acos(x))
+MATH1(atan, h_atan(x))
+MATH1(sinh, h_sinh(x))
+MATH1(cosh, h_cosh(x))
+MATH1(tanh, h_tanh(x))
+MATH1(exp, h_exp(x))
+MATH1(log, x == 0 ? -HUGE_VAL : h_log(x))
+MATH1(log10, x == 0 ? -HUGE_VAL : h_log10(x))
 MATH1(sqrt, sse_sqrt(x))
-MATH1(floor, floor(x))
-MATH1(ceil, ceil(x))
+MATH1(floor, h_floor(x))
+MATH1(ceil, h_ceil(x))
 MATH1(fabs, fabs(x))
 MATH1(logb, logb(x))
-MATH2(atan2, atan2(x, y))
-MATH2(pow, pow(x, y))
-MATH2(fmod, fmod(x, y))
-MATH2(hypot, hypot(x, y))
+MATH2(atan2, h_atan2(x, y))
+MATH2(pow, h_pow(x, y))
+MATH2(fmod, h_fmod(x, y))
+MATH2(hypot, h_hypot(x, y))
 MATH2(copysign, copysign(x, y))
 MATH2(nextafter, nextafter(x, y))
 
 FN(m_chgsign) { USE; r->d = -a[0].d; }
-FN(m_ldexp) { USE; r->d = check(w, ldexp(a[0].d, a[1].i), a[0].d, 0); }
+FN(m_ldexp) { USE; r->d = check(w, h_ldexp(a[0].d, a[1].i), a[0].d, 0); }
 FN(m_scalb) { USE; r->d = check(w, ldexp(a[0].d, a[1].i), a[0].d, 0); }
-FN(m_frexp) { int e = 0; USE; r->d = frexp(a[0].d, &e); w32_wr32(w, a[1].p, (uint32_t)e); }
+FN(m_frexp) { int e = 0; USE; r->d = h_frexp(a[0].d, &e); w32_wr32(w, a[1].p, (uint32_t)e); }
 FN(m_modf)
 {
     double ip = 0;
     uint8_t *q;
     USE;
-    r->d = modf(a[0].d, &ip);
+    r->d = h_modf(a[0].d, &ip);
     q = w32_wr(w, a[1].p, 8);
     if (q) memcpy(q, &ip, 8);
 }
@@ -119,22 +254,22 @@ static void push_d(b32_cpu *c, double d)
 #define CI1(name, expr) static void ci_##name(b32_cpu *c, void *u) { b32_win32 *w = (b32_win32 *)u; double x = pop_d(c); push_d(c, check(w, (expr), x, 0)); }
 /* the first C argument was pushed first, so it is st(1) */
 #define CI2(name, expr) static void ci_##name(b32_cpu *c, void *u) { b32_win32 *w = (b32_win32 *)u; double y = pop_d(c), x = pop_d(c); push_d(c, check(w, (expr), x, y)); }
-CI1(sin, sin(x))
-CI1(cos, cos(x))
-CI1(tan, tan(x))
-CI1(asin, asin(x))
-CI1(acos, acos(x))
-CI1(atan, atan(x))
-CI1(sinh, sinh(x))
-CI1(cosh, cosh(x))
-CI1(tanh, tanh(x))
-CI1(exp, exp(x))
-CI1(log, x == 0 ? -HUGE_VAL : log(x))
-CI1(log10, x == 0 ? -HUGE_VAL : log10(x))
-CI1(sqrt, sqrt(x))
-CI2(atan2, atan2(x, y))
-CI2(pow, pow(x, y))
-CI2(fmod, fmod(x, y))
+CI1(sin, h_sin(x))
+CI1(cos, h_cos(x))
+CI1(tan, h_tan(x))
+CI1(asin, h_asin(x))
+CI1(acos, h_acos(x))
+CI1(atan, h_atan(x))
+CI1(sinh, h_sinh(x))
+CI1(cosh, h_cosh(x))
+CI1(tanh, h_tanh(x))
+CI1(exp, h_exp(x))
+CI1(log, x == 0 ? -HUGE_VAL : h_log(x))
+CI1(log10, x == 0 ? -HUGE_VAL : h_log10(x))
+CI1(sqrt, sse_sqrt(x))
+CI2(atan2, h_atan2(x, y))
+CI2(pow, h_pow(x, y))
+CI2(fmod, h_fmod(x, y))
 
 /* _ftol: st(0) truncated to a 64-bit integer in edx:eax, popped. Out of
  * range gives 0x8000000000000000, as fistp does. */

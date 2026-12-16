@@ -162,6 +162,11 @@ typedef struct {
 
 void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n);
 void w32_register_raw(b32_win32 *w, const char *dll, const w32_raw *t, size_t n);
+#if defined(__MINGW32__) && defined(__x86_64__)
+/* msvcrt_math.c: 1 when the host function behind math function `name`
+ * leaves the x87 alone (tried with the register stack full). */
+int w32_math_keeps_x87(const char *name);
+#endif
 void w32_register_data(b32_win32 *w, const char *dll, const char *name, uint32_t addr);
 
 /* ---- files ---------------------------------------------------------------- */
