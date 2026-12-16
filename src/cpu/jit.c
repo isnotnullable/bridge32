@@ -2372,10 +2372,17 @@ static void gen_shared(jc *j, struct b32_jit *J)
             mov_mi(j, 1, CPU(OFF(jit_x87_live)), 2);
         }
         lab_bind(j, called);
+        if (k == 1) {
+            /* a handler that faults leaves with longjmp, which on Windows
+             * loads the control word setjmp saw: sync_c puts this one back */
+            { mop m = CPU(OFF(jit_nx_fcw)); O(j, 4, 0xD9, 1, 7, -1, &m, 0); }     /* fnstcw */
+            mov_mi(j, 1, CPU(OFF(jit_nx)), 1);
+        }
         mov_rm(j, 8, RAX, CPU(OFF(cur)));
         mov_rr(j, 8, ARG1, RBX);
         mov_rr(j, 8, ARG2, RAX);
         call_m(j, M(RAX, 0));                                     /* call [rax]: fn */
+        if (k == 1) mov_mi(j, 1, CPU(OFF(jit_nx)), 0);
         if (k == 2) {
             alu_mi(j, 1, 7, CPU(OFF(jit_x87_live)), 2);
             jcc_l(j, 5, done);
@@ -2431,6 +2438,14 @@ static void gen_shared(jc *j, struct b32_jit *J)
     eb(j, 0x53);                                                  /* push rbx */
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xEC); eb(j, 0x20);           /* sub rsp, 32 */
     mov_rr(j, 8, RBX, ARG1);
+    {
+        int no = lab_new(j);
+        alu_mi(j, 1, 7, CPU(OFF(jit_nx)), 0);
+        jcc_l(j, 4, no);
+        mov_mi(j, 1, CPU(OFF(jit_nx)), 0);
+        { mop m = CPU(OFF(jit_nx_fcw)); O(j, 4, 0xD9, 1, 5, -1, &m, 0); }         /* fldcw */
+        lab_bind(j, no);
+    }
     mx_sync(j);
     x87_sync(j);
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xC4); eb(j, 0x20);           /* add rsp, 32 */
@@ -2875,6 +2890,7 @@ void b32_jit_destroy(b32_cpu *c)
 void b32_jit_sync(b32_cpu *c)
 {
     if (c->jit && (c->jit_x87_live || c->jit_mx_live)) ((void (*)(b32_cpu *))c->jit->sync_c)(c);
+    c->jit_nx = 0;
 }
 
 void b32_jit_flush(b32_cpu *c)
