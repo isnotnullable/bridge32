@@ -135,7 +135,7 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
-enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL };
+enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL, ST_POLL_AHEAD };
 /* Code out of line. ST_SLOW (a record through its handler, then back):
  * x87 / mx say the host's x87 / MXCSR must hold the guest's again after
  * the handler; fpend is the record whose fip and fop are not yet in the
@@ -165,6 +165,8 @@ typedef struct jc {
     int slow[2];          /* its slow-path stubs (see slow_label_v), or -1 */
     int back;             /* where they come back to, or -1 */
     int retired;          /* the block's instructions are counted already */
+    int polled;           /* ... and the poll is tested for, ahead of the last two records */
+    int ahead_at, ahead_lab;   /* that test's jrcxz, and where it leads */
     int32_t unret;        /* ... by this much, while the record before the last is translated */
     int nlab, nfix, nstub;
     /* Fast memory: accesses go unchecked through the guest view (r13) and
@@ -198,6 +200,7 @@ struct b32_jit {
     uint8_t *mem;
     size_t used, base_used;
     int fast;             /* guest memory through the guest view, unchecked */
+    int shadow_reg;       /* BRIDGE32_JIT_SHADOW=2 (an experiment): the shadow's slot is loaded, then jumped to */
     int slot;             /* in the fault handler's list of arenas, or -1 */
     trap_ent *trap;       /* by pc, ascending */
     size_t ntrap, captrap;
@@ -1696,7 +1699,14 @@ static void emit_shadow_jmp(jc *j, const b32_insn *in, const b32_insn *m, uint32
     }
     mov_ri64(j, RDX, (uint64_t)(uintptr_t)j->J->shadow);
     at = pos(j);
-    jmp_m(j, MX(RDX, RBP, 1, 0));
+    if (j->J->shadow_reg) {
+        j->notrap = 1;
+        mov_rm(j, 8, RDX, MX(RDX, RBP, 1, 0));
+        j->notrap = 0;
+        jmp_r(j, RDX);
+    } else {
+        jmp_m(j, MX(RDX, RBP, 1, 0));
+    }
     if (j->nsite >= MAXT) { j->toomany = 1; return; }
     j->site[j->nsite].at = at;
     j->site[j->nsite].lab = lf;
@@ -1894,10 +1904,14 @@ static void emit_term(jc *j, const b32_insn *in)
     if (in->fn == T->jcc) {
         fl_need(j);
         if (!j->retired) retire(j, real, tick);
-        if (!tick) {
+        if (!tick || j->polled) {
             eb(j, 0x0F); eb(j, 0x80u + in->op);
             link_rel(j, in->imm);
             exit_path(j, next, 0);
+            if (j->polled) {
+                bind8(j, j->ahead_at);
+                jmp_l(j, j->ahead_lab);
+            }
         } else {
             /* a loop's jump back: that way falls through. Both ways test
              * for the poll, as every exit that took the step must. */
@@ -2128,6 +2142,15 @@ static void emit_stubs(jc *j)
             e32(j, (uint32_t)(int32_t)(s->at - (pos(j) + 4)));
             jmp_a(j, j->J->link);
             break;
+        case ST_POLL_AHEAD:
+            /* the two records after this point are counted, and are not
+             * done if this stops */
+            r12_add(j, -retire_d(2, 0));
+            mov_ri(j, RAX, j->b->insn[s->i].addr);
+            call_cont(j, j->J->poll);
+            r12_add(j, retire_d(2, 0));
+            jmp_l(j, s->back);
+            break;
         default:   /* ST_POLL */
             if (!s->dyn) mov_ri(j, RAX, s->target);
             call_cont(j, j->J->poll);
@@ -2161,6 +2184,7 @@ static void emit_body(jc *j, uint32_t jn)
     j->fpend = -1;
     j->dpend = 0;
     j->retired = 0;
+    j->polled = 0;
     j->unret = 0;
 
     for (i = 0; i < jn && !j->full && !j->toomany; i++) {
@@ -2176,20 +2200,48 @@ static void emit_body(jc *j, uint32_t jn)
             emit_term(j, in);
         } else if (early && i == n - 2) {
             uint8_t *p0 = j->p;
-            int hf = j->hf, fmem = j->fmem, sk = j->sk;
+            int hf = j->hf, fmem = j->fmem, sk = j->sk, fpend = j->fpend, dpend = j->dpend;
             int nlab = j->nlab, nfix = j->nfix, nstub = j->nstub, nsite = j->nsite;
-            j->unret = retire_d(b->real, term_tick(j, &b->insn[n - 1]));
-            r12_add(j, j->unret);
-            if (emit_insn(j, in)) {
-                j->retired = 1;
-            } else {
+            int tick = term_tick(j, &b->insn[n - 1]), ok, at = -1, lab = -1;
+            /* A loop's jump back: the test for the poll goes here, ahead
+             * of the compare, where a stop leaves the two records for
+             * later; then the jcc itself can go to the loop's top. Not
+             * when fip and fop of an x87 record would be stored here only
+             * to be replaced by this record's, and not when the record
+             * comes out too long for the jrcxz to reach past the jcc. */
+            int ahead = tick && j->hf &&
+                !((fpend >= 0 || dpend) && !in->two_byte && in->opcode >= 0xD8 && in->opcode <= 0xDF);
+            for (;;) {
+                j->unret = retire_d(b->real, tick);
+                r12_add(j, j->unret);
+                if (ahead) {
+                    stub *s;
+                    flush_fip(j);
+                    s = stub_new(j, ST_POLL_AHEAD);
+                    s->i = (int)i;
+                    s->back = lab_new(j);
+                    lab = s->lab;
+                    O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);      /* movzx ecx, r12w */
+                    at = jecxz8(j, 1);
+                    lab_bind(j, s->back);
+                }
+                ok = emit_insn(j, in);
+                if (ok && (!ahead || pos(j) - (at + 1) + 11 <= 127)) break;
                 j->p = p0;
+                j->fpend = fpend; j->dpend = dpend;
                 j->hf = hf; j->fmem = fmem; j->sk = sk;
                 j->nlab = nlab; j->nfix = nfix; j->nstub = nstub; j->nsite = nsite;
                 j->slow[0] = j->slow[1] = -1;
                 j->back = -1;
                 j->istart = -1;
                 j->unret = 0;
+                if (!ok) break;
+                ahead = 0;
+            }
+            if (ok) {
+                j->retired = 1;
+                if (ahead) { j->polled = 1; j->ahead_at = at; j->ahead_lab = lab; }
+            } else {
                 run_handler(j, (int)i);
             }
             j->unret = 0;
@@ -3056,6 +3108,7 @@ int b32_jit_create(b32_cpu *c)
         /* BRIDGE32_JIT_SHADOW=0: jump tables through the eip table, as other indirect jumps */
         const char *env = getenv("BRIDGE32_JIT_SHADOW");
         J->shadow = J->fast && !(env && env[0] == '0') ? shadow_reserve() : NULL;
+        J->shadow_reg = env && env[0] == '2';
     }
 #if defined(_WIN32)
     {
