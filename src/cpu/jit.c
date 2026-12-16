@@ -214,7 +214,6 @@ typedef struct jc {
      * block; nextu: the block to go on with, right where the last ended,
      * or -1. */
     int ext, nub, nextu;
-    int nowrap;           /* the code being made is called from C */
     /* Instructions of earlier blocks of the unit that r12 has not counted
      * yet. Where the x87 or MXCSR state is known, a block that goes on
      * inside the unit leaves its count to the next one, so a chain of
@@ -277,10 +276,6 @@ struct b32_jit {
     uint8_t *emap;        /* em.base */
     smap em;
     uint8_t *emap_miss;
-    /* Guest calls and rets as host calls and rets (see ret_landing): the
-     * host return addresses live here, not on the thread's stack. */
-    int hret;
-    uint8_t *rs, *ret_miss, *ret_under;
     uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_fd, *call_fn_dir, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
@@ -457,9 +452,6 @@ static void bt_mi(jc *j, mop m, unsigned bit) { O(j, 4, 0x0FBA, 2, 4, -1, &m, 0)
 static void jmp_r(jc *j, int r) { O(j, 4, 0xFF, 1, 4, r, NULL, 0); }
 static void jmp_m(jc *j, mop m) { O(j, 4, 0xFF, 1, 4, -1, &m, 0); }
 static void call_m(jc *j, mop m) { O(j, 4, 0xFF, 1, 2, -1, &m, 0); }
-#define RS_SIZE  (1u << 20)   /* the return stack of one CPU */
-#define RS_LEVEL (160u << 10) /* what one run may need of it: RS_RESET, as much again between two polls, and room for a signal frame */
-#define RS_RESET (64u << 10)
 
 /* ---- labels and jumps ---------------------------------------------------- */
 
@@ -1877,40 +1869,6 @@ static void exit_dyn(jc *j, uint32_t n)
     jmp_l(j, p->lab);
 }
 
-/* Guest calls are host calls, and guest rets host rets, so that the host
- * CPU predicts where a ret goes as it does for native code. The host
- * return addresses are on a stack of their own (enter). A ret has the
- * guest's return address in eax and comes out here, after the host call
- * of the guest call that the host's stack says it belongs to; when the
- * guest's stack says otherwise (longjmp, a return address that was
- * changed, a call that was never returned from), eax is not `next` and
- * ret_miss finds the way. Every host call takes a step toward the poll
- * and tests for it, which is what bounds the stack: the poll starts it
- * again past RS_RESET. A ret takes none: a loop of calls and matched rets
- * has a jump back or a call back in it.
- * t8: the jrcxz of the call's poll test, for a jump to plab nearby;
- * lf: where a fault at the call through the eip map continues, or -1. */
-#define HRET(j) ((j)->J->hret && (j)->J->emap && (j)->fast)
-static void ret_landing(jc *j, uint32_t next, int t8, int plab, int lf)
-{
-    int ok8;
-    lea(j, 4, RCX, M(RAX, (int32_t)(0u - next)));
-    ok8 = jecxz8(j, 1);
-    jmp_a(j, j->J->ret_miss);
-    bind8(j, t8);
-    jmp_l(j, plab);
-    if (lf >= 0) {
-        lab_bind(j, lf);
-        mov_mr(j, 4, CPU(OFF(jit_em_eip)), RAX);
-        mov_mi(j, 1, CPU(OFF(jit_em_want)), 1);
-        jmp_a(j, j->J->exit_eip_hf);
-    }
-    bind8(j, ok8);
-    j->x87k = j->mxk = 0;
-    j->acc = 0;
-    leave(j, next, 0, 1);
-}
-
 static int term_inline(const b32_cpu *c, const b32_block *b, const b32_insn *in)
 {
     int flat = c->seg_base[B32_SS] == 0;
@@ -2030,12 +1988,7 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
         mov_rm(j, 4, RAX, GMEM(RSI));
         j->notrap = 0;
         lea(j, 4, RSI, M(RSI, 4 + ret_n));
-        if (HRET(j)) {
-            retire(j, j->b->real + 1, 0);    /* and the ret */
-            eb(j, 0xC3);
-        } else {
-            exit_dyn(j, j->b->real + 1);     /* and the ret */
-        }
+        exit_dyn(j, j->b->real + 1);         /* and the ret */
         lab_bind(j, dyn);
     }
     mat_after_call(j);
@@ -2121,20 +2074,6 @@ static void emit_term(jc *j, const b32_insn *in)
         fl_need(j);
         mov_mi(j, 4, GMEM(RDX), next);
         push_done(j);
-        if (HRET(j) && in->imm != next) {
-            stub *p = stub_new(j, ST_POLL);
-            int t8;
-            p->target = in->imm;
-            p->back = lab_new(j);
-            retire(j, real + take_acc(j), 1);
-            O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);      /* movzx ecx, r12w */
-            t8 = jecxz8(j, 1);
-            lab_bind(j, p->back);
-            eb(j, 0xE8);
-            link_rel(j, in->imm);
-            ret_landing(j, next, t8, p->lab, -1);
-            return;
-        }
         retire(j, real + take_acc(j), tick);
         exit_path(j, in->imm, tick);
         return;
@@ -2144,11 +2083,6 @@ static void emit_term(jc *j, const b32_insn *in)
         fl_need(j);
         mov_rm(j, 4, RAX, GMEM(RSI));
         lea(j, 4, RSI, M(RSI, (int32_t)(4 + in->imm)));
-        if (HRET(j)) {
-            retire(j, real + take_acc(j), 0);
-            eb(j, 0xC3);
-            return;
-        }
         exit_dyn(j, real + take_acc(j));
         return;
     }
@@ -2190,25 +2124,6 @@ static void emit_term(jc *j, const b32_insn *in)
         push_done(j);
         if (park) mov_rm(j, 4, RAX, CPU(OFF(eip)));
         else mov_rr(j, 4, RAX, RCX);
-        if (HRET(j)) {
-            stub *p = stub_new(j, ST_POLL);
-            int t8, at, lf = lab_new(j);
-            p->dyn = 1;
-            p->back = lab_new(j);
-            retire(j, real + take_acc(j), 1);
-            O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);      /* movzx ecx, r12w */
-            t8 = jecxz8(j, 1);
-            lab_bind(j, p->back);
-            mov_ri64(j, RDX, (uint64_t)(uintptr_t)j->J->emap);
-            at = pos(j);
-            call_m(j, MX(RDX, RAX, 3, 0));
-            if (j->nsite >= MAXT) { j->toomany = 1; return; }
-            j->site[j->nsite].at = at;
-            j->site[j->nsite].lab = lf;
-            j->nsite++;
-            ret_landing(j, next, t8, p->lab, lf);
-            return;
-        }
         exit_dyn(j, real + take_acc(j));
         return;
     }
@@ -2630,25 +2545,6 @@ static void mx_sync(jc *j)
     lab_bind(j, skip);
 }
 
-/* Around a call into C from translated code: C runs on the thread's own
- * stack, in the frame enter made, which is the one frame the Windows
- * unwind data describes. Where rsp was is kept in that frame, since the C
- * code may run the guest again, and in the b32_cpu for that run to start
- * its return stack below. Uses r11. */
-static void c_pre(jc *j)
-{
-    if (!j->J->hret || j->nowrap) return;
-    mov_rm(j, 8, R11, CPU(OFF(jit_rsp0)));
-    mov_mr(j, 8, M(R11, 32), RSP);
-    mov_mr(j, 8, CPU(OFF(jit_rtop)), RSP);
-    mov_rr(j, 8, RSP, R11);
-}
-static void c_post(jc *j)
-{
-    if (!j->J->hret || j->nowrap) return;
-    mov_rm(j, 8, RSP, M(RSP, 32));
-}
-
 /* rax = fn(rbx, &the x87 image): a call into C with the guest registers
  * already in the b32_cpu */
 static void call_img(jc *j, const void *fn)
@@ -2656,9 +2552,7 @@ static void call_img(jc *j, const void *fn)
     mov_rr(j, 8, ARG1, RBX);
     lea(j, 8, ARG2, CPU(OFF(jit_x87_img)));
     mov_ri64(j, RAX, (uint64_t)(uintptr_t)fn);
-    c_pre(j);
     O(j, 4, 0xFF, 1, 2, RAX, NULL, 0);                            /* call rax */
-    c_post(j);
 }
 
 /* Takes the guest's x87 state back from the host's and gives the host its
@@ -2693,32 +2587,13 @@ static void count_out(jc *j)
 
 static void gen_shared(jc *j, struct b32_jit *J)
 {
-    int k, ltab, leager, lstart, lstop, llink2, laim, lmiss;
+    int k, ltab, leager, lstart, lstop, llink2, laim;
     uint8_t *mat[36];
 
     j->nlab = j->nfix = 0;
     lstart = lab_new(j);
     llink2 = lab_new(j);
     laim = lab_new(j);
-
-    lmiss = lab_new(j);
-    /* ret_under: a ret found the return stack empty; eax is where the
-     * guest returns to */
-    J->ret_under = j->p;
-    {
-        /* The host's own return predictor is to come out even: enter's
-         * call put the way here on it, the ret that came here took it
-         * off, and when the guest goes on, a call puts it back. A return
-         * to the sentinel ends the run, with nothing put back. */
-        int l8;
-        mov_rm(j, 4, RCX, CPU(OFF(jit_nsent)));
-        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
-        l8 = jecxz8(j, 1);
-        eb(j, 0xE8); e32(j, 5);                                   /* call over the next jump */
-        jmp_a(j, J->ret_under);                                   /* where a ret comes out */
-        bind8(j, l8);
-        jmp_l(j, lmiss);
-    }
 
     /* enter(c, code): the prolog the Windows unwind data describes */
     J->enter = j->p;
@@ -2728,14 +2603,6 @@ static void gen_shared(jc *j, struct b32_jit *J)
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xEC); eb(j, 0x28);          /* sub rsp, 40  */
     mov_rr(j, 8, RBX, ARG1);
     mov_rr(j, 8, RDX, ARG2);
-    if (J->hret) {
-        /* onto the return stack, with ret_under at its bottom */
-        mov_mr(j, 8, CPU(OFF(jit_rsp0)), RSP);
-        mov_rm(j, 8, RSP, CPU(OFF(jit_rtop)));
-        eb(j, 0xE8); e32(j, 5);                                   /* call over the next jump */
-        jmp_a(j, J->ret_under);
-        mov_mr(j, 8, CPU(OFF(jit_rbase)), RSP);
-    }
     mov_rm(j, 8, RAX, CPU(O_ICOUNT));
     mov_mr(j, 8, CPU(OFF(jit_base)), RAX);
     mov_ri(j, R12, 1);                                           /* nothing counted; poll first */
@@ -2753,7 +2620,6 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_rr(j, 8, RBP, RAX);
     x87_sync(j);
     mov_rr(j, 8, RAX, RBP);
-    if (J->hret) mov_rm(j, 8, RSP, CPU(OFF(jit_rsp0)));
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xC4); eb(j, 0x28);          /* add rsp, 40 */
     eb(j, 0x41); eb(j, 0x5F); eb(j, 0x41); eb(j, 0x5E);          /* pop r15 r14 */
     eb(j, 0x41); eb(j, 0x5D); eb(j, 0x41); eb(j, 0x5C);          /* pop r13 r12 */
@@ -2923,9 +2789,7 @@ static void gen_shared(jc *j, struct b32_jit *J)
         mov_rm(j, 8, RAX, CPU(OFF(cur)));
         mov_rr(j, 8, ARG1, RBX);
         mov_rr(j, 8, ARG2, RAX);
-        c_pre(j);
         call_m(j, M(RAX, 0));                                     /* call [rax]: fn */
-        c_post(j);
         if (k == 1) mov_mi(j, 1, CPU(OFF(jit_nx)), 0);
         if (k == 3) {
             mov_mi(j, 1, CPU(OFF(jit_fdir)), 0);
@@ -2972,9 +2836,7 @@ static void gen_shared(jc *j, struct b32_jit *J)
         mov_rm(j, 8, ARG2, M(R15, (int32_t)offsetof(struct b32_hle_entry, duser)));
         lea(j, 8, ARG3, CPU(OFF(jit_args)));
         lea(j, 8, ARG4, CPU(OFF(jit_ret)));
-        c_pre(j);
         call_m(j, M(R15, (int32_t)offsetof(struct b32_hle_entry, dfn)));
-        c_post(j);
         mov_mr(j, 4, CPU(OFF(hle_cur)), R14);
         { mop m = M(R15, (int32_t)offsetof(struct b32_hle_entry, dvoid)); alu_mi(j, 1, 7, m, 0); }
         jcc_l(j, 5, nores);
@@ -2988,7 +2850,6 @@ static void gen_shared(jc *j, struct b32_jit *J)
 
     /* sync_c(c): a C function, for b32_jit_sync */
     J->sync_c = j->p;
-    j->nowrap = 1;
     eb(j, 0x53);                                                  /* push rbx */
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xEC); eb(j, 0x20);           /* sub rsp, 32 */
     mov_rr(j, 8, RBX, ARG1);
@@ -3005,7 +2866,6 @@ static void gen_shared(jc *j, struct b32_jit *J)
     eb(j, 0x48); eb(j, 0x83); eb(j, 0xC4); eb(j, 0x20);           /* add rsp, 32 */
     eb(j, 0x5B);                                                  /* pop rbx */
     eb(j, 0xC3);
-    j->nowrap = 0;
 
     /* mx_load: gives the host the guest's MXCSR and xmm registers when
      * the guest masks every exception */
@@ -3081,17 +2941,6 @@ static void gen_shared(jc *j, struct b32_jit *J)
     mov_mr(j, 4, CPU(OFF(eip)), RAX);
     setcc_r(j, 0, RAX);                                           /* seto al */
     eb(j, 0x9F);                                                  /* lahf    */
-    if (J->hret) {
-        /* a return stack that has grown this far starts again: what it
-         * held were predictions */
-        int small = lab_new(j);
-        mov_rm(j, 8, RCX, CPU(OFF(jit_rbase)));
-        alu_rr(j, 8, 5, RCX, RSP);
-        alu_ri(j, 8, 7, RCX, RS_RESET);
-        jcc_l(j, 2, small);
-        mov_rm(j, 8, RSP, CPU(OFF(jit_rbase)));
-        lab_bind(j, small);
-    }
     mov_rr(j, 8, RCX, R12);
     shift_ri(j, 8, 5, RCX, 16);
     alu_rm(j, 8, 0, RCX, CPU(OFF(jit_base)));                     /* the count */
@@ -3099,7 +2948,7 @@ static void gen_shared(jc *j, struct b32_jit *J)
     alu_rr(j, 8, 5, RDX, RCX);                                    /* what is left */
     jcc_l(j, 6, lstop);                                           /* jbe */
     shift_ri(j, 8, 5, RDX, 7);
-    mov_ri(j, RCX, J->hret ? RS_RESET / 8 - 1 : 0xFFFF);   /* every call takes a step */
+    mov_ri(j, RCX, 0xFFFF);
     alu_rr(j, 8, 7, RDX, RCX);
     cmov_rr(j, 8, 7, RDX, RCX);                                   /* cmova */
     alu_ri(j, 8, 7, RDX, 1);
@@ -3158,30 +3007,6 @@ static void gen_shared(jc *j, struct b32_jit *J)
         lab_bind(j, stop);
         alu_rr(j, 4, 6, RAX, RAX);
         jmp_a(j, J->exit);
-    }
-
-    /* ret_miss: eax is where the guest returns to, and it is not where
-     * the host's ret came out (ret_landing), or the return stack was
-     * empty: a step toward the poll, then on through the eip table.
-     * Keeps the host flags. */
-    lab_bind(j, lmiss);
-    J->ret_miss = j->p;
-    {
-        int l8, lgo = lab_new(j);
-        lea(j, 8, R12, M(R12, -1));
-        O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);
-        l8 = jecxz8(j, 1);
-        lab_bind(j, lgo);
-        O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);                    /* movzx ebp, ax */
-        lea_tab(j);
-        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));
-        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
-        eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                       /* jecxz: found */
-        jmp_a(j, J->dyn2);
-        jmp_m(j, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 4)));
-        bind8(j, l8);
-        eb(j, 0x48); eb(j, 0x8D); eb(j, 0x2D); rel_lab(j, lgo);   /* lea rbp, [lgo] */
-        jmp_a(j, J->poll);
     }
 
     for (k = 0; k < j->nfix; k++) {
@@ -3515,11 +3340,6 @@ int b32_jit_create(b32_cpu *c)
         env = getenv("BRIDGE32_JIT_EIPMAP");
         if (J->fast && !(env && env[0] == '0')) smap_reserve(&J->em, (size_t)1 << 35, B32_PAGE_SIZE);
         J->emap = J->em.base;
-        /* BRIDGE32_JIT_HOSTRET=0: guest calls and rets as host jumps */
-        env = getenv("BRIDGE32_JIT_HOSTRET");
-        J->hret = J->emap && !(env && env[0] == '0');
-        if (J->hret && !(J->rs = (uint8_t *)malloc(RS_SIZE))) J->hret = 0;
-        if (J->hret) c->jit_rtop = J->rs + RS_SIZE;
         env = getenv("BRIDGE32_JIT_UNITS");
         J->units = !(env && env[0] == '0');
     }
@@ -3571,7 +3391,6 @@ void b32_jit_destroy(b32_cpu *c)
 #endif
     arena_remove(J->slot);
     free(J->trap);
-    free(J->rs);
     smap_release(&J->sh);
     smap_release(&J->em);
     code_free(J->mem, ARENA_SIZE);
@@ -3601,20 +3420,8 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b)
     struct b32_jit *J = c->jit;
     enter_fn f = (enter_fn)(uintptr_t)J->enter;
     const b32_insn *r;
-    void *top = c->jit_rtop, *more = NULL;
-    c->jit_nsent = ~c->sentinel;
     if (b->eip != c->sentinel) tab_put(J, b->eip, b->jit);
-    if (J->hret && ((uint8_t *)top < J->rs + RS_LEVEL || (uint8_t *)top > J->rs + RS_SIZE)) {
-        /* runs nested so deep that the return stack is used up: this one
-         * gets a stack of its own (which a fault in a host function,
-         * leaving by longjmp, does not give back) */
-        more = malloc(2 * RS_LEVEL);
-        if (!more) return NULL;
-        c->jit_rtop = (uint8_t *)more + 2 * RS_LEVEL;
-    }
     r = f(c, b->jit);
-    c->jit_rtop = top;
-    free(more);
     if (c->jit_sh_site) shadow_request(c);
     if (c->jit_em_want) {
         /* a jump found no eip map for the page of its target */
