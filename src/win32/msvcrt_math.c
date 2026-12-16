@@ -37,6 +37,16 @@ static double check(b32_win32 *w, double res, double x, double y)
     return res;
 }
 
+/* The square root without the math library, whose version may be x87 code
+ * (MinGW): translated code calls this one with the guest's x87 state in
+ * the host's x87 (leaf_sse_names in win32.c). */
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+static double sse_sqrt(double x) { __m128d v = _mm_set_sd(x); return _mm_cvtsd_f64(_mm_sqrt_sd(v, v)); }
+#else
+static double sse_sqrt(double x) { return sqrt(x); }
+#endif
+
 #define MATH1(name, expr) FN(m_##name) { double x; USE; x = a[0].d; r->d = check(w, (expr), x, 0); }
 #define MATH2(name, expr) FN(m_##name) { double x, y; USE; x = a[0].d; y = a[1].d; r->d = check(w, (expr), x, y); }
 MATH1(sin, sin(x))
@@ -51,7 +61,7 @@ MATH1(tanh, tanh(x))
 MATH1(exp, exp(x))
 MATH1(log, x == 0 ? -HUGE_VAL : log(x))
 MATH1(log10, x == 0 ? -HUGE_VAL : log10(x))
-MATH1(sqrt, sqrt(x))
+MATH1(sqrt, sse_sqrt(x))
 MATH1(floor, floor(x))
 MATH1(ceil, ceil(x))
 MATH1(fabs, fabs(x))

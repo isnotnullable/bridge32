@@ -146,6 +146,22 @@ static void bench_zlib(const char *dll)
     free(in); free(out); free(back);
 }
 
+static const char *lua_use = NULL;
+
+/* --lua-script FILE: run this script in place of the built-in one, to time
+ * one part of it (tests/bench/lua_parts). */
+static const char *lua_file_script(const char *path)
+{
+    static char buf[8192];
+    FILE *f = fopen(path, "rb");
+    size_t n;
+    if (!f) { printf("cannot read %s\n", path); exit(1); }
+    n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return buf;
+}
+
 static void bench_lua(const char *dll)
 {
     typedef void *(__cdecl *newstate_fn)(void);
@@ -169,7 +185,7 @@ static void bench_lua(const char *dll)
     for (best = 1e30, r = 0; r < 3; r++) {
         const char *s;
         t0 = now_s();
-        f_load(L, lua_script);
+        f_load(L, lua_use ? lua_use : lua_script);
         f_pcall(L, 0, 1, 0, 0, NULL);
         s = f_tostr(L, -1, NULL);
         snprintf(got, sizeof got, "%s", s ? s : "?");
@@ -187,10 +203,11 @@ int main(int argc, char **argv)
     int i;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (sizeof(void *) != 4) { printf("build this as a 32-bit program: it loads 32-bit DLLs\n"); return 1; }
-    if (argc < 2) { printf("usage: %s BENCH-DLL [--zlib ZLIB-DLL] [--lua LUA-DLL]\n", argv[0]); return 1; }
+    if (argc < 2) { printf("usage: %s BENCH-DLL [--zlib ZLIB-DLL] [--lua LUA-DLL] [--lua-script FILE]\n", argv[0]); return 1; }
     for (i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--zlib") && i + 1 < argc) zlib = argv[++i];
         else if (!strcmp(argv[i], "--lua") && i + 1 < argc) lua = argv[++i];
+        else if (!strcmp(argv[i], "--lua-script") && i + 1 < argc) lua_use = lua_file_script(argv[++i]);
     }
     bench_kernels(argv[1]);
     if (zlib) bench_zlib(zlib);

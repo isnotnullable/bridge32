@@ -77,8 +77,28 @@ static void init_ents(bk_entity *e, int n)
     }
 }
 
-int main(void)
+#ifdef B32_HAVE_NATIVE_LUA
+/* --lua-script FILE: run this script in place of the built-in one, to time
+ * one part of it (tests/bench/lua_parts). */
+static const char *lua_file_script(const char *path)
 {
+    static char buf[8192];
+    FILE *f = fopen(path, "rb");
+    size_t n;
+    if (!f) { printf("cannot read %s\n", path); exit(1); }
+    n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return buf;
+}
+#endif
+
+int main(int argc, char **argv)
+{
+#ifdef B32_HAVE_NATIVE_LUA
+    const char *script = lua_script;
+#endif
+    (void)argc; (void)argv;
     static const int counts[] = { 16, 64, 256 };
     volatile unsigned ru = 0;
     volatile float rf = 0;
@@ -105,12 +125,13 @@ int main(void)
         free(ents);
     }
 #ifdef B32_HAVE_NATIVE_LUA
+    if (argc == 3 && !strcmp(argv[1], "--lua-script")) script = lua_file_script(argv[2]);
     {
         lua_State *L = luaL_newstate();
         luaL_openlibs(L);
         for (best = 1e30, r = 0; r < 3; r++) {
             t0 = now_s();
-            luaL_loadstring(L, lua_script);
+            luaL_loadstring(L, script);
             lua_pcall(L, 0, 1, 0);
             snprintf(name, sizeof name, "%s", lua_tostring(L, -1));
             lua_settop(L, 0);
