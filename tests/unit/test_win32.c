@@ -342,6 +342,86 @@ static void t_direct_call(void)
     CHECK(!memcmp(out[0], out[1], sizeof out[0]));
 }
 
+/* More host functions that translated code calls as leaves: number and
+ * character conversions, as a formatting loop makes them. */
+static void t_leaf_calls(void)
+{
+    uint32_t out[2][8];
+    char text[2][3][16];
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        ctx x_, *x = &x_;
+        b32_mem *m;
+        b32_exit_info info;
+        const uint32_t code = 0x6F000000u, data = 0x6F001000u;
+        uint32_t f_itoa, f_towupper, f_isctype, f_mbmax, f_len, f_m2w, f_w2m, ret = 0;
+        uint8_t prog[256], *q = prog;
+        CHECK(setup(x));
+        b32_cpu_set_jit(b32_process_cpu(x->p), pass);
+        m = b32_process_mem(x->p);
+        f_itoa = b32_proc_lookup(x->p, "msvcrt.dll", "_itoa", 0);
+        f_towupper = b32_proc_lookup(x->p, "msvcrt.dll", "towupper", 0);
+        f_isctype = b32_proc_lookup(x->p, "msvcrt.dll", "_isctype", 0);
+        f_mbmax = b32_proc_lookup(x->p, "msvcrt.dll", "__p___mb_cur_max", 0);
+        f_len = b32_proc_lookup(x->p, "kernel32.dll", "lstrlenA", 0);
+        f_m2w = b32_proc_lookup(x->p, "kernel32.dll", "MultiByteToWideChar", 0);
+        f_w2m = b32_proc_lookup(x->p, "kernel32.dll", "WideCharToMultiByte", 0);
+        CHECK(f_itoa && f_towupper && f_isctype && f_mbmax && f_len && f_m2w && f_w2m);
+#define B1(v) (*q++ = (uint8_t)(v))
+#define D4(v) do { uint32_t v_ = (v); memcpy(q, &v_, 4); q += 4; } while (0)
+#define CALL(f) do { B1(0xB8); D4(f); B1(0xFF); B1(0xD0); } while (0)        /* mov eax, f; call eax */
+#define OUT(i) do { B1(0xA3); D4(data + 0x100 + 4 * (i)); } while (0)        /* mov [out + 4i], eax */
+#define PUSH(v) do { B1(0x68); D4(v); } while (0)
+#define POP(n) do { B1(0x83); B1(0xC4); B1(n); } while (0)                   /* add esp, n */
+        PUSH(10); PUSH(data + 0x80); PUSH((uint32_t)-12345); CALL(f_itoa); POP(12); OUT(0);
+        PUSH(0x61); CALL(f_towupper); POP(4); OUT(1);
+        PUSH(4); PUSH(0x35); CALL(f_isctype); POP(8); OUT(2);               /* _DIGIT */
+        CALL(f_mbmax); B1(0x8B); B1(0x00); OUT(3);                          /* mov eax, [eax] */
+        PUSH(data); CALL(f_len); OUT(4);                                    /* stdcall from here on */
+        PUSH(16); PUSH(data + 0x40); PUSH((uint32_t)-1); PUSH(data); PUSH(0); PUSH(0); CALL(f_m2w); OUT(5);
+        PUSH(0); PUSH(0); PUSH(16); PUSH(data + 0xC0); PUSH((uint32_t)-1); PUSH(data + 0x40); PUSH(0); PUSH(0);
+        CALL(f_w2m); OUT(6);
+        B1(0x89); B1(0xE0); B1(0x2B); B1(0x05); D4(data + 0x120); OUT(7);   /* mov eax, esp; sub eax, [esp0] */
+        B1(0xC3);
+        CHECK_EQ(b32_mem_map(m, code, 0x2000, B32_PROT_RWX), B32_OK);
+        /* esp at entry, for the balance at the end */
+        {
+            uint8_t pre[8] = { 0x89, 0x25 };                                /* mov [esp0], esp */
+            uint32_t a = data + 0x120;
+            memcpy(pre + 2, &a, 4);
+            b32_mem_write(m, code, pre, 6);
+        }
+        b32_mem_write(m, code + 6, prog, (size_t)(q - prog));
+        b32_mem_write(m, data, "hello", 6);
+        memset(&info, 0, sizeof info);
+        CHECK_EQ(b32_process_call(x->p, code, B32_CDECL, NULL, 0, &ret, &info), B32_EXIT_NONE);
+        b32_mem_read(m, data + 0x100, out[pass], 32);
+        b32_mem_read(m, data + 0x80, text[pass][0], 16);
+        b32_mem_read(m, data + 0x40, text[pass][1], 16);
+        b32_mem_read(m, data + 0xC0, text[pass][2], 16);
+        CHECK_EQ(out[pass][0], data + 0x80);
+        CHECK(!strcmp(text[pass][0], "-12345"));
+        CHECK_EQ(out[pass][1], 0x41);
+        CHECK(out[pass][2] != 0);
+        CHECK_EQ(out[pass][3], 1);
+        CHECK_EQ(out[pass][4], 5);
+        CHECK_EQ(out[pass][5], 6);
+        CHECK(!memcmp(text[pass][1], "h\0e\0l\0l\0o\0\0", 12));
+        CHECK_EQ(out[pass][6], 6);
+        CHECK(!strcmp(text[pass][2], "hello"));
+        CHECK_EQ(out[pass][7], 0);
+#undef B1
+#undef D4
+#undef CALL
+#undef OUT
+#undef PUSH
+#undef POP
+        b32_process_destroy(x->p);
+    }
+    CHECK(!memcmp(out[0], out[1], sizeof out[0]));
+    CHECK(!memcmp(text[0], text[1], sizeof text[0]));
+}
+
 /* Math functions whose host side does not use the x87 are called with the
  * guest's x87 state still in the host's (leaf kind 4, call_fn_fd in jit.c).
  * Each one is called with the register stack empty, partly filled and
@@ -804,6 +884,7 @@ B32T_SUITE(b32t_win32) = {
     { "win32.x87_fp_leaf", t_x87_fp_leaf },
     { "win32.x87_fp_direct", t_x87_fp_direct },
     { "win32.direct_call", t_direct_call },
+    { "win32.leaf_calls", t_leaf_calls },
     { "win32.setjmp", t_setjmp },
     { "win32.memory_modules", t_memory_modules },
     { "win32.seh", t_seh },
