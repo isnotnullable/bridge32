@@ -225,6 +225,21 @@ static const char *const leaf_fp_names[] = {
     "_CIexp", "_CIlog", "_CIlog10", "_CIsqrt", "_CIatan2", "_CIpow", "_CIfmod"
 };
 
+/* Those of them whose host side does not use the x87 at all: on x86-64
+ * the compiler and the math library work in SSE registers. MinGW's
+ * library is the exception (much of it is x87 code), so there only the
+ * ones msvcrt_math.c computes itself are listed. Test win32.x87_fp_direct
+ * calls each with the guest's register stack full. */
+static const char *const leaf_sse_names[] = {
+#if defined(__MINGW32__)
+    "sqrt", "fabs", "fabsf"
+#else
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10",
+    "sqrt", "floor", "ceil", "fabs", "atan2", "pow", "fmod", "_hypot", "hypot", "ldexp", "frexp",
+    "modf", "fabsf", "_isnan", "_finite"
+#endif
+};
+
 /* 0: not a leaf; 1: a leaf; 2: a leaf that leaves the x87 alone. A leaf
  * of kind 1 that goes through the call bridge is registered as kind 3: all
  * it does with the guest's x87 is push its result. */
@@ -238,13 +253,22 @@ static int is_leaf(const char *name)
     return 0;
 }
 
+static int is_sse_leaf(const char *name)
+{
+    size_t i;
+    for (i = 0; i < sizeof leaf_sse_names / sizeof leaf_sse_names[0]; i++)
+        if (!strcmp(leaf_sse_names[i], name)) return 1;
+    return 0;
+}
+
 void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n)
 {
     size_t i;
     for (i = 0; i < n; i++) {
         b32_status s = b32_process_add_import_sig(w->p, dll, t[i].name, t[i].cc, t[i].sig, t[i].fn, w);
         if (s != B32_OK) b32_proc_log(w->p, B32_LOG_ERROR, "built-in %s!%s: bad table entry", dll, t[i].name);
-        else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p, is_leaf(t[i].name) == 1 ? 3 : 2);
+        else if (is_leaf(t[i].name) == 1) b32_proc_last_import_leaf(w->p, is_sse_leaf(t[i].name) ? 4 : 3);
+        else if (is_leaf(t[i].name)) b32_proc_last_import_leaf(w->p, 2);
     }
 }
 

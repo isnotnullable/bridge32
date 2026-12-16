@@ -332,6 +332,27 @@ The MSVC-built Lua DLL, which the Windows CI job times, went from 76 ms to 64 ms
 
 After this change 14% of the Lua run is host C code, and it is the functions' own work: `strcmp`, the heap, `strlen`, `memcpy`. The profile of translated code is flat: no stretch has more than 3% of the samples.
 
+## Step 2, part 10: math functions without any x87 state traffic (December 2026)
+
+Part 8 had replaced the whole-state save and restore around `sqrt`, `atan2` and the other math functions with `fnstenv` and `fldenv`. Timings of the Lua script's parts on the Zen+ desktop (`--lua-script`, added for this) showed that this was still the expensive part there: a loop of `math.sqrt` ran at 1.9x against 1.4x on the Intel machine. Both instructions are microcoded and take a hundred cycles or more on some CPUs.
+
+They are only needed because the host function might use the x87 itself. On an x86-64 host it does not: the compiler and the math library work in SSE registers. So such a function (leaf kind 4) is now called with the guest's x87 state left exactly where it is, and translated code pushes the result with one `fld`. If the guest's register stack is full, that `fld` overflows the way the guest's own would, which is also what the interpreter does. MinGW's math library is the exception, as much of it is x87 code; on a MinGW host only `sqrt` (computed with `sqrtsd` in `msvcrt_math.c` now) and `fabs` take the new path, and the rest keep the `fnstenv`/`fldenv` one. Test `win32.x87_fp_direct` calls every function with the register stack empty, partly filled and full, and compares the JIT with the interpreter; a host function that did use the x87 would show there.
+
+| Workload | 32-bit native | Before (`bda1519`) | After (`08888a7`) |
+|---|---:|---:|---:|
+| game frame, 16 entities, x87 | 2.55 µs | 1.58x (4.04 µs) | **1.17x (2.98 µs)** |
+| game frame, 16 entities, SSE | 2.09 µs | 1.74x (3.63 µs) | **1.22x (2.55 µs)** |
+| game frame, 64 entities, x87 | 17.4 µs | 1.61x (28.0 µs) | 1.37x (23.9 µs) |
+| game frame, 64 entities, SSE | 12.4 µs | 1.72x (21.3 µs) | 1.37x (17.0 µs) |
+| game frame, 256 entities, x87 | 173 µs | 1.59x (275 µs) | 1.50x (259 µs) |
+| game frame, 256 entities, SSE | 102 µs | 1.55x (158 µs) | 1.39x (141 µs) |
+| Lua | 37.5 ms | 1.59x (59.7 ms) | 1.63x (61.2 ms) |
+| integer | 8.45 ms | 1.17x (9.89 ms) | 1.17x (9.85 ms) |
+
+The Lua difference is within the run-to-run spread (four alternating pairs of runs gave 59.5 to 61.1 ms before and 58.9 to 61.5 ms after).
+
+An integer pass was looked at as well. The poll check at each backward jump (three host instructions) costs the integer benchmark 4% (9.8 ms to 9.4 ms with it removed as an experiment); the rest of its 1.17x is the instruction count and the split of the loop into blocks. Nothing was changed there.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.

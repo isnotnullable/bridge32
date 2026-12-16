@@ -198,7 +198,7 @@ static void push_st0(b32_cpu *c, double d)
 {
     f80_env e;
     e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
-    if (c->jit_x87_live == 2) {
+    if (c->jit_x87_live == 2 || (c->jit_x87_live == 1 && c->jit_fdir)) {
         /* called from translated code that kept the guest's x87 registers
          * in the host's: it does the push itself */
         b32_f80 v = f80_from_double(&e, d);
