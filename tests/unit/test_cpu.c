@@ -377,7 +377,9 @@ static uint32_t run_slices(const uint8_t *code, size_t n_code)
 /* Loops in slices: translated code tests for the poll ahead of a loop's
  * compare and jump back, so a stop there leaves those two for later. The
  * loops end in dec + jnz (with a carry that goes around), cmp with memory
- * + jb, x87 instructions before dec + jnz, and fcomi + jb. After every
+ * + jb, x87 instructions before dec + jnz, fcomi + jb, cmp of registers +
+ * jb (whose carry the loop's top adds), sub + jnz, and a jnz on flags
+ * that a test two instructions back set. After every
  * slice, of every length from 1 to 40, the state must be the one the
  * interpreter has after the same number of single steps. */
 static void loop_slices(void)
@@ -415,6 +417,23 @@ static void loop_slices(void)
         0xDD, 0xD8,                                 /* 45 fstp st(0)             */
         0xD9, 0x5E, 0x08,                           /* 47 fstp dword [esi+8]     */
         0xDD, 0xD8,                                 /* 4A fstp st(0)             */
+        0xBA, N & 0xFF, N >> 8, 0, 0,               /* 4C mov edx, N             */
+        0x31, 0xC0,                                 /* 51 xor eax, eax           */
+        0x11, 0xDB,                                 /* 53 adc ebx, ebx: the cmp's carry, around the loop */
+        0x40,                                       /* 55 inc eax                */
+        0x39, 0xD0,                                 /* 56 cmp eax, edx           */
+        0x72, 0xF9,                                 /* 58 jb 53                  */
+        0xB9, N & 0xFF, N >> 8, 0, 0,               /* 5A mov ecx, N             */
+        0x8D, 0x5C, 0x4B, 0x01,                     /* 5F lea ebx, [ebx+ecx*2+1] */
+        0x83, 0xE9, 0x01,                           /* 63 sub ecx, 1             */
+        0x75, 0xF7,                                 /* 66 jnz 5F                 */
+        0xB9, N & 0xFF, N >> 8, 0, 0,               /* 68 mov ecx, N             */
+        0xD1, 0xD3,                                 /* 6D rcl ebx, 1             */
+        0x83, 0xC0, 0x03,                           /* 6F add eax, 3             */
+        0x85, 0xC1,                                 /* 72 test ecx, eax          */
+        0x8D, 0x49, 0xFF,                           /* 74 lea ecx, [ecx-1]       */
+        0x75, 0xF4,                                 /* 77 jnz 6D                 */
+        0x89, 0x5E, 0x0C,                           /* 79 mov [esi+12], ebx      */
         0xCC
     };
     CHECK_EQ(run_slices(code, sizeof code), 0x43960000u);   /* 300.0f */
