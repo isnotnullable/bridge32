@@ -198,11 +198,10 @@ static void fp_models(void)
     env_free(&e);
 }
 
-/* The x87's last-instruction pointers as fnstenv shows them. By default
- * every non-control instruction records its address, opcode and operand
- * address. With BRIDGE32_X87_POINTERS=fault the opcode and the operand
- * address are recorded only while an x87 exception is unmasked. JIT and
- * interpreter, both settings. */
+/* The x87's last-instruction pointers as fnstenv shows them. Every
+ * non-control instruction records its address; the opcode and the operand
+ * address are recorded only while an x87 exception is unmasked, or always
+ * with BRIDGE32_X87_POINTERS=exact. JIT and interpreter, both settings. */
 static void pointers_env(const char *v)
 {
 #if defined(_WIN32)
@@ -224,7 +223,7 @@ static void pointers(void)
     static const uint16_t cw = 0x037E;
     int mode, pass;
     for (mode = 0; mode < 2; mode++) {
-        pointers_env(mode ? "fault" : NULL);
+        pointers_env(mode ? NULL : "exact");
         for (pass = 0; pass < 2; pass++) {
             env e; b32_exit_info i; b32_exit r;
             uint32_t a[3], b[3];

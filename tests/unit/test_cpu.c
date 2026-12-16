@@ -323,6 +323,57 @@ static void jump_tables(void)
     CHECK_EQ(count[0], count[1]);
 }
 
+/* Runs a program in slices of 1 to 40 instructions: after every slice the
+ * state must be the one the interpreter has after the same number of
+ * single steps. Returns what the program left at 0x500004. */
+static uint32_t run_slices(const uint8_t *code, size_t n_code)
+{
+    env e[2]; b32_exit_info i; b32_exit r = B32_EXIT_BUDGET;
+    uint64_t total = 0, full;
+    int k, bad = 0, slices = 0;
+    uint32_t out;
+    unsigned q;
+    if (!env_init(&e[0])) { CHECK(0); return 0; }
+    if (!env_init(&e[1])) { CHECK(0); env_free(&e[0]); return 0; }
+    b32_cpu_set_jit(e[1].c, 0);
+    /* once through, so that the slices run translated code */
+    for (k = 0; k < 2; k++) {
+        r = env_run(&e[k], code, n_code, &i);
+        CHECK_EQ(r, B32_EXIT_INT);
+        b32_cpu_set_reg(e[k].c, B32_ESP, ENV_ESP);
+        b32_cpu_set_eip(e[k].c, PROG_ORG);
+    }
+    full = i.executed;
+    r = B32_EXIT_BUDGET;
+    for (q = 0; r != B32_EXIT_INT && slices < 100000; q++, slices++) {
+        uint8_t fx[2][512];
+        b32_exit_info s;
+        uint64_t n;
+        int reg;
+        r = b32_cpu_run(e[0].c, 1 + q % 40, &i);
+        if (r != B32_EXIT_BUDGET && r != B32_EXIT_INT) { bad++; break; }
+        total += i.executed;
+        for (n = 0; n < i.executed; n++) b32_cpu_step(e[1].c, &s);
+        if (b32_cpu_get_eip(e[0].c) != b32_cpu_get_eip(e[1].c)) bad++;
+        if ((b32_cpu_get_eflags(e[0].c) ^ b32_cpu_get_eflags(e[1].c)) & 0x8D5u) bad++;
+        for (reg = 0; reg < 8; reg++)
+            if (b32_cpu_get_reg(e[0].c, (b32_reg)reg) != b32_cpu_get_reg(e[1].c, (b32_reg)reg)) bad++;
+        b32_cpu_get_fxstate(e[0].c, fx[0]);
+        b32_cpu_get_fxstate(e[1].c, fx[1]);
+        if (memcmp(fx[0], fx[1], 512)) bad++;
+        if (bad) break;
+    }
+    CHECK_EQ(bad, 0);
+    CHECK_EQ(r, B32_EXIT_INT);
+    CHECK_EQ(total, full);
+    CHECK_EQ(REG(&e[0], EBX), REG(&e[1], EBX));
+    CHECK_EQ(env_rd32(&e[0], 0x500004), env_rd32(&e[1], 0x500004));
+    out = env_rd32(&e[0], 0x500004);
+    env_free(&e[0]);
+    env_free(&e[1]);
+    return out;
+}
+
 /* Loops in slices: translated code tests for the poll ahead of a loop's
  * compare and jump back, so a stop there leaves those two for later. The
  * loops end in dec + jnz (with a carry that goes around), cmp with memory
@@ -366,49 +417,51 @@ static void loop_slices(void)
         0xDD, 0xD8,                                 /* 4A fstp st(0)             */
         0xCC
     };
-    env e[2]; b32_exit_info i; b32_exit r = B32_EXIT_BUDGET;
-    uint64_t total = 0, full;
-    int k, bad = 0, slices = 0;
-    unsigned q;
-    if (!env_init(&e[0])) { CHECK(0); return; }
-    if (!env_init(&e[1])) { CHECK(0); env_free(&e[0]); return; }
-    b32_cpu_set_jit(e[1].c, 0);
-    /* once through, so that the slices run translated code */
-    for (k = 0; k < 2; k++) {
-        r = RUN(&e[k], code, &i);
-        CHECK_EQ(r, B32_EXIT_INT);
-        CHECK_EQ(env_rd32(&e[k], 0x500004), 0x43960000u);   /* 300.0f */
-        CHECK_EQ(env_rd32(&e[k], 0x500008), 0x43960000u);
-        b32_cpu_set_reg(e[k].c, B32_ESP, ENV_ESP);
-        b32_cpu_set_eip(e[k].c, PROG_ORG);
-    }
-    full = i.executed;
-    r = B32_EXIT_BUDGET;
-    for (q = 0; r != B32_EXIT_INT && slices < 100000; q++, slices++) {
-        uint8_t fx[2][512];
-        b32_exit_info s;
-        uint64_t n;
-        int reg;
-        r = b32_cpu_run(e[0].c, 1 + q % 40, &i);
-        if (r != B32_EXIT_BUDGET && r != B32_EXIT_INT) { bad++; break; }
-        total += i.executed;
-        for (n = 0; n < i.executed; n++) b32_cpu_step(e[1].c, &s);
-        if (b32_cpu_get_eip(e[0].c) != b32_cpu_get_eip(e[1].c)) bad++;
-        if ((b32_cpu_get_eflags(e[0].c) ^ b32_cpu_get_eflags(e[1].c)) & 0x8D5u) bad++;
-        for (reg = 0; reg < 8; reg++)
-            if (b32_cpu_get_reg(e[0].c, (b32_reg)reg) != b32_cpu_get_reg(e[1].c, (b32_reg)reg)) bad++;
-        b32_cpu_get_fxstate(e[0].c, fx[0]);
-        b32_cpu_get_fxstate(e[1].c, fx[1]);
-        if (memcmp(fx[0], fx[1], 512)) bad++;
-        if (bad) break;
-    }
-    CHECK_EQ(bad, 0);
-    CHECK_EQ(r, B32_EXIT_INT);
-    CHECK_EQ(total, full);
-    CHECK_EQ(REG(&e[0], EBX), REG(&e[1], EBX));
-    CHECK_EQ(env_rd32(&e[0], 0x500004), 0x43960000u);
-    env_free(&e[0]);
-    env_free(&e[1]);
+    CHECK_EQ(run_slices(code, sizeof code), 0x43960000u);   /* 300.0f */
+}
+
+/* Translated code goes on from a block into the blocks it leads to, as
+ * one unit: a loop with an if and else, x87 instructions on some of its
+ * paths only (the unit then has the loop twice, once knowing that the x87
+ * state is loaded), a block that is jumped to from outside the loop later,
+ * and a jcc whose way on is back to code the unit has already. In one run
+ * and in slices, against the interpreter's single steps. */
+static void units(void)
+{
+    static const uint8_t code[] = {
+        0xBE, 0x00, 0x00, 0x50, 0x00,               /* 00 mov esi, 0x500000      */
+        0xB9, 0x2C, 0x01, 0x00, 0x00,               /* 05 mov ecx, 300           */
+        0x31, 0xDB,                                 /* 0A xor ebx, ebx           */
+        0x31, 0xFF,                                 /* 0C xor edi, edi           */
+        0xD9, 0xEE,                                 /* 0E fldz                   */
+        0xF6, 0xC1, 0x01,                           /* 10 L: test cl, 1          */
+        0x74, 0x08,                                 /* 13 jz E                   */
+        0xD9, 0xE8,                                 /* 15 fld1                   */
+        0xDE, 0xC1,                                 /* 17 faddp st(1), st        */
+        0x01, 0xCB,                                 /* 19 add ebx, ecx           */
+        0xEB, 0x0F,                                 /* 1B jmp J                  */
+        0x9C,                                       /* 1D E: pushfd              */
+        0x9D,                                       /* 1E popfd: by its handler, which takes the x87 state back */
+        0x8D, 0x1C, 0x5B,                           /* 1F lea ebx, [ebx+ebx*2]   */
+        0xF6, 0xC1, 0x02,                           /* 22 test cl, 2             */
+        0x75, 0x05,                                 /* 25 jnz J                  */
+        0xD8, 0xC0,                                 /* 27 fadd st, st(0)         */
+        0xD8, 0x66, 0x08,                           /* 29 fsub dword [esi+8]     */
+        0x81, 0xFB, 0x00, 0x00, 0x01, 0x00,         /* 2C J: cmp ebx, 0x10000    */
+        0x72, 0x06,                                 /* 32 jb K                   */
+        0x81, 0xE3, 0xFF, 0xFF, 0x00, 0x00,         /* 34 and ebx, 0xFFFF        */
+        0x49,                                       /* 3A K: dec ecx             */
+        0x75, 0xD3,                                 /* 3B jnz L                  */
+        0x85, 0xFF,                                 /* 3D test edi, edi          */
+        0x75, 0x08,                                 /* 3F jnz D                  */
+        0x47,                                       /* 41 inc edi                */
+        0xB9, 0x07, 0x00, 0x00, 0x00,               /* 42 mov ecx, 7             */
+        0xEB, 0xF1,                                 /* 47 jmp K                  */
+        0xD9, 0x5E, 0x04,                           /* 49 D: fstp dword [esi+4]  */
+        0x89, 0x1E,                                 /* 4C mov [esi], ebx         */
+        0xCC
+    };
+    CHECK_EQ(run_slices(code, sizeof code), 0x66000000u);   /* 2^77, to single precision */
 }
 
 B32T_SUITE(b32t_cpu) = {
@@ -422,6 +475,7 @@ B32T_SUITE(b32t_cpu) = {
     { "cpu.host_write_invalidates", host_write_invalidates },
     { "cpu.budget_and_cache", budget_and_cache },
     { "cpu.loop_slices", loop_slices },
+    { "cpu.units", units },
     { "cpu.sentinel_call", sentinel_call },
     { "cpu.int_and_ud", int_and_ud },
     { "cpu.step_mode", step_mode },

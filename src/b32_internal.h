@@ -224,11 +224,11 @@ struct b32_cpu {
     uint8_t jit_nx;           /* inside a function called by call_fn_nx   */
     uint8_t jit_fdir;         /* inside one called by call_fn_fd          */
     uint8_t jit_off;          /* the user turned the JIT off              */
-    /* BRIDGE32_X87_POINTERS=fault: the x87's last opcode and operand
-     * address (fop, fdp) are recorded only while an x87 exception is
-     * unmasked, as CPUs since Haswell and Zen record them only for an
-     * instruction that faults. Off by default: every x87 instruction
-     * records them. */
+    /* The x87's last opcode and operand address (fop, fdp) are recorded
+     * only while an x87 exception is unmasked, as CPUs since Haswell and
+     * Zen record them only for an instruction that faults. The default;
+     * with BRIDGE32_X87_POINTERS=exact every x87 instruction records
+     * them, as older CPUs do. */
     uint8_t x87_ptr_fault;
     /* The shadow of the guest's jump tables (jit.c): the slot a miss fills,
      * and what a jump that found its slot's page absent asks for. */
