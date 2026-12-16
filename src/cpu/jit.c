@@ -145,7 +145,7 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 #define MAXF 8192
 #define MAXS 2048
 #define MAXT 2048        /* trap sites per unit */
-#define MAXU 24          /* blocks per unit */
+#define MAXU 64          /* blocks per unit */
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
@@ -169,7 +169,7 @@ typedef struct {
 /* A block as part of a unit: its host code is at label lab, and counts on
  * the x87 / MXCSR state x87k / mxk says, and on r12 being acc instructions
  * behind (see jc.acc). */
-typedef struct { b32_block *b; int lab, x87k, mxk, done; uint32_t acc; } unit_blk;
+typedef struct { b32_block *b; int lab, x87k, mxk, done; uint32_t acc, gen, top; } unit_blk;
 
 typedef struct jc {
     b32_cpu *c;
@@ -220,6 +220,13 @@ typedef struct jc {
      * blocks counts once; code that counts on no state has acc 0, as
      * every way into it expects. */
     uint32_t acc;
+    /* A loop's jump back may leave its step toward the poll to a copy of
+     * the loop (put_off). gen: how many such jumps the code being emitted
+     * is behind, top: the address of the last of them; a jump to beyond
+     * top has left the loop and is behind nothing. off: the terminator
+     * being emitted is such a jump, to offto. */
+    uint32_t gen, top, offto;
+    int off, offc, rtick, roff;
     unit_blk ub[MAXU];
     int lab[MAXL];
     struct { int at, lab; } fix[MAXF];
@@ -242,6 +249,7 @@ struct b32_jit {
     size_t used, base_used;
     int fast;             /* guest memory through the guest view, unchecked */
     int units;            /* a block's host code goes on with the blocks it leads to (BRIDGE32_JIT_UNITS=0: not) */
+    int ubytes, maxu, dupc; int dup, dupn;        /* experiment: copies of a loop per poll test; in neutral state too */
     int slot;             /* in the fault handler's list of arenas, or -1 */
     trap_ent *trap;       /* by pc, ascending */
     size_t ntrap, captrap;
@@ -1726,28 +1734,51 @@ static void exit_path(jc *j, uint32_t target, int check)
  * it yet and the unit may still grow. fall: the caller is at the end of
  * its block; -2 then says that the target's code comes next, right here. */
 #define UNIT_BYTES 1024
+/* gen and top of the code a jump to target from here leads to */
+static void edge_key(const jc *j, uint32_t target, uint32_t *g, uint32_t *t)
+{
+    *g = j->gen; *t = j->top;
+    if (j->off && target == j->offto) {
+        uint32_t at = j->b->insn[j->b->n - 1].addr;
+        ++*g;
+        if (at > *t) *t = at;
+    } else if (*g && target > *t) {
+        *g = 0; *t = 0;
+    }
+}
+/* a jump to target that leaves the unit owes the step toward the poll */
+static int owes_tick(const jc *j, uint32_t target)
+{
+    return (j->off && target == j->offto) || (j->gen && target <= j->top);
+}
+
 static int unit_label(jc *j, uint32_t target, int fall)
 {
     int k;
+    uint32_t g, t;
     if (!j->ext) return -1;
+    edge_key(j, target, &g, &t);
     for (k = 0; k < j->nub; k++)
-        if (j->ub[k].b->eip == target && j->ub[k].x87k == j->x87k && j->ub[k].mxk == j->mxk && j->ub[k].acc == j->acc) break;
+        if (j->ub[k].b->eip == target && j->ub[k].x87k == j->x87k && j->ub[k].mxk == j->mxk && j->ub[k].acc == j->acc &&
+            j->ub[k].gen == g && j->ub[k].top == t) break;
     if (k == j->nub) {
         b32_block *b;
-        if (j->nub >= MAXU || pos(j) > UNIT_BYTES || j->nlab > MAXL / 2 || j->nfix > MAXF / 2 ||
+        if (j->nub >= MAXU || pos(j) > j->J->ubytes || j->nub >= j->J->maxu || j->nlab > MAXL / 2 || j->nfix > MAXF / 2 ||
             j->nstub > MAXS / 2 || j->nsite > MAXT / 2 || target == j->c->sentinel) return -1;
         b = b32_block_peek(j->c, target);
         if (!b) return -1;
         /* host code that counts on nothing serves every way into its
          * block, so there is one of it: b32_jit_compile hands this unit's
          * to the block, and a block that has its own is jumped to */
-        if (b->jit && !j->x87k && !j->mxk) return -1;
+        if (b->jit && !j->x87k && !j->mxk && !g) return -1;
         j->ub[k].b = b;
         j->ub[k].lab = lab_new(j);
         j->ub[k].x87k = j->x87k;
         j->ub[k].mxk = j->mxk;
         j->ub[k].done = 0;
         j->ub[k].acc = j->acc;
+        j->ub[k].gen = g;
+        j->ub[k].top = t;
         j->nub++;
     }
     if (fall && !j->ub[k].done) { j->nextu = k; return -2; }
@@ -1762,7 +1793,12 @@ static void leave(jc *j, uint32_t target, int check, int last)
     int lab = unit_label(j, target, last && !check);
     stub *p;
     if (lab == -2) return;
-    if (lab < 0) { flush_acc(j); exit_path(j, target, check); return; }
+    if (lab < 0) {
+        flush_acc(j);
+        if (!check && owes_tick(j, target)) { r12_add(j, -1); check = 1; }
+        exit_path(j, target, check);
+        return;
+    }
     if (!check) { jmp_l(j, lab); return; }
     p = stub_new(j, ST_POLL);
     p->target = target;
@@ -1884,12 +1920,37 @@ static int term_inline(const b32_cpu *c, const b32_block *b, const b32_insn *in)
 
 /* Whether the block's exits take a step toward the poll: every way around
  * a loop passes a backward jump or a jump through the table. */
-static int term_tick(const jc *j, const b32_insn *in)
+/* A jump back inside the unit can leave its step toward the poll, and
+ * where the state allows its count, to a copy of the code it jumps to:
+ * the loop then tests for the poll every other time round. The copy is
+ * behind by one such jump (gen), which it may not add to; so every way
+ * round still meets a test. */
+static int put_off(jc *j, const b32_insn *in)
+{
+    uint32_t real = j->b->real, acc = j->acc;
+    int lab, ok = (j->x87k || j->mxk) && in->imm == j->b->eip && !acc && j->J->dupc;
+    if (!j->ext || j->retired || j->gen + 1 >= (uint32_t)j->J->dup) return 0;
+    if (!(j->x87k || j->mxk) && !j->J->dupn) return 0;
+    if (acc + real > 400) return 0;
+    j->off = 1; j->offto = in->imm;
+    if (ok) j->acc = acc + real; else j->acc = 0;
+    lab = unit_label(j, in->imm, 0);
+    j->acc = acc;
+    if (lab < 0) j->off = 0;
+    j->offc = ok;
+    return j->off;
+}
+
+static int term_tick(jc *j, const b32_insn *in)
 {
     uint32_t next = in->addr + in->len;
+    j->off = 0;
     if ((uint32_t)(in - j->b->insn) >= j->b->real) return backward(j, in->imm);
-    if (in->fn == T->jmp || in->fn == T->call[2]) return backward(j, in->imm);
-    if (in->fn == T->jcc || in->fn == T->loop) return backward(j, in->imm) || backward(j, next);
+    if (in->fn == T->call[2]) return backward(j, in->imm) || owes_tick(j, in->imm);
+    if ((in->fn == T->jmp || in->fn == T->jcc) && backward(j, in->imm) && !backward(j, next) && put_off(j, in)) return 0;
+    if (in->fn == T->jmp) return backward(j, in->imm);
+    if (in->fn == T->jcc) return backward(j, in->imm) || backward(j, next);
+    if (in->fn == T->loop) return backward(j, in->imm) || backward(j, next) || j->gen;
     return 1;
 }
 
@@ -2003,8 +2064,11 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
 static void emit_term(jc *j, const b32_insn *in)
 {
     uint32_t next = in->addr + in->len, real = j->b->real;
-    int tick = term_tick(j, in);
+    /* what the block counted early with stands */
+    int tick = j->retired ? j->rtick : term_tick(j, in);
     int pend = j->fpend;
+    if (j->retired) { j->off = j->roff; j->offto = in->imm; }
+    if (tick) j->gen = j->top = 0;
     flush_fip(j);
     if (in->fn == T->hle && (uint32_t)j->cur < real) {
         if (j->c->hle[in->imm].leaf) { emit_leaf_hle(j, in); return; }
@@ -2019,7 +2083,7 @@ static void emit_term(jc *j, const b32_insn *in)
     }
     if ((uint32_t)j->cur >= real || in->fn == T->jmp) {
         fl_need(j);
-        if (!tick && acc_ok(j)) j->acc += real;
+        if (!tick && acc_ok(j) && !(j->off && !j->offc)) j->acc += real;
         else retire(j, real + take_acc(j), tick);
         leave(j, in->imm, tick, 1);
         return;
@@ -2027,7 +2091,7 @@ static void emit_term(jc *j, const b32_insn *in)
     if (in->fn == T->jcc) {
         fl_need(j);
         if (!j->retired) {
-            if (!tick && acc_ok(j)) j->acc += real;
+            if (!tick && acc_ok(j) && !(j->off && !j->offc)) j->acc += real;
             else retire(j, real + take_acc(j), tick);
         }
         if (!tick || j->polled) {
@@ -2038,7 +2102,10 @@ static void emit_term(jc *j, const b32_insn *in)
              * there, and what it jumped to can follow */
             for (k = 0; j->polled != 1 && k < j->nub; k++) {
                 unit_blk *ub = &j->ub[k];
-                if (ub->b->eip == next && ub->done && ub->x87k == j->x87k && ub->mxk == j->mxk && ub->acc == j->acc) {
+                uint32_t g, t;
+                edge_key(j, next, &g, &t);
+                if (ub->b->eip == next && ub->done && ub->x87k == j->x87k && ub->mxk == j->mxk && ub->acc == j->acc &&
+                    ub->gen == g && ub->top == t) {
                     jcc_l(j, in->op ^ 1u, ub->lab);
                     leave(j, in->imm, 0, 1);
                     return;
@@ -2046,6 +2113,11 @@ static void emit_term(jc *j, const b32_insn *in)
             }
             if (lab >= 0) {
                 jcc_l(j, in->op, lab);
+            } else if (owes_tick(j, in->imm)) {
+                int lf = lab_new(j);
+                jcc_l(j, in->op ^ 1u, lf);
+                leave(j, in->imm, 0, 0);
+                lab_bind(j, lf);
             } else {
                 eb(j, 0x0F); eb(j, 0x80u + in->op);
                 link_rel(j, in->imm);
@@ -2327,6 +2399,7 @@ static void emit_body(jc *j, uint32_t jn)
     j->fpend = -1;
     j->dpend = 0;
     j->retired = 0;
+    j->off = 0;
     j->polled = 0;
     j->unret = 0;
 
@@ -2341,12 +2414,13 @@ static void emit_body(jc *j, uint32_t jn)
         j->term = i == n - 1 && (b->real == n || i >= b->real);
         if (j->term) {
             emit_term(j, in);
-        } else if (early && i == n - 2 && (term_tick(j, &b->insn[n - 1]) || !acc_ok(j))) {
+        } else if (early && i == n - 2 && (term_tick(j, &b->insn[n - 1]) || !acc_ok(j) || (j->off && !j->offc))) {
             uint8_t *p0 = j->p;
             int hf = j->hf, fmem = j->fmem, sk = j->sk, fpend = j->fpend, dpend = j->dpend;
             int nlab = j->nlab, nfix = j->nfix, nstub = j->nstub, nsite = j->nsite;
             int tick = term_tick(j, &b->insn[n - 1]), ok, at = -1, lab = -1;
             acc0 = j->acc;
+            j->rtick = tick; j->roff = j->off;
             /* A loop's jump back: the test for the poll goes here, ahead
              * of the compare, where a stop leaves the two records for
              * later; then the jcc itself can go to the loop's top. Not
@@ -2452,6 +2526,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         j->ub[0].x87k = j->ub[0].mxk = 0;
         j->ub[0].done = 0;
         j->ub[0].acc = 0;
+        j->ub[0].gen = j->ub[0].top = 0;
         /* the blocks of the unit: the one a block ends at first, then
          * those that are jumped to */
         while (u >= 0 && !j->full && !j->toomany) {
@@ -2466,6 +2541,8 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
             j->x87k = ub->x87k;
             j->mxk = ub->mxk;
             j->acc = ub->acc;
+            j->gen = ub->gen;
+            j->top = ub->top;
             j->nextu = -1;
             emit_body(j, bn);
             u = j->nextu;
@@ -2508,7 +2585,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
     b->jit = j->start;
     for (k = 1; k < j->nub; k++) {
         unit_blk *ub = &j->ub[k];
-        if (ub->x87k || ub->mxk || ub->b->jit || !ub->done || j->lab[ub->lab] < 0) continue;
+        if (ub->x87k || ub->mxk || ub->gen || ub->b->jit || !ub->done || j->lab[ub->lab] < 0) continue;
         if (ub->b->real == ub->b->n && ub->b->n == 1 && !term_inline(c, ub->b, &ub->b->insn[0])) continue;
         ub->b->jit = j->start + j->lab[ub->lab];
         ub->b->jit_tried = 1;
@@ -3342,6 +3419,16 @@ int b32_jit_create(b32_cpu *c)
         J->emap = J->em.base;
         env = getenv("BRIDGE32_JIT_UNITS");
         J->units = !(env && env[0] == '0');
+        env = getenv("B32X_UB");
+        J->ubytes = env ? atoi(env) : 2048;
+        env = getenv("B32X_MAXU");
+        J->maxu = env ? atoi(env) : 48;
+        env = getenv("B32X_DUPC");
+        J->dupc = env ? atoi(env) : 1;
+        env = getenv("B32X_DUP");
+        J->dup = env ? atoi(env) : 2;
+        env = getenv("B32X_DUPN");
+        J->dupn = env ? atoi(env) : 1;
     }
 #if defined(_WIN32)
     {
