@@ -402,14 +402,14 @@ static int cs_enter(b32_win32 *w, uint32_t cs, int wait)
 
 FN(k_EnterCriticalSection) { USE; if (p->may_thread) cs_enter(w, a[0].p, 1); }
 FN(k_TryEnterCriticalSection) { USE; r->i = p->may_thread ? cs_enter(w, a[0].p, 0) : 1; }
-FN(k_LeaveCriticalSection)
+static void cs_leave(b32_win32 *w, uint32_t cs)
 {
+    b32_process *p = w->p;
     uint8_t *q;
     uint32_t rec;
-    USE;
     if (!p->may_thread) return;
-    q = cs_fast(w, a[0].p);
-    if (!q) q = w32_wr(w, a[0].p, CS_SIZE);
+    q = cs_fast(w, cs);
+    if (!q) q = w32_wr(w, cs, CS_SIZE);
     if (!q || cs32(q, CS_OWNER) != p->cur->tid) return;    /* not its owner: nothing, as before */
     rec = cs32(q, CS_REC) - 1;
     cs_set(q, CS_REC, rec);
@@ -418,6 +418,7 @@ FN(k_LeaveCriticalSection)
     cs_set(q, CS_OWNER, 0);
     if (cs32(q, CS_WAIT)) { cs_set(q, CS_WAIT, 0); b32_proc_notify(p); }
 }
+FN(k_LeaveCriticalSection) { USE; cs_leave(w, a[0].p); }
 FN(k_DeleteCriticalSection)
 {
     uint8_t *q;
@@ -427,6 +428,118 @@ FN(k_DeleteCriticalSection)
     if (cs32(q, CS_WAIT)) b32_proc_notify(p);
     memset(q, 0, CS_SIZE);
     cs_set(q, CS_LOCK, 0xFFFFFFFFu);
+}
+
+
+/* ---- slim reader/writer locks and condition variables ------------------------------------ */
+
+/* The guest's SRWLOCK, one pointer: 0 when free; SRW_EXCL plus the owner's
+ * thread id while one thread holds it exclusively; otherwise the number
+ * of shared holders. SRW_WAIT says some thread waits for it. Unlike
+ * critical sections these locks are not recursive, and a thread that
+ * takes one it already holds waits for ever on Windows: with one thread
+ * that would be a hang, so it is logged and let through. */
+#define SRW_EXCL 0x80000000u
+#define SRW_WAIT 0x40000000u
+#define SRW_MASK 0x3FFFFFFFu
+
+static int srw_take(b32_win32 *w, uint32_t lock, int excl, int wait)
+{
+    b32_process *p = w->p;
+    for (;;) {
+        uint32_t v, held;
+        uint8_t *q = w32_wr(w, lock, 4);
+        if (!q) return 0;
+        memcpy(&v, q, 4);
+        held = v & ~SRW_WAIT;
+        if (excl ? held == 0 : !(held & SRW_EXCL)) {
+            v = (v & SRW_WAIT) | (excl ? SRW_EXCL | (p->cur->tid & SRW_MASK) : held + 1);
+            memcpy(q, &v, 4);
+            return 1;
+        }
+        if (!wait) return 0;
+        if (!p->mt || dead(p)) {
+            b32_proc_log(p, B32_LOG_WARN, "an SRW lock that only another thread could release, in a process with one thread: let through");
+            return 1;
+        }
+        v |= SRW_WAIT;
+        memcpy(q, &v, 4);
+        b32_proc_block(p, B32_FOREVER);
+    }
+}
+static void srw_release(b32_win32 *w, uint32_t lock, int excl)
+{
+    uint32_t v;
+    uint8_t *q = w32_wr(w, lock, 4);
+    if (!q) return;
+    memcpy(&v, q, 4);
+    if (excl || (v & SRW_EXCL)) v &= SRW_WAIT;
+    else if (v & SRW_MASK) v--;
+    if (v == SRW_WAIT) {
+        v = 0;
+        b32_proc_notify(w->p);
+    }
+    memcpy(q, &v, 4);
+}
+
+FN(k_InitializeSRWLock) { USE; w32_wr32(w, a[0].p, 0); }
+FN(k_AcquireSRWLockExclusive) { USE; srw_take(w, a[0].p, 1, 1); }
+FN(k_AcquireSRWLockShared) { USE; srw_take(w, a[0].p, 0, 1); }
+FN(k_TryAcquireSRWLockExclusive) { USE; r->i = srw_take(w, a[0].p, 1, 0); }
+FN(k_TryAcquireSRWLockShared) { USE; r->i = srw_take(w, a[0].p, 0, 0); }
+FN(k_ReleaseSRWLockExclusive) { USE; srw_release(w, a[0].p, 1); }
+FN(k_ReleaseSRWLockShared) { USE; srw_release(w, a[0].p, 0); }
+
+/* The guest's CONDITION_VARIABLE, one pointer: a count of wakes. A sleeper
+ * waits until the count moves or its time is up; a wake of one thread
+ * wakes them all, which the API allows (sleepers must check their
+ * condition again anyway). */
+static int cv_sleep(b32_win32 *w, uint32_t cv, uint32_t ms)
+{
+    b32_process *p = w->p;
+    uint64_t end = ms == INFINITE_MS ? B32_FOREVER : b32_hclock_us() + (uint64_t)ms * 1000u;
+    uint32_t gen = w32_rd32(w, cv);
+    if (!p->mt) {
+        /* nobody else can wake it */
+        if (ms == INFINITE_MS)
+            b32_proc_log(p, B32_LOG_WARN, "a condition variable only another thread could wake, in a process with one thread: woken");
+        else { w32_set_last_error(w, 1460); return 0; }   /* ERROR_TIMEOUT */
+        return 1;
+    }
+    for (;;) {
+        uint64_t now;
+        if (w32_rd32(w, cv) != gen) return 1;
+        if (dead(p)) return 1;
+        now = b32_hclock_us();
+        if (end != B32_FOREVER && now >= end) { w32_set_last_error(w, 1460); return 0; }
+        b32_proc_block(p, end == B32_FOREVER ? B32_FOREVER : end - now);
+    }
+}
+static void cv_wake(b32_win32 *w, uint32_t cv)
+{
+    w32_wr32(w, cv, w32_rd32(w, cv) + 1);
+    b32_proc_notify(w->p);
+}
+
+FN(k_InitializeConditionVariable) { USE; w32_wr32(w, a[0].p, 0); }
+FN(k_WakeConditionVariable) { USE; cv_wake(w, a[0].p); }
+/* SleepConditionVariableCS(cv, section, ms) */
+FN(k_SleepConditionVariableCS)
+{
+    USE;
+    cs_leave(w, a[1].p);
+    r->i = cv_sleep(w, a[0].p, a[2].u);
+    if (p->may_thread) cs_enter(w, a[1].p, 1);
+}
+/* SleepConditionVariableSRW(cv, lock, ms, flags): CONDITION_VARIABLE_LOCKMODE_SHARED is 1 */
+FN(k_SleepConditionVariableSRW)
+{
+    int excl;
+    USE;
+    excl = !(a[3].u & 1);
+    srw_release(w, a[1].p, excl);
+    r->i = cv_sleep(w, a[0].p, a[2].u);
+    srw_take(w, a[1].p, excl, 1);
 }
 
 /* ---- tables --------------------------------------------------------------------------- */
@@ -469,7 +582,19 @@ static const w32_export kernel32[] = {
     { "EnterCriticalSection", "v(p)", S, k_EnterCriticalSection },
     { "TryEnterCriticalSection", "i(p)", S, k_TryEnterCriticalSection },
     { "LeaveCriticalSection", "v(p)", S, k_LeaveCriticalSection },
-    { "DeleteCriticalSection", "v(p)", S, k_DeleteCriticalSection }
+    { "DeleteCriticalSection", "v(p)", S, k_DeleteCriticalSection },
+    { "InitializeSRWLock", "v(p)", S, k_InitializeSRWLock },
+    { "AcquireSRWLockExclusive", "v(p)", S, k_AcquireSRWLockExclusive },
+    { "AcquireSRWLockShared", "v(p)", S, k_AcquireSRWLockShared },
+    { "TryAcquireSRWLockExclusive", "i(p)", S, k_TryAcquireSRWLockExclusive },
+    { "TryAcquireSRWLockShared", "i(p)", S, k_TryAcquireSRWLockShared },
+    { "ReleaseSRWLockExclusive", "v(p)", S, k_ReleaseSRWLockExclusive },
+    { "ReleaseSRWLockShared", "v(p)", S, k_ReleaseSRWLockShared },
+    { "InitializeConditionVariable", "v(p)", S, k_InitializeConditionVariable },
+    { "WakeConditionVariable", "v(p)", S, k_WakeConditionVariable },
+    { "WakeAllConditionVariable", "v(p)", S, k_WakeConditionVariable },
+    { "SleepConditionVariableCS", "i(ppu)", S, k_SleepConditionVariableCS },
+    { "SleepConditionVariableSRW", "i(ppuu)", S, k_SleepConditionVariableSRW }
 };
 
 static const w32_export crt[] = {

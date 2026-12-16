@@ -48,5 +48,8 @@ int  b32_hthread_start(void (*fn)(void *), void *arg, size_t stack_size);
 void b32_hsleep(uint64_t us);
 /* A monotonic clock in microseconds. */
 uint64_t b32_hclock_us(void);
+/* n random bytes from the host's generator, for the guest's CryptGenRandom
+ * and BCryptGenRandom. */
+void b32_hrandom(void *buf, size_t n);
 
 #endif
