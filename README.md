@@ -128,7 +128,7 @@ The last column is a different question: how the same run compares with the sour
 What the columns are:
 
 * **Integer** is CRC-32, an insertion sort and a hash over a buffer (`bk_int` in `tests/bench/kernels.c`).
-* **Lua** is an unmodified Lua 5.4.7 DLL running a script of recursive calls, string work, a table sort and math. It makes over a million calls into the C runtime per run. Taken apart, the recursive calls and the math loop run at 1.4x, an integer loop and the sort at 1.6x and string formatting at 1.7x; the last two are mostly C runtime calls, and were at 2.0x and 2.7x before #30.
+* **Lua** is an unmodified Lua 5.4.7 DLL running a script of recursive calls, string work, a table sort and math. It makes over a million calls into the C runtime per run. Taken apart, the recursive calls and the math loop run at 1.4x, an integer loop and the sort at 1.6x and string formatting at 1.7x; the last two are mostly C runtime calls, and were at 2.0x and 2.7x before #30. The parts are in `tests/bench/lua_parts`; `--lua-script FILE` on the benchmark programs runs one of them in place of the whole script.
 * **Game frame** stands in for server-side game code with 16 entities: gravity, friction, a trace call into the host for every fourth entity, a nearest-neighbour scan, then `sqrt`, `atan2` and `asin`. The same source is compiled for the x87, as Quake 2-era mods were, and for SSE2. It is not a real Quake 2 frame; that measurement comes with the real game DLL.
 
 Four things the table does not show on its own:

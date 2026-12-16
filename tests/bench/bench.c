@@ -60,6 +60,7 @@ static double now_s(void)
 
 static int quick, soft, nojit, failures, reps = 3;
 static const char *only;   /* --only: run the workloads whose name contains this */
+static const char *lua_file;   /* --lua-script */
 static int want(const char *name) { return !only || strstr(name, only) != NULL; }
 static b32_process *P;
 
@@ -330,17 +331,32 @@ static const char lua_script[] =
     "local v = 0.0 for i = 1, 200000 do v = v + math.sqrt(i) * 0.5 end\n"
     "return tostring(fib(N)) .. ' ' .. s .. ' ' .. string.format('%.3f', v)\n";
 
+/* --lua-script FILE: run this script in place of the built-in one, to time
+ * one part of it (tests/bench/lua_parts). */
+static const char *lua_file_script(const char *path)
+{
+    static char buf[8192];
+    FILE *f = fopen(path, "rb");
+    size_t n;
+    if (!f) { printf("cannot read %s\n", path); exit(1); }
+    n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return buf;
+}
+
 static void bench_lua(const char *dll)
 {
     b32_module *m = load(P, dll);
     uint32_t f_new = need(m, "luaL_newstate"), f_libs = need(m, "luaL_openlibs"), f_load = need(m, "luaL_loadstring");
     uint32_t f_pcall = need(m, "lua_pcallk"), f_tostr = need(m, "lua_tolstring"), f_settop = need(m, "lua_settop");
-    char src[1024], got[128] = "", want[128] = "";
+    char src[8300], got[128] = "", want[128] = "";
     uint32_t L, gsrc;
     b32_val a[6];
     timing t;
     uint64_t i0;
-    snprintf(src, sizeof src, "local N = %d\n%s", quick ? 20 : 25, lua_script);
+    if (lua_file) snprintf(src, sizeof src, "%s", lua_file_script(lua_file));
+    else snprintf(src, sizeof src, "local N = %d\n%s", quick ? 20 : 25, lua_script);
     L = gcall(P, f_new, "p()", NULL).u;
     a[0].u = L;
     gcall(P, f_libs, "v(p)", a);
@@ -390,6 +406,7 @@ int main(int argc, char **argv)
     for (i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--zlib") && i + 1 < argc) zlib = argv[++i];
         else if (!strcmp(argv[i], "--lua") && i + 1 < argc) lua = argv[++i];
+        else if (!strcmp(argv[i], "--lua-script") && i + 1 < argc) lua_file = argv[++i];
         else if (!strcmp(argv[i], "--quick")) quick = 1;
         else if (!strcmp(argv[i], "--soft-fp")) soft = 1;
         else if (!strcmp(argv[i], "--no-jit")) nojit = 1;
