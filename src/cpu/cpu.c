@@ -372,6 +372,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     const b32_insn *volatile saved_cur = c->cur;
     const b32_insn *volatile saved_first = c->cur_first;
     volatile uint64_t saved_limit = c->jit_limit;
+    void *volatile saved_rsp0 = c->jit_rsp0, *volatile saved_rtop = c->jit_rtop, *volatile saved_rbase = c->jit_rbase;
     b32_exit_info saved_exit = c->exit;
     volatile uint64_t start = c->stats.instructions;
     b32_block *volatile prev = NULL;
@@ -482,6 +483,9 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     c->jb = saved;
     c->cur = saved_cur;
     c->cur_first = saved_first;
+    c->jit_rsp0 = saved_rsp0;
+    c->jit_rtop = saved_rtop;
+    c->jit_rbase = saved_rbase;
     c->jit_limit = c->stop_req ? 0 : saved_limit;   /* an outer run of translated code comes back to its loop */
 #if B32_HOST_X87
     if (c->host_cw_saved) {

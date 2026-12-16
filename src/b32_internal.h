@@ -238,6 +238,10 @@ struct b32_cpu {
     /* The eip map (jit.c): a jump found no map for the page of this eip */
     uint32_t jit_em_eip;
     uint8_t jit_em_want;
+    /* The return stack (jit.c): the thread's rsp while translated code
+     * runs, where the next run starts its part, and where this one did */
+    void *jit_rsp0, *jit_rtop, *jit_rbase;
+    uint32_t jit_nsent;       /* ~sentinel, for translated code */
     uint8_t flush_req;        /* translated code assumed something that changed */
 
     /* x87: physical registers; st(i) is st[(top + i) & 7] */
