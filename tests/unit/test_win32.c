@@ -278,6 +278,70 @@ static void t_x87_fp_leaf(void)
     CHECK(!memcmp(fx[0] + 32, fx[1] + 32, 128));
 }
 
+/* Translated code calls plain call-bridge leaves itself (call_fn_dir in
+ * jit.c): the arguments in one page and across two, a function with no
+ * result, and one that faults. The interpreter must agree. */
+static void t_direct_call(void)
+{
+    uint32_t out[2][4];
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        ctx x_, *x = &x_;
+        b32_mem *m;
+        b32_exit_info info;
+        const uint32_t code = 0x6F000000u, data = 0x6F001000u, stk = 0x6F100000u;
+        uint32_t f_strlen, f_strcmp, f_enter, f_memset, ret = 0;
+        uint8_t prog[160], *q = prog;
+        CHECK(setup(x));
+        b32_cpu_set_jit(b32_process_cpu(x->p), pass);
+        m = b32_process_mem(x->p);
+        f_strlen = b32_proc_lookup(x->p, "msvcrt.dll", "strlen", 0);
+        f_strcmp = b32_proc_lookup(x->p, "msvcrt.dll", "strcmp", 0);
+        f_memset = b32_proc_lookup(x->p, "msvcrt.dll", "memset", 0);
+        f_enter = b32_proc_lookup(x->p, "kernel32.dll", "EnterCriticalSection", 0);
+        CHECK(f_strlen && f_strcmp && f_memset && f_enter);
+#define B1(v) (*q++ = (uint8_t)(v))
+#define D4(v) do { uint32_t v_ = (v); memcpy(q, &v_, 4); q += 4; } while (0)
+#define CALL(f) do { B1(0xB8); D4(f); B1(0xFF); B1(0xD0); } while (0)        /* mov eax, f; call eax */
+#define OUT(i) do { B1(0xA3); D4(data + 0x100 + 4 * (i)); } while (0)        /* mov [out + 4i], eax */
+        B1(0x55); B1(0x89); B1(0xE5);                               /* push ebp; mov ebp, esp */
+        B1(0x68); D4(data); CALL(f_strlen); B1(0x83); B1(0xC4); B1(4); OUT(0);
+        B1(0xBC); D4(stk + 0x1004);                                 /* mov esp: the arguments straddle two pages */
+        B1(0x68); D4(data + 8); B1(0x68); D4(data); CALL(f_strcmp); OUT(1);
+        B1(0x89); B1(0xEC);                                         /* mov esp, ebp */
+        B1(0x68); D4(data + 0x40); CALL(f_enter); OUT(2);           /* no result: eax stays */
+        B1(0x6A); B1(4); B1(0x6A); B1(0x41); B1(0x68); D4(data + 0x80); CALL(f_memset); B1(0x83); B1(0xC4); B1(12);
+        B1(0xA1); D4(data + 0x80); OUT(3);                          /* what memset wrote */
+        B1(0x5D); B1(0xC3);                                         /* pop ebp; ret */
+        CHECK_EQ(b32_mem_map(m, code, 0x2000, B32_PROT_RWX), B32_OK);
+        CHECK_EQ(b32_mem_map(m, stk, 0x2000, B32_PROT_RW), B32_OK);
+        b32_mem_write(m, code, prog, (size_t)(q - prog));
+        b32_mem_write(m, data, "hello\0\0\0help", 13);
+        memset(&info, 0, sizeof info);
+        CHECK_EQ(b32_process_call(x->p, code, B32_CDECL, NULL, 0, &ret, &info), B32_EXIT_NONE);
+        b32_mem_read(m, data + 0x100, out[pass], 16);
+        CHECK_EQ(out[pass][0], 5);
+        CHECK_EQ((int32_t)out[pass][1], -1);                        /* "hello" < "help" */
+        CHECK_EQ(out[pass][2], f_enter);
+        CHECK_EQ(out[pass][3], 0x41414141u);
+
+        /* strlen of an address that is not mapped */
+        q = prog;
+        B1(0x6A); B1(0x10); CALL(f_strlen); B1(0x83); B1(0xC4); B1(4); B1(0xC3);
+        b32_mem_write(m, code + 0x800, prog, (size_t)(q - prog));
+        memset(&info, 0, sizeof info);
+        CHECK_EQ(b32_process_call(x->p, code + 0x800, B32_CDECL, NULL, 0, &ret, &info), B32_EXIT_PAGE_FAULT);
+        CHECK_EQ(info.fault_addr, 0x10);
+        CHECK(info.hle_index >= 0);
+#undef B1
+#undef D4
+#undef CALL
+#undef OUT
+        b32_process_destroy(x->p);
+    }
+    CHECK(!memcmp(out[0], out[1], sizeof out[0]));
+}
+
 static void t_fpcontrol(void)
 {
     ctx x_, *x = &x_;
@@ -679,6 +743,7 @@ B32T_SUITE(b32t_win32) = {
     { "win32.fpcontrol", t_fpcontrol },
     { "win32.x87_across_fault", t_x87_across_fault },
     { "win32.x87_fp_leaf", t_x87_fp_leaf },
+    { "win32.direct_call", t_direct_call },
     { "win32.setjmp", t_setjmp },
     { "win32.memory_modules", t_memory_modules },
     { "win32.seh", t_seh },

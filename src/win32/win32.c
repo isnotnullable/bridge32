@@ -205,6 +205,9 @@ static const char *const leaf_names[] = {
     /* kernel32 */
     "EnterCriticalSection", "LeaveCriticalSection", "TryEnterCriticalSection",
     "InitializeCriticalSection", "DeleteCriticalSection",
+    "HeapAlloc", "HeapFree", "HeapReAlloc", "HeapSize", "GetProcessHeap",
+    "GlobalAlloc", "GlobalFree", "LocalAlloc", "LocalFree",
+    "FlsGetValue", "FlsSetValue",
     "TlsGetValue", "TlsSetValue", "GetLastError", "SetLastError", "GetCurrentThreadId",
     "InterlockedIncrement", "InterlockedDecrement", "InterlockedExchange",
     "InterlockedExchangeAdd", "InterlockedCompareExchange", "GetTickCount", "QueryPerformanceCounter"
