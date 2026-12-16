@@ -235,6 +235,9 @@ struct b32_cpu {
     uint64_t jit_sh_slot;
     uint8_t *jit_sh_site;
     uint32_t jit_sh_ea;
+    /* The eip map (jit.c): a jump found no map for the page of this eip */
+    uint32_t jit_em_eip;
+    uint8_t jit_em_want;
     uint8_t flush_req;        /* translated code assumed something that changed */
 
     /* x87: physical registers; st(i) is st[(top + i) & 7] */
