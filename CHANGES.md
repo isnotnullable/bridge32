@@ -6,11 +6,19 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #34: Switches for the x87 pointers and the jump table shadow; math on MinGW hosts (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_JIT_SHADOW=0`; on a MinGW x86-64 host the math functions call the Windows C runtime's (each tried once with the x87 register stack full before it is called with no x87 state saved), with `tests/harness/crt_math.h` for the reference side of the tests; `pop` in two host instructions; README (Threadripper figures at #33), PERFORMANCE part 12, ROADMAP; CHANGES, with PR #33's hashes |
+| 42451d5 | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_X87_POINTERS=fault`: `fop` and `fdp` recorded only while an x87 exception is unmasked, as current CPUs do; off by default. Test `fpu.pointers` |
+
 ### PR #33: JIT: jump tables through a shadow of host code addresses; more leaves (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #33; CHANGES for the merge |
+| 81b54cc | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #33 into main |
+| f0707ad | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #33; CHANGES for the merge |
 | 6866fde | 2026-12-16 | isnotnullable (Fable 5.2) | Merge main (PR #32, the build flags) into the branch; this pull request is #33 in the docs; CHANGES: PR #32's hashes |
 | 11bc2d6 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #33: README (history row), PERFORMANCE part 11 (jump tables, and what the per-block costs in tight loops are worth), ROADMAP; CHANGES, with PR #31's hashes |
 | 7c046e3 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: `jmp [table + index*4]` and `mov reg, [table + index*4]`; `jmp reg` load the host code's address from a shadow of the guest's table (8 GiB reserved, pages made on demand for read-only guest pages, flushed with the translator); 32-bit host `idiv` after `cdq`. Tests `cpu.jump_tables`, jitdiff `idiv` with a 64-bit dividend |

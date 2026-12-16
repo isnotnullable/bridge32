@@ -82,8 +82,10 @@ static void begin(b32_cpu *c, const b32_insn *in, f80_env *e)
 {
     if (B32_UNLIKELY(FPU->sw & SW_ES)) b32_raise(c, B32_EXIT_FPU);
     FPU->fip = in->addr;
-    FPU->fop = (uint16_t)in->imm2;
-    if (in->mem) FPU->fdp = b32_ea(c, in) - c->seg_base[in->seg];
+    if (!c->x87_ptr_fault || (FPU->cw & 0x3F) != 0x3F) {
+        FPU->fop = (uint16_t)in->imm2;
+        if (in->mem) FPU->fdp = b32_ea(c, in) - c->seg_base[in->seg];
+    }
     e->rc = (FPU->cw >> 10) & 3;
     e->pc = pc_bits(FPU->cw);
     e->exc = 0;
