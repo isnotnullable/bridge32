@@ -6,12 +6,20 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #28: Zen+ figures at 8da48c6; fixes for the two checks that failed there (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Update CHANGES |
+| e3e1b14 | 2026-12-16 00:37 | isnotnullable (Fable 5.2) | README: the Windows desktop figures (Threadripper 2990WX) measured again at `8da48c6`, and the two checks that failed there with their causes; ROADMAP and PERFORMANCE follow |
+| c8aeacb | 2026-12-16 00:37 | isnotnullable (Fable 5.2) | Interpreter: the host's x87 control word is loaded again before the math library is called (`fyl2x` and the other transcendentals on MinGW hosts); jitdiff: the whole two-page area is put back and compared between runs (program 154199) |
+
 ### PR #27: Guest threads that take turns (branch `claude/project-thread-amankd`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (merge) | 2026-12-16 | Claude (Fable 5.2) | Merge PR #27 into main |
-| (this) | 2026-12-16 | Claude (Fable 5.2) | Update CHANGES for the merge |
+| 8da48c6 | 2026-12-16 | Claude (Fable 5.2) | Merge PR #27 into main |
+| 094d880 | 2026-12-16 | Claude (Fable 5.2) | Update CHANGES for the merge |
 | 372bda2 | 2026-12-15 | Claude (Fable 5.2) | CI: the temporary import list removed (the MSVC-built zlib and Lua DLLs import no thread-creating function, so their critical sections stay free); CHANGES |
 | 98d8ee2 | 2026-12-15 | Claude (Fable 5.2) | Windows layer: the current TEB's address kept in the process; a short path for critical sections; CI: temporary list of the static CRT's thread imports |
 | 48a10e9 | 2026-12-15 | Claude (Fable 5.2) | Docs for PR #27: README (threads row, how it works), ROADMAP (done: threads one at a time; planned: guest threads in parallel), header comments; CHANGES |
