@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #41: Docs: Quake 2's first bring-up in quake2-modern (branch `claude/project-thread-h6uknu`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Opus 5.5) | README and ROADMAP: M6's first bring-up is done in quake2-modern (its PR #65), with the real game frame's figures and the bridge32 commit that build still fetches; CHANGES, with PR #40's hashes |
+
 ### PR #40: Docs: the README as an overview; the performance history and the tests in files of their own (branch `claude/project-thread-nyhvkm`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README rewritten around what bridge32 is, why it was needed, what can use it, where it runs, its timeline, a performance overview and what is left; its step-by-step history, Windows measurements and "change of direction" move to PERFORMANCE.md unchanged in their figures, and its test instructions to a new TESTING.md; ROADMAP's performance entries, PERFORMANCE's plan and THIRD_PARTY's host dependencies brought up to main; CHANGES, with PR #39's hashes |
+| 436f730 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #40 into main |
+| 61716c3 | 2026-12-16 | isnotnullable (Fable 5.2) | README rewritten around what bridge32 is, why it was needed, what can use it, where it runs, its timeline, a performance overview and what is left; its step-by-step history, Windows measurements and "change of direction" move to PERFORMANCE.md unchanged in their figures, and its test instructions to a new TESTING.md; ROADMAP's performance entries, PERFORMANCE's plan and THIRD_PARTY's host dependencies brought up to main; CHANGES, with PR #39's hashes |
 
 ### PR #39: Docs: the Zen+ desktop at PR #38 as merged (branch `claude/project-thread-h9xkl4`)
 

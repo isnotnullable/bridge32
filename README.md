@@ -98,10 +98,11 @@ What is not a fit:
 | 14 December 2026 | The repository, the build and CI, the hardware-checked test harness, the integer interpreter, guest memory and the PE loader (milestones 1 to 3) |
 | 14 to 15 December | x87, MMX, SSE and SSE2; the typed call bridge; the built-in kernel32 and C runtime; structured and C++ exceptions. Unmodified zlib and Lua DLLs match native builds (milestones 4 and 5) |
 | 15 December | The benchmark, and the change from an interpreter to a translator. Integer code goes from 33x to 1.2x of native |
+| 15 December | Quake 2's first bring-up, in [quake2-modern](https://github.com/isnotnullable/quake2-modern) ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)): the 64-bit build runs an unmodified 32-bit `gamex86.dll` and matches the native game frame for frame on three maps, at 2.6x to 3.1x the game code's cost (bridge32 at PR #17) |
 | 15 to 16 December | Guest threads that take turns. The translator's later steps: every tracked figure under 2x on three machines |
 | Now | An optimization pass toward 1.1x on every figure |
 | Version 1.0 | The state when the performance work is finished. A cleanup and code style pass follows it |
-| After that | Quake 2 bring-up in the consumer's repository (milestones 6 and 7), and a smoke suite of real mods (milestone 8) |
+| After that | The rest of the Quake 2 work in the consumer's repository (milestones 6 and 7: moving it to the current bridge32, shipping the 64-bit build), and a smoke suite of real mods (milestone 8) |
 
 ### Feature status
 
@@ -143,7 +144,7 @@ In absolute terms on the Linux machine: the integer benchmark takes 8.4 ms nativ
 
 * **Integer** is CRC-32, an insertion sort and a hash over a buffer.
 * **Lua** is an unmodified Lua 5.4.7 DLL running a script of recursive calls, string work, a table sort and math.
-* **Game frame** stands in for server-side game code with 16 entities, compiled for the x87, as Quake 2-era mods were, and for SSE2. It is not a real Quake 2 frame; that measurement comes with the real game DLL.
+* **Game frame** stands in for server-side game code with 16 entities, compiled for the x87, as Quake 2-era mods were, and for SSE2. It is not a real Quake 2 frame. The real one has been measured once, in [quake2-modern](https://github.com/isnotnullable/quake2-modern) with its `gamebench` command: id's own `gamex86.dll` bridged ran at 2.6x to 3.1x the game code's native cost on base1, base2 and jail1 (about 0.2 ms a server frame), with bridge32 at PR #17, before most of the translator work ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)). quake2-modern still fetches that commit.
 * **zlib** is an unmodified zlib 1.3.1 DLL. The Linux machine has no 32-bit native reference for it.
 
 Where the gains came from, in the order they were made:
@@ -162,7 +163,7 @@ In rough order. [ROADMAP.md](ROADMAP.md) has the full list.
 
 * **Performance, to 1.1x.** In progress. Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x to 1.3x), integer code and zlib's compression (1.15x), are above the goal.
 * **Version 1.0** when that is done, then a cleanup pass: remove what nothing needs, make the code style consistent and write it down, and settle the API.
-* **The real consumer.** Quake 2 bring-up happens in the game's own repository. The library gets whatever that turns up, then a smoke suite of real mods and a measurement of a real server frame.
+* **The real consumer.** Quake 2 bring-up happens in the game's own repository; its first version works ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)), on bridge32 as of PR #17. Next there: moving to the current bridge32 and measuring the real server frame again. The library gets whatever that turns up, then a smoke suite of real mods.
 * **Guest threads in parallel.** Today they take turns, which is correct for every DLL but uses one core. Running them at once needs real `lock` semantics in the interpreter and the translator, and locking throughout the memory map, the heap and the Windows layer.
 * **Thread features not covered yet:** suspending a thread that is running, named events, mutexes and semaphores, APCs and alertable waits, fibers, thread priorities.
 * **Gaps in the Windows layer:** unloading (`FreeLibrary`, `DLL_PROCESS_DETACH`), dynamic TLS for modules loaded later, and msvcrt's own C++ frame handler (DLLs built with the static CRT bring theirs).
