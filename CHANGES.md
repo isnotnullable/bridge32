@@ -6,11 +6,20 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #38: JIT: an integer loop tests for the poll every other time round; larger units (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #38: PERFORMANCE part 16 (the copies, the six settings timed on the Zen+ desktop, Lua's time on the Xeon), README (history row, the Zen+ desktop), ROADMAP, the translator's header comment; CHANGES, with PR #37's hashes |
+| 738448b | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: an integer loop's jump back leaves its step toward the poll to a second copy of the loop (`put_off`); units hold 2048 bytes and 48 blocks; the experiment's switches go |
+| 3c5044d | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: copies of loops so that a loop tests for the poll every other time round, with switches for timing (`B32X_*`) |
+
 ### PR #37: JIT: the shorter poll test taken out again; four experiments timed and dropped (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #37: PERFORMANCE part 15 (the experiments and their figures on both machines, the SSE frames on the Zen+ desktop, Lua part by part), README (history row, the Zen+ desktop at #37), ROADMAP; CHANGES, with PR #36's hashes |
+| d3a394c | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #37 into main |
+| 710ec5e | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #37: PERFORMANCE part 15 (the experiments and their figures on both machines, the SSE frames on the Zen+ desktop, Lua part by part), README (history row, the Zen+ desktop at #37), ROADMAP; CHANGES, with PR #36's hashes |
 | d8019ad | 2026-12-16 | isnotnullable (Fable 5.2) | Revert `4709484`: a wash on the Zen+ desktop |
 | 4709484 | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: `test r12w, r12w` and `jz` as a loop's poll test again, for register and memory compares, with the loop's layout left alone |
 | 682808a | 2026-12-16 | isnotnullable (Fable 5.2) | Revert `a90dd0d`: no row moved on either machine |
