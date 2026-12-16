@@ -1,6 +1,6 @@
 /*
  * b32_bench_native32: the benchmark kernels as native 32-bit code, with the
- * guest DLL's compiler flags. It gives the second baseline in README.md and
+ * guest DLL's compiler flags. It gives the 32-bit baseline in README.md and
  * PERFORMANCE.md: what the same x87 or SSE2 code costs on the real CPU,
  * before any emulation. Not part of the main CMake build (the library
  * needs a 64-bit host). tests/bench/native32/CMakeLists.txt builds it in a

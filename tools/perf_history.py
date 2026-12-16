@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Times b32_bench at several commits on this machine, for the performance
-# table in README.md. Each commit is checked out into its own worktree and
+# history table in PERFORMANCE.md. Each commit is checked out into its own worktree and
 # built in Release mode; the guest DLLs are built once (see PERFORMANCE.md)
 # and shared, so every row runs the same guest code. The runs are
 # interleaved, and each figure is the median over the rounds of b32_bench's
