@@ -444,7 +444,7 @@ typedef struct {
     b32_exit reason;
     uint32_t eip, regs[8], flags, fault;
     uint64_t count;
-    uint8_t data[DATA_SIZE], rdonly[RDONLY_SIZE], smc[128], stack[256], fx[512], cross[16], top[256];
+    uint8_t data[DATA_SIZE], rdonly[RDONLY_SIZE], smc[128], stack[256], fx[512], cross[64], top[256];
 } state;
 
 static uint32_t init_regs[8], init_flags;
@@ -460,7 +460,9 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     b32_mem_write(mem, DATA, init_data, DATA_SIZE);
     b32_mem_write(mem, RDONLY, init_data, RDONLY_SIZE);
     b32_mem_write(mem, CODE + 0x8000, init_data, 128);
-    b32_mem_write(mem, CROSS + 0x1000 - 8, init_data + 256, 16);
+    /* as far as the longest operand reaches from just before the boundary
+     * (fnstenv: 28 bytes) */
+    b32_mem_write(mem, CROSS + 0x1000 - 16, init_data + 256, 64);
     b32_mem_write(mem, TOP + TOP_SIZE - 256, init_data + 1024, 256);
     b32_mem_write(mem, STACK + STACK_SIZE - 512, init_data + 512, 512);
     for (r = 0; r < 8; r++) b32_cpu_set_reg(cpu, (b32_reg)r, init_regs[r]);
@@ -479,7 +481,7 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     b32_mem_read(mem, RDONLY, out->rdonly, RDONLY_SIZE);
     b32_mem_read(mem, CODE + 0x8000, out->smc, sizeof out->smc);
     b32_mem_read(mem, STACK + STACK_SIZE - 256, out->stack, 256);
-    b32_mem_read(mem, CROSS + 0x1000 - 8, out->cross, 16);
+    b32_mem_read(mem, CROSS + 0x1000 - 16, out->cross, 64);
     b32_mem_read(mem, TOP + TOP_SIZE - 256, out->top, 256);
     b32_cpu_get_fxstate(cpu, out->fx);
 }
