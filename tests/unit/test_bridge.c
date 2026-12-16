@@ -222,6 +222,80 @@ static void t_guest_to_host(void)
 
 /* ---- heap ------------------------------------------------------------------ */
 
+/* A callback called with x87 work around it: the guest's x87 state may stay
+ * in the host's across such a call, and whatever the callback does that
+ * looks at it (a guest call of its own, reading the state) must see it.
+ *
+ * park(cb):  fld1; fld1; faddp; fstp st0; fldz; fld1; fcompp (clears C0, which
+ *            the last call left set); push 7; call [esp+8]; add esp,4; push 9;
+ *            call [esp+8]; add esp,4; faddp; sub esp,8; fstp qword [esp];
+ *            push 11; call [esp+16]; add esp,4; fadd qword [esp];
+ *            add esp,8; fldz; fcomp st1 (sets C0); ret                                           d(p)
+ */
+static const uint8_t park_code[] = {
+    0xD9, 0xE8, 0xD9, 0xE8, 0xDE, 0xC1, 0xDD, 0xD8, 0xD9, 0xEE, 0xD9, 0xE8, 0xDE, 0xD9, 0x6A, 0x07,
+    0xFF, 0x54, 0x24, 0x08, 0x83, 0xC4, 0x04, 0x6A, 0x09, 0xFF, 0x54, 0x24, 0x08, 0x83, 0xC4, 0x04,
+    0xDE, 0xC1, 0x83, 0xEC, 0x08, 0xDD, 0x1C, 0x24, 0x6A, 0x0B, 0xFF, 0x54, 0x24, 0x10, 0x83, 0xC4,
+    0x04, 0xDC, 0x04, 0x24, 0x83, 0xC4, 0x08, 0xD9, 0xEE, 0xD8, 0xD9, 0xC3,
+};
+enum { F_PARK = 0x100 };
+
+typedef struct { ctx *x; int calls, bad; } park_rec;
+
+static void cb_park(b32_process *p, void *user, const b32_val *args, b32_val *ret)
+{
+    park_rec *r = (park_rec *)user;
+    uint8_t fx[512];
+    r->calls++;
+    if (args[0].i == 7) {
+        /* register stack empty: a guest call from here, then the state */
+        b32_val a[2], res;
+        memset(a, 0, sizeof a);
+        a[0].d = 7.0; a[1].d = 0.5;
+        if (r->calls & 1) {                        /* every other time the state first */
+            b32_cpu_get_fxstate(b32_process_cpu(p), fx);
+            if (fx[4] != 0 || (fx[3] & 0x01)) r->bad++;
+        }
+        if (b32_process_call_sig(p, r->x->code + F_SUM_DD, B32_CDECL, "d(dd)", a, &res, NULL) != B32_EXIT_NONE) r->bad++;
+        if (res.d != 7.5) r->bad++;
+        b32_cpu_get_fxstate(b32_process_cpu(p), fx);
+        if (fx[4] != 0) r->bad++;                  /* every register empty */
+        if (fx[3] & 0x01) r->bad++;                /* and C0 as the guest left it */
+        ret->f = (float)res.d;
+    } else if (args[0].i == 9) {
+        /* one register in use: the first call's result */
+        b32_cpu_get_fxstate(b32_process_cpu(p), fx);
+        if (fx[4] == 0) r->bad++;
+        ret->f = 9.5f;
+    } else {
+        ret->f = 11.25f;                           /* nothing but the result */
+    }
+}
+
+static void t_callback_x87(void)
+{
+    ctx x;
+    park_rec r;
+    b32_val a[2], res;
+    uint32_t cb;
+    int i;
+    CHECK(setup(&x));
+    CHECK_EQ(b32_mem_write(b32_process_mem(x.p), x.code + F_PARK, park_code, sizeof park_code), B32_OK);
+    r.x = &x; r.calls = 0; r.bad = 0;
+    cb = b32_process_host_callback(x.p, B32_CDECL, "f(i)", cb_park, &r);
+    CHECK(cb != 0);
+    for (i = 0; i < 4; i++) {
+        memset(a, 0, sizeof a);
+        a[0] = I((int32_t)cb);
+        res.d = 0;
+        CHECK_EQ(b32_process_call_sig(x.p, x.code + F_PARK, B32_CDECL, "d(p)", a, &res, NULL), B32_EXIT_NONE);
+        CHECK(res.d == 7.5 + 9.5 + 11.25);
+    }
+    CHECK_EQ(r.calls, 12);
+    CHECK_EQ(r.bad, 0);
+    b32_process_destroy(x.p);
+}
+
 static void t_heap(void)
 {
     b32_process *p = b32_process_create(NULL);
@@ -361,6 +435,7 @@ static void t_format(void)
 B32T_SUITE(b32t_bridge) = {
     { "bridge.host_to_guest", t_host_to_guest },
     { "bridge.guest_to_host", t_guest_to_host },
+    { "bridge.callback_x87", t_callback_x87 },
     { "bridge.heap", t_heap },
     { "bridge.format", t_format },
     B32T_END

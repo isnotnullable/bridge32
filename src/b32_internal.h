@@ -267,6 +267,10 @@ struct b32_cpu {
          * fn (b32_bridge_direct): its arguments are dn 32-bit values on
          * the stack and its result one more or none. */
         uint8_t dn, dvoid;
+        /* park: a call bridge function that is not a leaf, called with the
+         * guest's x87 state left where it is (call_fn_fp in jit.c); whatever
+         * looks at that state from C calls b32_jit_unpark first */
+        uint8_t park;
         void (*dfn)(void *p, void *duser, const void *args, void *ret);
         void *dp, *duser;
     } *hle;

@@ -125,7 +125,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | partial | | Threads work, one at a time. `CreateThread`, `_beginthread(ex)`, `ExitThread`, events, mutexes, semaphores, critical sections, `WaitForSingleObject`/`WaitForMultipleObjects`, `Sleep`, per-thread TLS (static and `TlsAlloc`), last error and `errno`, and `DLL_THREAD_ATTACH`/`DETACH`. A host can also call one process from several of its own threads (`b32_process_thread_attach`). Each thread has its own CPU state, stack and translated code, and the threads take turns, so they never run in parallel and code that needs two cores at once gains nothing. A process that never gets a second thread runs exactly as before, at the same speed. Not yet: suspending a running thread, named objects shared by name, APCs. True parallel threads are on the [roadmap](ROADMAP.md). |
-| Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against the same 32-bit code run natively, integer code and x87 and SSE game-style frames run about 1.1x slower and Lua 1.4x, on a Linux machine with a recent Intel CPU; the interpreter, before any performance work, ran these 33x to 68x slower. On an older AMD desktop CPU (Zen+, Windows) the same DLL files give 1.15x for integer code, 1.1x and 1.3x for the frames, 1.1x for zlib and 1.5x for Lua. CI times the DLL files natively and through bridge32 on Windows (MSVC builds, AMD EPYC) in every run: 1.1x to 1.5x there. Other hosts interpret, with a software float core. The first target, at most 2x, is reached; the goal now is 1.1x. See [Performance](#performance) and [PERFORMANCE.md](PERFORMANCE.md). |
+| Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against the same 32-bit code run natively, integer code runs about 1.1x slower, x87 and SSE game-style frames 1.0x to 1.1x and Lua 1.4x, on a Linux machine with a recent Intel CPU; the interpreter, before any performance work, ran these 33x to 68x slower. On an older AMD desktop CPU (Zen+, Windows) the same DLL files give 1.15x for integer code, 1.05x and 1.2x for the frames, 1.1x for zlib and 1.5x for Lua. CI times the DLL files natively and through bridge32 on Windows (MSVC builds, AMD EPYC) in every run: 1.1x to 1.5x there. Other hosts interpret, with a software float core. The first target, at most 2x, is reached; the goal now is 1.1x. See [Performance](#performance) and [PERFORMANCE.md](PERFORMANCE.md). |
 | Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Windows x64 with MinGW-w64 GCC 16 is built and tested by hand, not in CI. Other 64-bit hosts are untested. |
 
 ## Performance
@@ -135,12 +135,12 @@ The question bridge32 has to answer is: how much slower does this 32-bit binary 
 | Machine | | Integer | Lua | Game frame, x87 | Game frame, SSE | zlib compress | zlib uncompress |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Linux, Intel Xeon | Interpreter, before any performance work | 33x | 45x | 42x | 68x | | |
-| | **Now** (#38) | **1.1x** | **1.4x** | **1.1x** | **1.1x** | | |
+| | **Now** (#42) | **1.1x** | **1.4x** | **1.0x** | **1.0x** | | |
 | Windows 11, AMD Threadripper 2990WX (Zen+) | Earliest measured there (before #21) | 3.5x | 5.3x | 2.6x | 4.1x | 3.3x | 3.5x |
-| | **Now** (#38) | **1.15x** | **1.5x** | **1.1x** | **1.3x** | **1.1x** | **1.05x** |
+| | **Now** (part of #42) | **1.15x** | **1.5x** | **1.05x** | **1.2x** | **1.1x** | **1.05x** |
 | Windows CI, AMD EPYC, MSVC-built DLLs | At #35, a single run | 1.2x | 1.5x | 1.3x | 1.3x | 1.1x | 1.1x |
 
-In absolute terms on the Linux machine: the integer benchmark takes 8.4 ms natively, took 281 ms in the interpreter and takes 9.5 ms now. The Lua script went from 1660 ms to 52 ms (37 ms natively), and a 16-entity game frame from 105 µs to 2.8 µs (2.5 µs natively).
+In absolute terms on the Linux machine: the integer benchmark takes 8.4 ms natively, took 281 ms in the interpreter and takes 9.6 ms now. The Lua script went from 1660 ms to 51 ms (37 ms natively), and a 16-entity game frame from 105 µs to 2.5 µs (2.5 µs natively).
 
 * **Integer** is CRC-32, an insertion sort and a hash over a buffer.
 * **Lua** is an unmodified Lua 5.4.7 DLL running a script of recursive calls, string work, a table sort and math.
@@ -154,14 +154,15 @@ Where the gains came from, in the order they were made:
 3. **Less glue between guest instructions.** Guest memory is mapped with host page protection, so loads and stores need no check. Guest flags are the host's flags, guest registers live in host registers, and blocks jump straight to each other: integer code at 1.2x.
 4. **Cheaper edges.** Calls to the C runtime and to host functions stay in translated code, and math functions no longer save the x87 state: the frames went from 2x to 1.2x and Lua from 2.5x to 1.6x.
 5. **Jumps, returns and loops.** Jump tables, returns and indirect jumps find their target through tables of host code addresses, and a loop is translated as one unit: Lua at 1.4x, everything else at about 1.1x.
+6. **The x87 state stays put across the embedder's functions,** as it already did across the C runtime's: the game frames, which call the host every few entities, went from 1.1x to 1.2x down to 1.0x to 1.1x.
 
-The first target was at most 2x, and every tracked figure is under it on all three machines. The owner's goal now is 1.1x on every figure. Lua is the furthest from it on both machines, and the SSE frames trail on the older AMD CPU. [PERFORMANCE.md](PERFORMANCE.md) has the history step by step with every row measured on one machine, the method, the Windows measurements in full, what was tried and dropped, and the plan.
+The first target was at most 2x, and every tracked figure is under it on all three machines. The owner's goal now is 1.1x on every figure. The game frames are there on the Linux machine, and the x87 frames on the older AMD CPU. Lua is the furthest from it on both machines, and the SSE frames trail on the older AMD CPU. [PERFORMANCE.md](PERFORMANCE.md) has the history step by step with every row measured on one machine, the method, the Windows measurements in full, what was tried and dropped, and the plan.
 
 ## What is left to do
 
 In rough order. [ROADMAP.md](ROADMAP.md) has the full list.
 
-* **Performance, to 1.1x.** In progress. Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x to 1.3x), integer code and zlib's compression (1.15x), are above the goal.
+* **Performance, to 1.1x.** In progress. Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x), integer code and zlib's compression (1.15x), are above the goal.
 * **Version 1.0** when that is done, then a cleanup pass: remove what nothing needs, make the code style consistent and write it down, and settle the API.
 * **The real consumer.** Quake 2 bring-up happens in the game's own repository; its first version works ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)), on bridge32 as of PR #17. Next there: moving to the current bridge32 and measuring the real server frame again. The library gets whatever that turns up, then a smoke suite of real mods.
 * **Guest threads in parallel.** Today they take turns, which is correct for every DLL but uses one core. Running them at once needs real `lock` semantics in the interpreter and the translator, and locking throughout the memory map, the heap and the Windows layer.
