@@ -410,6 +410,22 @@ FN(c_realloc)
 }
 FN(c_free) { USE; b32_heap_free(p, a[0].p); }
 FN(c_msize) { long long n; USE; n = b32_heap_size(p, a[0].p); r->u = n < 0 ? 0xFFFFFFFFu : (uint32_t)n; }
+/* _aligned_malloc(size, alignment): a block from the heap with the
+ * address it came from kept in the four bytes in front of the aligned one */
+FN(c_aligned_malloc)
+{
+    uint32_t align = a[1].u, raw, at;
+    USE;
+    if (!align || (align & (align - 1))) { w32_set_errno(w, 22); return; }   /* EINVAL */
+    if (align < 4) align = 4;
+    if (a[0].u > 0xF0000000u - align) { w32_set_errno(w, E_NOMEM); return; }
+    raw = b32_heap_alloc(p, a[0].u + align + 4, 0, 0);
+    if (!raw) { w32_set_errno(w, E_NOMEM); return; }
+    at = (raw + 4 + align - 1) & ~(align - 1);
+    w32_wr32(w, at - 4, raw);
+    r->u = at;
+}
+FN(c_aligned_free) { USE; if (a[0].p) b32_heap_free(p, w32_rd32(w, a[0].p - 4)); }
 FN(c_expand) { long long n; USE; n = b32_heap_size(p, a[0].p); r->u = n >= 0 && (uint64_t)n >= a[1].u ? a[0].p : 0; }
 
 /* ---- number conversions ----------------------------------------------------------------- */
@@ -983,6 +999,7 @@ static const w32_export crt[] = {
     { "wcstombs", "u(ppu)", C, c_wcstombs }, { "mbstowcs", "u(ppu)", C, c_mbstowcs },
     { "malloc", "p(u)", C, c_malloc }, { "calloc", "p(uu)", C, c_calloc }, { "realloc", "p(pu)", C, c_realloc },
     { "free", "v(p)", C, c_free }, { "_msize", "u(p)", C, c_msize }, { "_expand", "p(pu)", C, c_expand },
+    { "_aligned_malloc", "p(uu)", C, c_aligned_malloc }, { "_aligned_free", "v(p)", C, c_aligned_free },
     { "strtol", "i(ppi)", C, c_strtol }, { "strtoul", "u(ppi)", C, c_strtoul },
     { "_strtoi64", "l(ppi)", C, c_strtoi64 }, { "_strtoui64", "l(ppi)", C, c_strtoui64 },
     { "atoi", "i(p)", C, c_atoi }, { "atol", "i(p)", C, c_atoi }, { "_atoi64", "l(p)", C, c_atoi64 },

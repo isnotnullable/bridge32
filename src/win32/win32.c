@@ -438,6 +438,7 @@ void w32_file_release(w32_file *f)
     if (!f || f->std) return;
     if (--f->refs > 0) return;
     if (f->f) fclose(f->f);
+    if (f->unlink_path) { remove(f->unlink_path); free(f->unlink_path); }
     free(f);
 }
 

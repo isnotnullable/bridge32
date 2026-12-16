@@ -50,6 +50,7 @@ typedef struct w32_file {
     int   refs;
     int   std;          /* 0 for a real file; 1 stdin, 2 stdout, 3 stderr */
     int   append;
+    char *unlink_path;  /* FILE_FLAG_DELETE_ON_CLOSE: removed when the last reference goes */
 } w32_file;
 
 typedef enum { H_FREE = 0, H_FILE, H_FIND, H_HEAP, H_EVENT, H_MUTEX, H_MODULE, H_SEMAPHORE, H_THREAD } w32_htype;
