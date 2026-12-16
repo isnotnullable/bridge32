@@ -245,7 +245,7 @@ After part 6 nearly every guest instruction already had its host instruction. Th
 
 Against a 64-bit build of the same source (not the target; see the top of this file) the end state is 1.15x for integer code, 6.4x and 5.9x for the 16-entity frames, 4.4x and 2.4x for the 256-entity frames, 3.4x for Lua, 1.5x for zlib compressing and 1.3x decompressing (3.1x and 3.2x after part 6). zlib has no 32-bit native reference on this machine. A guest-to-host call went from 35 ns to 26 ns.
 
-These are figures from one Linux machine with a recent Intel CPU. The Windows measurement in the README (AMD Zen+, made after part 6) showed integer code and the SSE frame costing about twice as much there as here, and it has not been repeated with this code.
+These are figures from one Linux machine with a recent Intel CPU. The Windows measurement in the README (AMD Zen+, made after part 6) showed integer code and the SSE frame costing about twice as much there as here. Repeated at `8da48c6`, the same machine gives 1.3x for integer code, 2.3x for Lua, and 1.7x and 1.9x for the x87 and SSE frames, so that gap has closed.
 
 What changed:
 
@@ -285,7 +285,7 @@ After part 7 the inner loops were close to the guest's own instructions. What wa
 
 Against a 64-bit build of the same source the end state is 1.1x for integer code, 4.9x and 4.4x for the 16-entity frames, 2.6x for Lua, 1.4x for zlib compressing and 1.2x decompressing. A guest-to-host call went from 26 ns to 18 ns. The Lua figure moves by a few percent with where blocks happen to land in the code arena (one commit inside this part measured 77 ms and the next 70 ms without touching Lua's paths).
 
-On Windows, CI now runs `b32_bench_native32_dll` and `b32_bench` on the same MSVC-built DLL files in every run (AMD EPYC 7763). Two runs at the end of this part gave 1.1x to 1.3x for integer code, 1.3x to 1.6x for the x87 frames, 1.3x to 1.9x for the SSE frames, 1.1x to 1.2x for zlib and 1.8x to 2.0x for Lua. Lua was at 2.2x before `bts` on memory went inline. The Zen+ measurement in the README has not been repeated.
+On Windows, CI now runs `b32_bench_native32_dll` and `b32_bench` on the same MSVC-built DLL files in every run (AMD EPYC 7763). Two runs at the end of this part gave 1.1x to 1.3x for integer code, 1.3x to 1.6x for the x87 frames, 1.3x to 1.9x for the SSE frames, 1.1x to 1.2x for zlib and 1.8x to 2.0x for Lua. Lua was at 2.2x before `bts` on memory went inline. The Zen+ measurement in the README was repeated after this part (integer 1.3x, Lua 2.3x, frames 1.7x and 1.9x).
 
 What changed:
 
@@ -313,7 +313,7 @@ Where the Lua benchmark's time goes now, by part of the script, against the same
    * **Less overhead per instruction: done** (parts 5 to 7 above): lazy-flag stores, state checks, then no memory checks, guest flags and `xmm` registers in the host's, operands in place and direct jumps between blocks.
    * **The edges: done** (part 8 above): memory operands addressed directly, host calls from translated code, the x87 state kept across the C runtime, math functions without a state save.
    * **Next:** the cost of a call into the C runtime (about 18 ns), `rep stos` inline, then a last pass over integer code.
-   * **Older AMD CPUs.** Repeat the README's Zen+ measurement with this code and treat its figures as part of the target; look at whatever is slow there that is not slow on the Intel machine. Windows itself is measured in CI now.
+   * **Older AMD CPUs: measured** (README, Zen+ at `8da48c6`): integer 1.3x, frames 1.7x and 1.9x, zlib 1.2x, Lua 2.3x. Lua there is what is left above the target. Windows itself is measured in CI now.
    * **Benchmark against the same 32-bit code natively** in CI: done for the kernels on Linux (the last step of the real-world job), so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
    * An ARM64 backend comes after version 1.0 (see the roadmap). Until then ARM64 hosts interpret.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.
