@@ -218,6 +218,16 @@ typedef struct jc {
 
 typedef struct { uint32_t pc, to; } trap_ent;   /* arena offsets */
 
+/* A sparse table of host code addresses with `per` bytes for each guest
+ * page: all of it reserved, a guest page's part committed on demand with
+ * every slot leading to `miss`. */
+typedef struct {
+    uint8_t *base;
+    size_t size, per;
+    uint32_t *page;       /* guest pages with a part */
+    size_t n, cap;
+} smap;
+
 struct b32_jit {
     uint8_t *mem;
     size_t used, base_used;
@@ -244,10 +254,18 @@ struct b32_jit {
      * page with translated code (B32_PF_CODE), so that whatever changes it
      * flushes the translator and the shadow with it. A jump to a slot
      * whose pages are absent faults and asks b32_jit_run for them. */
-    uint8_t *shadow;
-    uint32_t *shpage;     /* guest pages with a shadow */
-    size_t nshpage, capshpage;
+    uint8_t *shadow;      /* sh.base */
+    smap sh;
     uint8_t *shadow_miss;
+    /* The eip map: where a ret or an indirect jump or call finds the host
+     * code for the eip it goes to. The 8-byte slot of eip e is at
+     * emap + 8*e, with the address of the block's host code, or of
+     * emap_miss, which looks in the eip tables and fills the slot. All
+     * 32 GiB are reserved; the 32 KiB of a guest page are there once a
+     * jump has asked for them (it faults, and b32_jit_run makes them). */
+    uint8_t *emap;        /* em.base */
+    smap em;
+    uint8_t *emap_miss;
     uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_fd, *call_fn_dir, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
@@ -1805,6 +1823,25 @@ static void exit_dyn(jc *j, uint32_t n)
     O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);              /* movzx ecx, r12w */
     l8 = jecxz8(j, 1);                                  /* jrcxz: poll     */
     lab_bind(j, p->back);
+    if (j->fast && j->J->emap) {
+        /* through the eip map: the jump faults when the target's page
+         * has no map yet, which the run loop then makes */
+        int at, lf = lab_new(j);
+        mov_ri64(j, RDX, (uint64_t)(uintptr_t)j->J->emap);
+        at = pos(j);
+        jmp_m(j, MX(RDX, RAX, 3, 0));
+        if (j->nsite >= MAXT) { j->toomany = 1; return; }
+        j->site[j->nsite].at = at;
+        j->site[j->nsite].lab = lf;
+        j->nsite++;
+        bind8(j, l8);
+        jmp_l(j, p->lab);
+        lab_bind(j, lf);
+        mov_mr(j, 4, CPU(OFF(jit_em_eip)), RAX);
+        mov_mi(j, 1, CPU(OFF(jit_em_want)), 1);
+        jmp_a(j, j->J->exit_eip_hf);
+        return;
+    }
     O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);              /* movzx ebp, ax   */
     lea_tab(j);
     mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));              /* ~eip of the entry */
@@ -2611,6 +2648,32 @@ static void gen_shared(jc *j, struct b32_jit *J)
         jmp_r(j, RCX);
     }
 
+    /* emap_miss: a jump through the eip map met a slot that is not filled.
+     * eax is the eip. Finds the block as dyn2 does and puts its code in
+     * the slot. Keeps the host flags. */
+    if (J->emap) {
+        int l1, l2;
+        J->emap_miss = j->p;
+        O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);                    /* movzx ebp, ax */
+        lea_tab(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        l1 = jecxz8(j, 0);
+        tab2_index(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, (int32_t)(TAB_SIZE * 12)));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                       /* jecxz: found */
+        jmp_a(j, J->exit_eip_hf);
+        mov_rm(j, 8, RCX, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 16)));
+        eb(j, 0xEB); eb(j, 0); l2 = pos(j) - 1;
+        bind8(j, l1);
+        mov_rm(j, 8, RCX, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 4)));
+        bind8(j, l2);
+        mov_ri64(j, RDX, (uint64_t)(uintptr_t)J->emap);
+        mov_mr(j, 8, MX(RDX, RAX, 3, 0), RCX);
+        jmp_r(j, RCX);
+    }
+
     /* link: eax is the next eip, rbp the rel32 of the jump that came here
      * through its stub. Keeps the host flags. */
     J->link = j->p;
@@ -3086,61 +3149,68 @@ static void code_free(void *p, size_t n)
 
 /* ---- the shadow of the jump tables ---------------------------------------- */
 
-#define SHADOW_SIZE ((size_t)1 << 33)
 
-static uint8_t *shadow_reserve(void)
+static void smap_reserve(smap *m, size_t size, size_t per)
 {
+    memset(m, 0, sizeof *m);
+    m->size = size;
+    m->per = per;
 #if defined(_WIN32)
-    return (uint8_t *)VirtualAlloc(NULL, SHADOW_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+    m->base = (uint8_t *)VirtualAlloc(NULL, size, MEM_RESERVE, PAGE_NOACCESS);
 #else
-    void *p = mmap(NULL, SHADOW_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    return p == MAP_FAILED ? NULL : (uint8_t *)p;
+    {
+        void *p = mmap(NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        m->base = p == MAP_FAILED ? NULL : (uint8_t *)p;
+    }
 #endif
 }
-static void shadow_release(uint8_t *p)
+static void smap_release(smap *m)
 {
-    if (!p) return;
+    free(m->page);
+    m->page = NULL;
+    if (!m->base) return;
 #if defined(_WIN32)
-    VirtualFree(p, 0, MEM_RELEASE);
+    VirtualFree(m->base, 0, MEM_RELEASE);
 #else
-    munmap(p, SHADOW_SIZE);
+    munmap(m->base, m->size);
 #endif
+    m->base = NULL;
 }
-/* the shadow of one guest page: every slot leads to shadow_miss */
-static int shadow_commit(struct b32_jit *J, uint32_t page)
+static int smap_commit(smap *m, uint32_t page, const uint8_t *miss)
 {
-    uint8_t *p = J->shadow + (size_t)page * 2 * B32_PAGE_SIZE;
+    uint8_t *p = m->base + (size_t)page * m->per;
     size_t i;
-    if (J->nshpage == J->capshpage) {
-        size_t cap = J->capshpage ? J->capshpage * 2 : 64;
-        uint32_t *t = (uint32_t *)realloc(J->shpage, cap * sizeof *t);
+    if (m->n == m->cap) {
+        size_t cap = m->cap ? m->cap * 2 : 64;
+        uint32_t *t = (uint32_t *)realloc(m->page, cap * sizeof *t);
         if (!t) return 0;
-        J->shpage = t;
-        J->capshpage = cap;
+        m->page = t;
+        m->cap = cap;
     }
 #if defined(_WIN32)
-    if (!VirtualAlloc(p, 2 * B32_PAGE_SIZE, MEM_COMMIT, PAGE_READWRITE)) return 0;
+    if (!VirtualAlloc(p, m->per, MEM_COMMIT, PAGE_READWRITE)) return 0;
 #else
-    if (mprotect(p, 2 * B32_PAGE_SIZE, PROT_READ | PROT_WRITE) != 0) return 0;
+    if (mprotect(p, m->per, PROT_READ | PROT_WRITE) != 0) return 0;
 #endif
-    for (i = 0; i < 2 * B32_PAGE_SIZE; i += 8) memcpy(p + i, &J->shadow_miss, 8);
-    J->shpage[J->nshpage++] = page;
+    for (i = 0; i < m->per; i += 8) memcpy(p + i, &miss, 8);
+    m->page[m->n++] = page;
     return 1;
 }
-static void shadow_clear(struct b32_jit *J)
+static void smap_clear(smap *m)
 {
     size_t i;
-    for (i = 0; i < J->nshpage; i++) {
-        uint8_t *p = J->shadow + (size_t)J->shpage[i] * 2 * B32_PAGE_SIZE;
+    for (i = 0; i < m->n; i++) {
+        uint8_t *p = m->base + (size_t)m->page[i] * m->per;
 #if defined(_WIN32)
-        VirtualFree(p, 2 * B32_PAGE_SIZE, MEM_DECOMMIT);
+        VirtualFree(p, m->per, MEM_DECOMMIT);
 #else
-        if (mmap(p, 2 * B32_PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
-            mprotect(p, 2 * B32_PAGE_SIZE, PROT_NONE);
+        if (mmap(p, m->per, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+            mprotect(p, m->per, PROT_NONE);
 #endif
     }
-    J->nshpage = 0;
+    m->n = 0;
 }
+
 /* A jump found no shadow at the guest address c->jit_sh_ea: the page gets
  * one if it may, and else the jump (whose jrcxz is at c->jit_sh_site)
  * stops trying. */
@@ -3151,7 +3221,7 @@ static void shadow_request(b32_cpu *c)
     uint32_t page = c->jit_sh_ea >> 12;
     c->jit_sh_site = NULL;
     if ((c->mem->pflags[page] & (B32_PF_MAPPED | B32_PF_R | B32_PF_W)) == (B32_PF_MAPPED | B32_PF_R) &&
-        shadow_commit(J, page)) {
+        smap_commit(&J->sh, page, J->shadow_miss)) {
         b32_mem_code_built(c->mem, page);
         return;
     }
@@ -3232,7 +3302,12 @@ int b32_jit_create(b32_cpu *c)
     {
         /* BRIDGE32_JIT_SHADOW=0: jump tables through the eip table, as other indirect jumps */
         const char *env = getenv("BRIDGE32_JIT_SHADOW");
-        J->shadow = J->fast && !(env && env[0] == '0') ? shadow_reserve() : NULL;
+        if (J->fast && !(env && env[0] == '0')) smap_reserve(&J->sh, (size_t)1 << 33, 2 * B32_PAGE_SIZE);
+        J->shadow = J->sh.base;
+        /* BRIDGE32_JIT_EIPMAP=0: rets and indirect jumps through the eip table */
+        env = getenv("BRIDGE32_JIT_EIPMAP");
+        if (J->fast && !(env && env[0] == '0')) smap_reserve(&J->em, (size_t)1 << 35, 8 * B32_PAGE_SIZE);
+        J->emap = J->em.base;
         env = getenv("BRIDGE32_JIT_UNITS");
         J->units = !(env && env[0] == '0');
     }
@@ -3262,7 +3337,8 @@ int b32_jit_create(b32_cpu *c)
     J->rf_added = RtlAddFunctionTable(&J->rf, 1, (DWORD64)(uintptr_t)J->mem) ? 1 : 0;
     if (!J->rf_added) {
         arena_remove(J->slot);
-        shadow_release(J->shadow);
+        smap_release(&J->sh);
+        smap_release(&J->em);
         code_free(J->mem, ARENA_SIZE);
         free(J->scratch);
         free(J);
@@ -3283,9 +3359,8 @@ void b32_jit_destroy(b32_cpu *c)
 #endif
     arena_remove(J->slot);
     free(J->trap);
-    shadow_clear(J);
-    shadow_release(J->shadow);
-    free(J->shpage);
+    smap_release(&J->sh);
+    smap_release(&J->em);
     code_free(J->mem, ARENA_SIZE);
     free(J->scratch);
     free(J);
@@ -3303,7 +3378,8 @@ void b32_jit_flush(b32_cpu *c)
     if (!c->jit) return;
     c->jit->used = c->jit->base_used;
     c->jit->ntrap = 0;
-    shadow_clear(c->jit);
+    smap_clear(&c->jit->sh);
+    smap_clear(&c->jit->em);
     tab_clear(c->jit);
 }
 
@@ -3315,6 +3391,15 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b)
     if (b->eip != c->sentinel) tab_put(J, b->eip, b->jit);
     r = f(c, b->jit);
     if (c->jit_sh_site) shadow_request(c);
+    if (c->jit_em_want) {
+        /* a jump found no eip map for the page of its target */
+        c->jit_em_want = 0;
+        if (!smap_commit(&J->em, c->jit_em_eip >> 12, J->emap_miss)) {
+            /* no memory for it: translate again, without the map */
+            J->emap = NULL;
+            c->flush_req = 1;
+        }
+    }
     return r;
 }
 
