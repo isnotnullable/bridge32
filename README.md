@@ -215,6 +215,8 @@ ctest --test-dir build -C Release --output-on-failure
 
 On Linux or macOS, leave out `-A x64` and `--config` / `-C`.
 
+The build pins what the compiler and CPU really do where the C standard says "undefined", so the optimizer cannot assume it never happens and delete code on that account: on GCC and Clang `-fwrapv` and `-fwrapv-pointer` (signed and pointer overflow wrap), `-fno-strict-aliasing` (pointer casts and union punning read the bytes), `-fno-delete-null-pointer-checks` and `-fno-finite-loops`, plus `-fno-strict-overflow` on GCC; on MSVC `/d2UndefIntOverflow-` (undocumented; MSVC already does no type-based alias analysis and keeps null checks). Each GCC/Clang flag is checked first and left out if the compiler lacks it. The guest test DLLs (`tests/dll`, `tests/bench/dll`, `tests/realworld`) keep their compilers' defaults: they stand in for third-party code. Measured on Linux x64 (4-core Xeon, five runs each): `b32_bench` with the JIT moved +0.9% (GCC 13) and -2.7% (Clang 18) in total, within noise; interpreter only, -1.3% (GCC) and +3.7% (Clang, mostly its x87 frames).
+
 ## Testing against real hardware
 
 `tests/insn` holds a differential test harness. `b32_refgen` is a 32-bit program that generates random single-instruction cases and runs each one on the real CPU. It sets the trap flag right in front of the instruction and records the full register, flag and memory state the trap handler sees, and for x87 and SSE cases the whole `fxsave` image as well. `b32_insntest` replays the recorded cases through the emulator and compares the results. Flags and x87 condition codes that the Intel and AMD manuals leave undefined are excluded case by case, and the transcendental x87 results are compared to about 50 bits.
