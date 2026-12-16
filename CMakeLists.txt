@@ -71,7 +71,7 @@ elseif(MSVC)
 endif()
 
 # The reference generator runs instructions natively, so it must be a
-# 32-bit x86 program. It is built in its own configure (see README).
+# 32-bit x86 program. It is built in its own configure (see TESTING.md).
 if(BRIDGE32_REFGEN_ONLY)
   add_executable(b32_refgen tests/insn/refgen.c tests/insn/spec.c)
   target_include_directories(b32_refgen PRIVATE tests/insn)

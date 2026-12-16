@@ -4,7 +4,7 @@ bridge32 contains no third-party source code. This file lists every outside piec
 
 ## Shipped in the library
 
-Nothing. The library depends only on the C standard library (including libm, for the x87 transcendentals) and the host OS (`VirtualAlloc` on Windows, `mmap` elsewhere; on Windows the JIT also registers its code with `RtlAddFunctionTable`).
+Nothing. The library depends only on the C standard library (including libm, for the x87 transcendentals) and the host OS: memory from `VirtualAlloc` on Windows and `mmap` elsewhere, threads and locks from Win32 or pthreads, and for the JIT's view of guest memory a vectored exception handler on Windows and `SIGSEGV`/`SIGBUS` handlers on Linux. On Windows the JIT also registers its code with `RtlAddFunctionTable`.
 
 ## Used to build or test (not shipped)
 
@@ -13,7 +13,7 @@ Nothing. The library depends only on the C standard library (including libm, for
 | CMake | build system | BSD-3-Clause |
 | Python 3 | the scripts in `tools/` (generated test programs and tables, and the performance history); not needed to build | PSF-2.0 |
 | NASM | assembling the unit-test guest programs into `tests/unit/progs.h` (only when they change) | BSD-2-Clause |
-| MinGW-w64 (GCC, binutils) | building the test DLLs in `tests/dll` on Linux. Only the `kernel32` import library is linked in, no runtime; the built DLLs are not committed | GCC: GPL-3.0 with the runtime library exception; binutils: GPL-3.0; mingw-w64 import libraries: ZPL-2.1 and public domain |
+| MinGW-w64 (GCC, binutils) | building the test DLLs in `tests/dll` on Linux (only the `kernel32` import library is linked in, no runtime), and the benchmark, zlib and Lua DLLs against msvcrt. The built DLLs are not committed | GCC: GPL-3.0 with the runtime library exception; binutils: GPL-3.0; mingw-w64 import libraries: ZPL-2.1 and public domain |
 | MSVC | building the test DLLs on Windows; no Microsoft runtime is linked into them | Microsoft licence |
 | zlib 1.3.1 | the real-world DLL check (`tests/realworld/zlibtest.c`). CI clones it at the `v1.3.1` tag and builds it as a 32-bit DLL and natively; none of it is committed | zlib licence |
 | Lua 5.4.7 | the real-world DLL check (`tests/realworld/luatest.c`). CI clones it at the `v5.4.7` tag and builds it as a 32-bit DLL and natively; none of it is committed | MIT |
