@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #31: README (history row, Threadripper figures at #30 and Lua by part there), PERFORMANCE part 10, ROADMAP; CHANGES |
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #31; CHANGES for the merge |
+| 189b879 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #31: README (history row, Threadripper figures at #30 and Lua by part there), PERFORMANCE part 10, ROADMAP; CHANGES |
 | 08888a7 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: math functions whose host side never uses the x87 are called with the guest's x87 state in place (leaf kind 4, `call_fn_fd`); `sqrt` computed with `sqrtsd`; unit test `win32.x87_fp_direct` |
 | cee8c79 | 2026-12-16 | isnotnullable (Fable 5.2) | Benchmark: `--lua-script FILE` on `b32_bench` and the two native-32 programs; the Lua script's parts in `tests/bench/lua_parts` |
 | 0eaf09e | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #30; CHANGES: PR #30's hashes |
