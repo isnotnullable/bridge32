@@ -30,9 +30,8 @@ endif()
 # (pointer casts and union punning just read the bytes), null checks kept
 # even after a dereference, and loops without side effects not assumed to
 # end. MSVC does no type-based alias analysis and keeps null checks
-# already; its optimizer does assume signed overflow cannot happen, which
-# /d2UndefIntOverflow- turns off (undocumented; Firefox and WebKit use it
-# for the same reason). C only: the MASM file gets none of these.
+# already; its optimizer may assume signed overflow cannot happen, and the
+# only switch against that is undocumented (see below). C only: the MASM file gets none of these.
 # The guest test DLLs (tests/dll, tests/bench/dll, tests/realworld) are
 # separate projects built with their compilers' defaults on purpose: they
 # stand in for third-party 32-bit code.
@@ -56,7 +55,19 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   endforeach()
   unset(CMAKE_REQUIRED_FLAGS)
 elseif(MSVC)
-  add_compile_options($<$<COMPILE_LANGUAGE:C>:/d2UndefIntOverflow->)
+  # MSVC's optimizer may assume signed overflow can't happen. Its only
+  # switch against that is undocumented and has changed name over the
+  # years, and current compilers reject both spellings (error C1007), so
+  # each is tried and used only if this compiler takes it.
+  include(CheckCCompilerFlag)
+  foreach(flag /d2UndefIntOverflow- /d2SSAOptimizerUndefinedIntOverflow-)
+    string(MAKE_C_IDENTIFIER "HAS${flag}" var)
+    check_c_compiler_flag(${flag} ${var})
+    if(${var})
+      add_compile_options($<$<COMPILE_LANGUAGE:C>:${flag}>)
+      break()
+    endif()
+  endforeach()
 endif()
 
 # The reference generator runs instructions natively, so it must be a
