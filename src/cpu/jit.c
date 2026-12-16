@@ -1383,19 +1383,11 @@ static int emit_insn(jc *j, const b32_insn *in)
             return 1;
         }
         if (op == 0xAE && m && in->fn == b32_h_stmxcsr) {
-            /* the host's MXCSR is the guest's while SSE state is loaded,
-             * but for flags the guest had set before, which the host's
-             * may lack (mx_load) */
+            /* the host's MXCSR is the guest's while SSE state is loaded */
             if (!ea(j, in)) return 0;
             guard(j, RDX, 4, GW);
             need_mx(j);
-            fl_clobber(j);
             { mop mm = GMEM(RDX); O(j, 4, 0x0FAE, 2, 3, -1, &mm, 0); }
-            mov_rm(j, 4, RAX, CPU(OFF(mxcsr)));
-            alu_ri(j, 4, 4, RAX, 0x3F);
-            j->notrap = 1;                                                 /* stored to just now */
-            { mop mm = GMEM(RDX); O(j, 4, 0x09, 1, RAX, -1, &mm, 0); }   /* or [mem], eax */
-            j->notrap = 0;
             return 1;
         }
         return 0;
@@ -2536,17 +2528,14 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
  * host's MXCSR back, keeping the flags guest code raised. Uses rcx. */
 static void mx_sync(jc *j)
 {
-    int skip = lab_new(j), same = lab_new(j), k;
+    int skip = lab_new(j), k;
     alu_mi(j, 1, 7, CPU(OFF(jit_mx_live)), 0);
     jcc_l(j, 4, skip);
     { mop m = CPU(OFF(jit_mx_tmp)); O(j, 4, 0x0FAE, 2, 3, -1, &m, 0); }    /* stmxcsr */
     mov_rm(j, 4, RCX, CPU(OFF(jit_mx_tmp)));
     alu_ri(j, 4, 4, RCX, 0x3F);
     { mop m = CPU(OFF(mxcsr)); O(j, 4, 0x09, 1, RCX, -1, &m, 0); }         /* or [mxcsr], ecx */
-    alu_mi(j, 1, 7, CPU(OFF(jit_mx_same)), 0);                             /* the host's all along (mx_load) */
-    jcc_l(j, 5, same);
     { mop m = CPU(OFF(jit_host_mx)); O(j, 4, 0x0FAE, 2, 2, -1, &m, 0); }   /* ldmxcsr */
-    lab_bind(j, same);
     for (k = 0; k < 8; k++) movups_st(j, XM(k), k);
 #if defined(_WIN32)
     movups_ld(j, 6, CPU(OFF(jit_host_xmm)));                               /* callee-saved there */
@@ -2882,29 +2871,13 @@ static void gen_shared(jc *j, struct b32_jit *J)
      * the guest masks every exception */
     J->mx_load = j->p;
     {
-        int out = lab_new(j), same = lab_new(j), x;
+        int out = lab_new(j), x;
         mov_rm(j, 4, RAX, CPU(OFF(mxcsr)));
         alu_ri(j, 4, 4, RAX, 0x1F80);
         alu_ri(j, 4, 7, RAX, 0x1F80);
         jcc_l(j, 5, out);
         { mop m = CPU(OFF(jit_host_mx)); O(j, 4, 0x0FAE, 2, 3, -1, &m, 0); }   /* stmxcsr */
-        /* When the host's MXCSR has the guest's control bits and no flag
-         * set that the guest's lacks, guest code can run with it as it
-         * is (jit_mx_same), which saves an ldmxcsr here and another
-         * when the host gets it back: every call of a host function from
-         * SSE code pays those otherwise. */
-        mov_mi(j, 1, CPU(OFF(jit_mx_same)), 1);
-        mov_rm(j, 4, RAX, CPU(OFF(jit_host_mx)));
-        alu_rm(j, 4, 6, RAX, CPU(OFF(mxcsr)));                     /* xor: where they differ */
-        mov_mr(j, 4, CPU(OFF(jit_mx_tmp)), RAX);
-        alu_rm(j, 4, 4, RAX, CPU(OFF(jit_host_mx)));               /* and: set in the host's */
-        alu_ri(j, 4, 4, RAX, 0x3F);
-        alu_mi(j, 4, 4, CPU(OFF(jit_mx_tmp)), 0xFFC0);
-        alu_rm(j, 4, 1, RAX, CPU(OFF(jit_mx_tmp)));                /* or */
-        jcc_l(j, 4, same);
         { mop m = CPU(OFF(mxcsr)); O(j, 4, 0x0FAE, 2, 2, -1, &m, 0); }         /* ldmxcsr */
-        mov_mi(j, 1, CPU(OFF(jit_mx_same)), 0);
-        lab_bind(j, same);
 #if defined(_WIN32)
         movups_st(j, CPU(OFF(jit_host_xmm)), 6);
         movups_st(j, CPU(OFF(jit_host_xmm) + 16), 7);
