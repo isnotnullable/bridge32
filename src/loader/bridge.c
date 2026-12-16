@@ -293,6 +293,20 @@ static void dispatch(b32_cpu *c, void *user)
     }
 }
 
+typedef char b32_val_is_8_bytes[sizeof(b32_val) == 8 || sizeof(void *) != 8 ? 1 : -1];
+
+void b32_bridge_direct(b32_process *p, int idx)
+{
+    struct b32_hle_entry *e = &p->cpu->hle[idx];
+    const bridge *b = (const bridge *)e->user;
+    if (e->fn != dispatch || !b->s.plain || sizeof(b32_val) != 8) return;
+    e->dn = b->s.nargs;
+    e->dvoid = b->s.ret == T_VOID;
+    e->dp = b->p;
+    e->duser = b->user;
+    e->dfn = (void (*)(void *, void *, const void *, void *))b->fn;
+}
+
 static bridge *new_bridge(b32_process *p, b32_callconv cc, const char *text, b32_bridge_fn fn, void *user)
 {
     bridge *b;

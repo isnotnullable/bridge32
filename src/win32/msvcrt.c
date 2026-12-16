@@ -180,11 +180,11 @@ FN(c_strncat)
 static int cmp_n(b32_win32 *w, uint32_t x, uint32_t y, uint32_t n, int icase)
 {
     uint32_t i = 0;
-    const uint8_t *base = w->p->mem->base;
+    const uint8_t *base = w->p->mem->base, *pf = w->p->mem->pflags;
     while (i < n) {
         /* the bytes up to the nearer page end of either string */
         uint32_t ax = x + i, ay = y + i, k = n - i, kx = 0x1000u - (ax & 0xFFFu), ky = 0x1000u - (ay & 0xFFFu);
-        if (!w32_rd(w, ax, 1) || !w32_rd(w, ay, 1)) return 0;
+        if (!((pf[ax >> 12] & pf[ay >> 12]) & B32_PF_R) && (!w32_rd(w, ax, 1) || !w32_rd(w, ay, 1))) return 0;
         if (k > kx) k = kx;
         if (k > ky) k = ky;
         for (; k; k--, i++) {

@@ -115,9 +115,9 @@ void b32_jit_sync(b32_cpu *c) { (void)c; }
 
 enum { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 };
 #if defined(_WIN32)
-enum { ARG1 = RCX, ARG2 = RDX };
+enum { ARG1 = RCX, ARG2 = RDX, ARG3 = R8, ARG4 = R9 };
 #else
-enum { ARG1 = RDI, ARG2 = RSI };
+enum { ARG1 = RDI, ARG2 = RSI, ARG3 = RDX, ARG4 = RCX };
 #endif
 
 /* host register of guest eax..edi */
@@ -206,7 +206,7 @@ struct b32_jit {
      * first is taken. In the arena, so that host code reaches it
      * rip-relative. */
     uint8_t *tab;
-    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *sync_c;
+    uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_dir, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
     RUNTIME_FUNCTION rf;
@@ -1526,6 +1526,30 @@ static int emit_insn(jc *j, const b32_insn *in)
         if (in->fn != T->mov_r_i[v]) return 0;
         emit_mov_imm(j, o_reg(in->reg), in->imm, v);
         return 1;
+    case 0xA4: case 0xA5: case 0xAA: case 0xAB:
+        /* movs and stos, one element: the step follows DF at run time */
+        s = op & 1 ? v : 0;
+        if (in->rep || in->asz16 || j->c->seg_base[B32_ES] || in->fn != T->strop[op < 0xAA ? 0 : 2][s]) return 0;
+        if (op < 0xAA && j->c->seg_base[in->seg]) return 0;
+        fl_clobber(j);
+        if (op < 0xAA) guard(j, G[B32_ESI], SZB(s), GR);
+        guard(j, G[B32_EDI], SZB(s), GW);
+        if (op < 0xAA) {
+            ld_mem(j, RAX, (unsigned)s, G[B32_ESI]);
+            st_mem(j, RAX, (unsigned)s, G[B32_EDI]);
+        } else {
+            st_mem(j, G[B32_EAX], (unsigned)s, G[B32_EDI]);
+        }
+        mov_rm(j, 4, RCX, CPU(OFF(eflags)));
+        alu_ri(j, 4, 4, RCX, B32_FLAG_DF);
+        shift_ri(j, 4, 5, RCX, 9 - s);                  /* twice the size when DF is set */
+        if (op < 0xAA) {
+            lea(j, 4, G[B32_ESI], M(G[B32_ESI], SZB(s)));
+            alu_rr(j, 4, 5, G[B32_ESI], RCX);
+        }
+        lea(j, 4, G[B32_EDI], M(G[B32_EDI], SZB(s)));
+        alu_rr(j, 4, 5, G[B32_EDI], RCX);
+        return 1;
     case 0xFC: case 0xFD:
         if (in->fn != (op == 0xFC ? T->cld : T->std_)) return 0;
         fl_clobber(j);
@@ -1672,17 +1696,50 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
 {
     uint32_t next = in->addr + in->len;
     const uint8_t *nb = j->c->mem->base + next;
-    int out = lab_new(j), dyn = lab_new(j);
+    int out = lab_new(j), dyn = lab_new(j), usual = lab_new(j), called = lab_new(j);
+    const struct b32_hle_entry *he = &j->c->hle[in->imm];
     int ret_n = -1;
     if (ss_flat(j) && b32_mem_host_ptr(j->c->mem, next, 3)) {
         if (nb[0] == 0xC3) ret_n = 0;
         else if (nb[0] == 0xC2) ret_n = nb[1] | nb[2] << 8;
     }
     fl_spill(j);
+    if (he->leaf == 2 && he->dfn && ss_flat(j)) {
+        /* a call bridge function with 32-bit arguments on the stack: they
+         * are copied here and call_fn_dir calls it, without the handler
+         * and the bridge's dispatch in between */
+        unsigned i, n = he->dn;
+        if (n) {
+            /* all of them in one readable page, or the usual way */
+            lea(j, 4, RAX, M(RSI, 4));
+            mov_rr(j, 4, RCX, RAX);
+            alu_ri(j, 4, 4, RCX, 0xFFF);
+            alu_ri(j, 4, 7, RCX, 0x1000 - 4 * n);
+            jcc_l(j, 7, usual);                                   /* ja */
+            shift_ri(j, 4, 5, RAX, 12);
+            alu_rm(j, 8, 0, RAX, CPU(OFF(pflags)));
+            { mop m = M(RAX, 0); O(j, 1, 0xF6, 1, 0, -1, &m, 0); eb(j, B32_PF_R); }
+            jcc_l(j, 4, usual);
+        }
+        j->notrap = 1;
+        for (i = 0; i < n; i++) {
+            mov_rm(j, 4, RAX, MX(RSI, R13, 0, (int32_t)(4 + 4 * i)));
+            mov_mr(j, 8, CPU(OFF(jit_args) + (int32_t)(8 * i)), RAX);
+        }
+        j->notrap = 0;
+        mov_mi(j, 8, CPU(OFF(jit_args) + (int32_t)(8 * n)), 0);
+        mov_mi(j, 4, CPU(OFF(eip)), next);
+        mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
+        mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
+        mov_ri(j, RCX, in->imm);
+        call_cont(j, j->J->call_fn_dir);
+        jmp_l(j, called);
+    }
+    lab_bind(j, usual);
     mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
     mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
-    call_cont(j, j->c->hle[in->imm].leaf == 2 ? j->J->call_fn_nx :
-                 j->c->hle[in->imm].leaf == 3 ? j->J->call_fn_fp : j->J->call_fn);
+    call_cont(j, he->leaf == 2 ? j->J->call_fn_nx : he->leaf == 3 ? j->J->call_fn_fp : j->J->call_fn);
+    lab_bind(j, called);
     jcc_l(j, 4, out);                                   /* a stop was asked for */
     alu_mi(j, 4, 7, CPU(OFF(exit) + (int32_t)offsetof(b32_exit_info, reason)), 0);
     jcc_l(j, 5, out);
@@ -1850,18 +1907,38 @@ static void call_handler(jc *j, int i)
 /* Record i (not the block's last) through its handler. call_fn comes back
  * with ZF set when the handler asked for a stop, which happens here, after
  * this record. */
+static int str_handler(const b32_insn *in)
+{
+    int k, z;
+    for (k = 0; k < 5; k++)
+        for (z = 0; z < 3; z++)
+            if (in->fn == T->strop[k][z]) return 1;
+    return 0;
+}
+
 static void run_handler(jc *j, int i)
 {
     stub *s;
+    int nx;
     flush_fip(j);
     fl_spill(j);
-    call_handler(j, i);
+    nx = str_handler(&j->b->insn[i]);
+    if (nx) {
+        /* a string instruction has no business with the x87: the guest's
+         * state stays in the host's, as for a leaf of kind 2 */
+        mov_ri64(j, RAX, (uint64_t)(uintptr_t)&j->b->insn[i]);
+        mov_ri64(j, RDX, (uint64_t)(uintptr_t)&j->b->insn[0]);
+        call_cont(j, j->J->call_fn_nx);
+    } else {
+        call_handler(j, i);
+    }
     s = stub_new(j, ST_BAIL);
     s->i = i;
     jcc_l(j, 4, s->lab);
     j->hf = 0;
     j->sk = -1;
-    j->x87k = j->mxk = 0;          /* call_fn took them back */
+    j->mxk = 0;                    /* call_fn took them back */
+    if (!nx) j->x87k = 0;
 }
 
 /* leaves for the run loop after record i */
@@ -2310,6 +2387,40 @@ static void gen_shared(jc *j, struct b32_jit *J)
             { mop m = CPU(OFF(jit_fret)); O(j, 4, 0xDB, 1, 5, -1, &m, 0); }       /* fld m80 */
         }
         lab_bind(j, done);
+        reload(j);
+        alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
+        jmp_r(j, RBP);
+    }
+
+    /* call_fn_dir: the same again for a call bridge function translated
+     * code calls itself (b32_bridge_direct; a leaf of kind 2). ecx is its
+     * HLE index; the caller has put the arguments in jit_args and the
+     * address after the trap in eip. The guest registers are in the
+     * b32_cpu meanwhile, which leaves r14 and r15 free. */
+    J->call_fn_dir = j->p;
+    {
+        int nores = lab_new(j);
+        spill(j);
+        mov_mr(j, 8, CPU(OFF(cur)), RAX);
+        mov_mr(j, 8, CPU(OFF(cur_first)), RDX);
+        mov_rm(j, 4, R14, CPU(OFF(hle_cur)));
+        mov_mr(j, 4, CPU(OFF(hle_cur)), RCX);
+        eb(j, 0x4C); eb(j, 0x6B); eb(j, 0xF9); eb(j, (uint8_t)sizeof(struct b32_hle_entry));   /* imul r15, rcx, size */
+        alu_rm(j, 8, 0, R15, CPU(OFF(hle)));
+        count_out(j);
+        mx_sync(j);
+        mov_mi(j, 8, CPU(OFF(jit_ret)), 0);
+        mov_rm(j, 8, ARG1, M(R15, (int32_t)offsetof(struct b32_hle_entry, dp)));
+        mov_rm(j, 8, ARG2, M(R15, (int32_t)offsetof(struct b32_hle_entry, duser)));
+        lea(j, 8, ARG3, CPU(OFF(jit_args)));
+        lea(j, 8, ARG4, CPU(OFF(jit_ret)));
+        call_m(j, M(R15, (int32_t)offsetof(struct b32_hle_entry, dfn)));
+        mov_mr(j, 4, CPU(OFF(hle_cur)), R14);
+        { mop m = M(R15, (int32_t)offsetof(struct b32_hle_entry, dvoid)); alu_mi(j, 1, 7, m, 0); }
+        jcc_l(j, 5, nores);
+        mov_rm(j, 4, RAX, CPU(OFF(jit_ret)));
+        mov_mr(j, 4, CPU(O_R(B32_EAX)), RAX);
+        lab_bind(j, nores);
         reload(j);
         alu_mi(j, 8, 7, CPU(OFF(jit_limit)), 0);
         jmp_r(j, RBP);
