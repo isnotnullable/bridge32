@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Merge main (PR #32, the build flags) into the branch; this pull request is #33 in the docs; CHANGES: PR #32's hashes |
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #33; CHANGES for the merge |
+| 6866fde | 2026-12-16 | isnotnullable (Fable 5.2) | Merge main (PR #32, the build flags) into the branch; this pull request is #33 in the docs; CHANGES: PR #32's hashes |
 | 11bc2d6 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #33: README (history row), PERFORMANCE part 11 (jump tables, and what the per-block costs in tight loops are worth), ROADMAP; CHANGES, with PR #31's hashes |
 | 7c046e3 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: `jmp [table + index*4]` and `mov reg, [table + index*4]`; `jmp reg` load the host code's address from a shadow of the guest's table (8 GiB reserved, pages made on demand for read-only guest pages, flushed with the translator); 32-bit host `idiv` after `cdq`. Tests `cpu.jump_tables`, jitdiff `idiv` with a 64-bit dividend |
 | b7b45eb | 2026-12-16 | isnotnullable (Fable 5.2) | Win32: character classification and conversion, integer and string conversions, `MultiByteToWideChar`, `WideCharToMultiByte` and other small kernel32 functions are leaves for the JIT. Test `win32.leaf_calls` |
