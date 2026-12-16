@@ -10,13 +10,21 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | The pull request's number corrected in the docs (#42); merge of main (PR #41) |
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Merge of main (PR #41) into the branch; CHANGES, with PR #41's hashes |
+| e5d761a | 2026-12-16 | isnotnullable (Fable 5.2) | The pull request's number corrected in the docs (#42) |
 | bdbde65 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #42: PERFORMANCE part 17 (the three changes, both machines, what was dropped), the history row and the Zen+ row, README, ROADMAP, the translator's header comment; CHANGES, with the hashes of PRs #39 and #40 |
 | b67302a | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a run of pushes and pops moves `esp` once (`sp_flush`); test `cpu.push_run_fault` |
 | f661e75 | 2026-12-16 | isnotnullable (Fable 5.2) | The four-copies experiment taken out again: no gain on either machine |
 | d70bef3 | 2026-12-16 | isnotnullable (Fable 5.2) | A call bridge function registered through the public API is called with the guest's x87 state left in place (`b32_hle_entry.park`, `b32_jit_unpark`); test `bridge.callback_x87` |
 | 4cf0675 | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: up to four copies of a one-block integer loop with the count carried, with switches for timing (`B32X_*`) |
 | ab00113 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: the x87's pending `fip` is carried across jumps and branches inside a unit, as part of a block copy's key |
+
+### PR #41: Docs: Quake 2's first bring-up in quake2-modern (branch `claude/project-thread-h6uknu`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| e9a583c | 2026-12-16 | isnotnullable (Opus 5.5) | Merge PR #41 into main |
+| 6277a8e | 2026-12-16 | isnotnullable (Opus 5.5) | README and ROADMAP: M6's first bring-up is done in quake2-modern (its PR #65), with the real game frame's figures and the bridge32 commit that build still fetches; CHANGES, with PR #40's hashes |
 
 ### PR #40: Docs: the README as an overview; the performance history and the tests in files of their own (branch `claude/project-thread-nyhvkm`)
 

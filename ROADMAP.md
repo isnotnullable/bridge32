@@ -17,7 +17,7 @@
 ## In progress
 
 * **Performance: from at most 2x to 1.1x.** The first target, at most 2x slower than the same 32-bit code run natively, is reached (see Done). The owner's goal now is 1.1x on every figure, and an optimization pass toward it is under way. On the Intel machine the frames are between 0.98x and 1.11x (PR #42: the x87 state left in place across an embedder's functions), integer code is at 1.13x and Lua at 1.36x. On the AMD desktop the x87 frames (1.01x to 1.04x) and zlib's decompression (1.05x) are there, and integer code (1.16x), zlib's compression (1.13x), the SSE frames (1.17x to 1.20x) and Lua (1.5x) are not. Lua's remaining distance is spread over its C function calls and the C runtime calls of string formatting and sorting; no single cause is left that has not been tried. [PERFORMANCE.md](PERFORMANCE.md) has the history step by step, what was tried and dropped, and the plan.
-* M6 and M7 happen in the consumer repository; library work for them picks up when they need something, or with M8.
+* M6 and M7 happen in the consumer repository; library work for them picks up when they need something, or with M8. M6's first bring-up is done there ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)): the bridged `gamex86.dll` matches the native game frame for frame on base1, base2 and jail1, at 2.6x to 3.1x the game code's cost with bridge32 at PR #17. quake2-modern still fetches bridge32 at that commit; moving it to the current `main` is the next step there.
 
 ## Planned
 
