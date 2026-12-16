@@ -204,6 +204,10 @@ struct b32_cpu {
      * write to translated code) sets it to 0. */
     uint64_t jit_limit;
     uint64_t jit_base;        /* the count when host code was entered     */
+    /* Guest calls and returns run as host calls and returns (see emit_call
+     * in jit.c): the host stack pointer translated code starts from, and
+     * minus the lowest it may reach. */
+    uint64_t jit_sp, jit_sp_lim;
     uint8_t *jit_mbase;       /* guest memory as host code reaches it     */
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
     uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */

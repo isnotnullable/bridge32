@@ -344,6 +344,17 @@ void b32_cpu_request_exit(b32_cpu *c, b32_exit reason)
     c->exit.hle_index = c->hle_cur;
 }
 
+/* On 64-bit Windows longjmp unwinds the stack frame by frame when the
+ * jmp_buf names the frame setjmp was called in. Translated code moves the
+ * stack pointer with the guest's calls, which no unwind data describes, so
+ * the jmp_buf names no frame: longjmp then only puts the registers back,
+ * as it does everywhere else. */
+#if defined(_WIN64)
+#define B32_JB_NO_UNWIND(jb) (((_JUMP_BUFFER *)(void *)(jb))->Frame = 0)
+#else
+#define B32_JB_NO_UNWIND(jb) ((void)0)
+#endif
+
 /* ---- run loop ------------------------------------------------------------ */
 
 b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
@@ -353,6 +364,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     const b32_insn *volatile saved_cur = c->cur;
     const b32_insn *volatile saved_first = c->cur_first;
     volatile uint64_t saved_limit = c->jit_limit;
+    volatile uint64_t saved_sp = c->jit_sp, saved_sp_lim = c->jit_sp_lim;
     b32_exit_info saved_exit = c->exit;
     volatile uint64_t start = c->stats.instructions;
     b32_block *volatile prev = NULL;
@@ -366,6 +378,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     c->cur_first = NULL;
 
     if (setjmp(jb) == 0) {
+        B32_JB_NO_UNWIND(jb);
         for (;;) {
             b32_block *b;
             uint32_t i, n;
@@ -464,6 +477,8 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     c->cur = saved_cur;
     c->cur_first = saved_first;
     c->jit_limit = c->stop_req ? 0 : saved_limit;   /* an outer run of translated code comes back to its loop */
+    c->jit_sp = saved_sp;
+    c->jit_sp_lim = saved_sp_lim;
 #if B32_HOST_X87
     if (c->host_cw_saved) {
 #if B32_HOST_X87_ASM
@@ -494,6 +509,7 @@ b32_exit b32_cpu_step(b32_cpu *c, b32_exit_info *info)
     c->jb = &jb;
     c->cur = NULL;
     if (setjmp(jb) == 0) {
+        B32_JB_NO_UNWIND(jb);
         int r = b32_decode(c, c->eip, &in);
         if (r < 0) b32_raise_page_fault(c, in.imm, 0, 1);
         c->cur = &in;
