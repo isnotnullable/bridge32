@@ -133,7 +133,9 @@ static int decode(const unsigned char *data, size_t n, int xf, rc_u64 *hash, png
     *h = png_get_image_height(png, info);
     *ch = png_get_channels(png, info);
     rb = png_get_rowbytes(png, info);
-    img = (unsigned char *)malloc(rb * *h);
+    /* zeroed: an interlaced image of sub-byte pixels leaves a row's padding
+     * bits as they were */
+    img = (unsigned char *)calloc(rb, *h);
     rows = (png_bytep *)malloc(sizeof(png_bytep) * *h);
     for (y = 0; y < *h; y++) rows[y] = img + y * rb;
     png_read_image(png, (png_bytepp)rows);

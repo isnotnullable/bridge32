@@ -467,6 +467,8 @@ size_t w32_file_write(b32_win32 *w, w32_file *f, const void *buf, size_t n)
     }
     if (f->std == 1 || !f->f) return 0;
     if (f->append) fseek(f->f, 0, SEEK_END);
+    else if (f->last == 1) fseek(f->f, 0, SEEK_CUR);
+    f->last = 2;
     return fwrite(buf, 1, n, f->f);
 }
 
@@ -474,6 +476,8 @@ size_t w32_file_read(w32_file *f, void *buf, size_t n)
 {
     size_t r;
     if (f->std || !f->f) return 0;      /* stdin is always at end of file */
+    if (f->last == 2) fseek(f->f, 0, SEEK_CUR);
+    f->last = 1;
     r = fread(buf, 1, n, f->f);
     if (r < n) clearerr(f->f);
     return r;

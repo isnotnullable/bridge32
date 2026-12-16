@@ -1039,37 +1039,6 @@ static uint32_t create_file(b32_win32 *w, const char *name, uint32_t access, uin
 FN(k_CreateFileA) { const char *s; USE; r->u = INVALID_HANDLE; s = w32_str(w, a[0].p); if (s) r->u = create_file(w, s, a[1].u, a[4].u, a[5].u); }
 FN(k_CreateFileW) { char buf[600]; USE; r->u = INVALID_HANDLE; if (w32_wstr(w, a[0].p, buf, sizeof buf)) r->u = create_file(w, buf, a[1].u, a[4].u, a[5].u); }
 
-FN(k_ReadFile)
-{
-    w32_file *f;
-    uint8_t *q;
-    size_t n;
-    USE;
-    f = file_of(w, a[0].u);
-    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
-    q = w32_wr(w, a[1].p, a[2].u);
-    if (!q) return;
-    n = w32_file_read(f, q, a[2].u);
-    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
-    r->i = 1;
-}
-
-FN(k_WriteFile)
-{
-    w32_file *f;
-    uint8_t *q;
-    size_t n;
-    USE;
-    f = file_of(w, a[0].u);
-    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
-    q = w32_rd(w, a[1].p, a[2].u);
-    if (!q) return;
-    n = w32_file_write(w, f, q, a[2].u);
-    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
-    r->i = n == a[2].u;
-    if (!r->i) w32_set_last_error(w, W32_ERROR_ACCESS_DENIED);
-}
-
 static int seek64(w32_file *f, int64_t off, uint32_t method, int64_t *out)
 {
     int whence = method == 0 ? SEEK_SET : method == 1 ? SEEK_CUR : method == 2 ? SEEK_END : -1;
@@ -1083,6 +1052,56 @@ static int seek64(w32_file *f, int64_t off, uint32_t method, int64_t *out)
 #endif
     return *out >= 0;
 }
+
+/* ReadFile and WriteFile with an OVERLAPPED on a handle opened without
+ * FILE_FLAG_OVERLAPPED: synchronous, at the offset it holds (Offset at 8,
+ * OffsetHigh at 12) */
+static int overlapped_seek(b32_win32 *w, w32_file *f, uint32_t ov)
+{
+    int64_t pos;
+    uint64_t off = (uint64_t)w32_rd32(w, ov + 8) | (uint64_t)w32_rd32(w, ov + 12) << 32;
+    if (f->std) return 1;
+    f->last = 0;
+    if (!seek64(f, (int64_t)off, 0, &pos)) { w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER); return 0; }
+    return 1;
+}
+
+FN(k_ReadFile)
+{
+    w32_file *f;
+    uint8_t *q;
+    size_t n;
+    USE;
+    f = file_of(w, a[0].u);
+    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
+    q = w32_wr(w, a[1].p, a[2].u);
+    if (!q) return;
+    if (a[3].p) w32_wr32(w, a[3].p, 0);
+    if (a[4].p && !overlapped_seek(w, f, a[4].p)) return;
+    n = w32_file_read(f, q, a[2].u);
+    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
+    /* a read at an OVERLAPPED offset past the end fails, as Windows' does */
+    if (a[4].p && !n && a[2].u) { w32_set_last_error(w, W32_ERROR_HANDLE_EOF); return; }
+    r->i = 1;
+}
+
+FN(k_WriteFile)
+{
+    w32_file *f;
+    uint8_t *q;
+    size_t n;
+    USE;
+    f = file_of(w, a[0].u);
+    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
+    q = w32_rd(w, a[1].p, a[2].u);
+    if (!q) return;
+    if (a[4].p && !overlapped_seek(w, f, a[4].p)) return;
+    n = w32_file_write(w, f, q, a[2].u);
+    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
+    r->i = n == a[2].u;
+    if (!r->i) w32_set_last_error(w, W32_ERROR_ACCESS_DENIED);
+}
+
 
 /* SetFilePointer(h, low, *high, method) */
 FN(k_SetFilePointer)

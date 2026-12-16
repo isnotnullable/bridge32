@@ -291,6 +291,15 @@ jobs:
           ./build-rc-native32/Release/b32_rc_native32.exe --save rc-native --bench `
             $o/rc_sqlite.dll $o/rc_jpeg.dll $o/rc_png.dll $o/rc_vorbis.dll $o/rc_lame.dll $o/rc_ode.dll $o/rc_box2d.dll `
             "$o/rc_freetype.dll@rc-src/DejaVuSans.ttf" $o/rc_crypto.dll
+      - name: Keep the DLLs and the native transcripts for the Linux run (and for a look at a failure)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-dlls
+          path: |
+            build-rc/out/*.dll
+            rc-native/
+            rc-src/DejaVuSans.ttf
+          retention-days: 7
       - name: Build bridge32
         shell: pwsh
         run: |
@@ -313,15 +322,6 @@ jobs:
           ./build/tests/Release/b32_rctest.exe --bench --native rc-native --root build/tests `
             $o/rc_sqlite.dll $o/rc_jpeg.dll $o/rc_png.dll $o/rc_vorbis.dll $o/rc_lame.dll $o/rc_ode.dll $o/rc_box2d.dll `
             "$o/rc_freetype.dll@rc-src/DejaVuSans.ttf" $o/rc_crypto.dll
-      - name: Keep the DLLs and the native transcripts for the Linux run
-        uses: actions/upload-artifact@v4
-        with:
-          name: rc-dlls
-          path: |
-            build-rc/out/*.dll
-            rc-native/
-            rc-src/DejaVuSans.ttf
-          retention-days: 7
 
   # The very same MSVC-built DLL files through bridge32 on Linux, against
   # the transcripts the Windows job recorded natively.
