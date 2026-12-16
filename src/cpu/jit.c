@@ -67,6 +67,7 @@
 #include "jit.h"
 #include "ops.h"
 #include "simd.h"
+#include "../host.h"
 
 #if !B32_HOST_JIT
 
@@ -2479,10 +2480,13 @@ static void gen_shared(jc *j, struct b32_jit *J)
 
 #if B32_JIT_TRAPS
 
-#define MAX_ARENAS 64
+#define MAX_ARENAS 256
 /* Every arena whose code runs with fast memory. A JIT's own entry and trap
  * table change only on the thread that runs its code, which is the thread
- * a fault in that code arrives on. */
+ * a fault in that code arrives on. Entries come and go under arenas_lock
+ * (each thread of a guest has a CPU and so a JIT of its own); the fault
+ * handler reads without it. */
+static b32_hlock arenas_lock = B32_HLOCK_INIT;
 static struct { volatile uintptr_t lo; struct b32_jit *volatile J; } arenas[MAX_ARENAS];
 static volatile int traps_installed;
 
@@ -2571,21 +2575,27 @@ static int traps_install(void)
 
 static int arena_add(struct b32_jit *J)
 {
-    int i;
-    if (!traps_install()) return -1;
-    for (i = 0; i < MAX_ARENAS; i++) {
-        if (arenas[i].lo) continue;
-        arenas[i].J = J;
-        arenas[i].lo = (uintptr_t)J->mem;
-        return i;
+    int i, got = -1;
+    b32_hlock_lock(&arenas_lock);
+    if (traps_install()) {
+        for (i = 0; i < MAX_ARENAS; i++) {
+            if (arenas[i].lo) continue;
+            arenas[i].J = J;
+            arenas[i].lo = (uintptr_t)J->mem;
+            got = i;
+            break;
+        }
     }
-    return -1;
+    b32_hlock_unlock(&arenas_lock);
+    return got;
 }
 static void arena_remove(int slot)
 {
     if (slot < 0) return;
+    b32_hlock_lock(&arenas_lock);
     arenas[slot].lo = 0;
     arenas[slot].J = NULL;
+    b32_hlock_unlock(&arenas_lock);
 }
 
 #else

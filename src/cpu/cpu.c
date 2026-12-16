@@ -189,11 +189,30 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
                         (1u << 24) | (1u << 25) | (1u << 26);
     c->hle_cur = -1;
     b32_cpu_reset(c);
+    c->sibling = c;
+    c->slice_end = ~(uint64_t)0;
     {
         const char *env = getenv("BRIDGE32_JIT");
         if (env && env[0] == '0') c->jit_off = 1;
         else b32_jit_create(c);
     }
+    return c;
+}
+
+b32_cpu *b32_cpu_create_sibling(b32_cpu *of)
+{
+    b32_cpu *c = b32_cpu_create(of->mem);
+    if (!c) return NULL;
+    c->cpuid_features = of->cpuid_features;
+    c->fp_model = of->fp_model;
+    c->soft_fp = of->soft_fp;
+    c->sentinel = of->sentinel;
+    if (of->jit_off && !c->jit_off) b32_cpu_set_jit(c, 0);
+    c->hle = of->hle;
+    c->hle_count = of->hle_count;
+    c->hle_cap = of->hle_cap;
+    c->sibling = of->sibling;
+    of->sibling = c;
     return c;
 }
 
@@ -211,7 +230,14 @@ void b32_cpu_destroy(b32_cpu *c)
     b32_jit_destroy(c);
     free(c->cache->arena);
     free(c->cache);
-    free(c->hle);
+    if (c->sibling == c) {
+        free(c->hle);
+    } else {
+        /* the others keep the table */
+        b32_cpu *o = c->sibling;
+        while (o->sibling != c) o = o->sibling;
+        o->sibling = c->sibling;
+    }
     free(c);
 }
 
@@ -229,7 +255,7 @@ void b32_cpu_reset(b32_cpu *c)
     c->seg_sel[B32_ES] = 0x23; c->seg_sel[B32_CS] = 0x1B; c->seg_sel[B32_SS] = 0x23;
     c->seg_sel[B32_DS] = 0x23; c->seg_sel[B32_FS] = 0x3B; c->seg_sel[B32_GS] = 0;
     c->sentinel = 0;
-    c->stop_req = 0;
+    c->stop_req &= ~B32_STOP_ONCE;
     b32_fpu_reset(c);
     c->mxcsr = 0x1F80;
     memset(c->xmm, 0, sizeof c->xmm);
@@ -263,7 +289,7 @@ void b32_cpu_set_sentinel(b32_cpu *c, uint32_t addr)
     c->sentinel = addr;
     c->flush_req = 1;   /* translated code may jump straight to it */
 }
-void b32_cpu_stop(b32_cpu *c) { c->stop_req = 1; c->jit_limit = 0; }
+void b32_cpu_stop(b32_cpu *c) { c->stop_req |= B32_STOP_ONCE; c->jit_limit = 0; }
 
 void b32_cpu_get_stats(const b32_cpu *c, b32_cpu_stats *out) { *out = c->stats; }
 
@@ -282,7 +308,16 @@ int b32_cpu_add_hle(b32_cpu *c, b32_hle_fn fn, void *user)
     c->hle[c->hle_count].fn = fn;
     c->hle[c->hle_count].user = user;
     c->hle[c->hle_count].leaf = 0;
-    return c->hle_count++;
+    c->hle_count++;
+    {
+        b32_cpu *o;
+        for (o = c->sibling; o != c; o = o->sibling) {
+            o->hle = c->hle;
+            o->hle_count = c->hle_count;
+            o->hle_cap = c->hle_cap;
+        }
+    }
+    return c->hle_count - 1;
 }
 
 unsigned b32_hle_thunk(uint8_t *out, int index, uint16_t pop_bytes)
@@ -335,7 +370,18 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
             b32_block *b;
             uint32_t i, n;
 
-            if (c->stop_req) { c->stop_req = 0; c->exit.reason = B32_EXIT_STOP; c->exit.eip = c->eip; break; }
+            if (B32_UNLIKELY(c->stop_req)) {
+                if ((c->stop_req & B32_STOP_SLICE) && c->stats.instructions >= c->slice_end && c->slice_fn) {
+                    c->slice_fn(c, c->slice_user);
+                    prev = NULL;
+                }
+                if (c->stop_req & (B32_STOP_ONCE | B32_STOP_DEAD)) {
+                    c->stop_req &= ~B32_STOP_ONCE;
+                    c->exit.reason = B32_EXIT_STOP;
+                    c->exit.eip = c->eip;
+                    break;
+                }
+            }
             if (c->sentinel && c->eip == c->sentinel) { c->exit.reason = B32_EXIT_SENTINEL; c->exit.eip = c->eip; break; }
             if (budget && c->stats.instructions - start >= budget) { c->exit.reason = B32_EXIT_BUDGET; c->exit.eip = c->eip; break; }
             if (B32_UNLIKELY(c->code_gen != c->mem->code_gen || c->flush_req)) { cache_flush(c); prev = NULL; }
@@ -370,7 +416,8 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
                 /* Host code runs this block and those it leads to, until
                  * it needs the loop again. */
                 const b32_insn *rest;
-                c->jit_limit = budget ? start + budget : ~(uint64_t)0;
+                /* slice_end: no limit, or the end of this thread's time slice */
+                c->jit_limit = budget ? start + budget : c->slice_end;
                 rest = b32_jit_run(c, b);
                 c->cur = NULL;
                 prev = NULL;
@@ -416,7 +463,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     c->jb = saved;
     c->cur = saved_cur;
     c->cur_first = saved_first;
-    c->jit_limit = c->stop_req ? 0 : saved_limit;
+    c->jit_limit = c->stop_req ? 0 : saved_limit;   /* an outer run of translated code comes back to its loop */
 #if B32_HOST_X87
     if (c->host_cw_saved) {
 #if B32_HOST_X87_ASM

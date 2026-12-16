@@ -359,7 +359,7 @@ uint32_t b32_process_host_callback(b32_process *p, b32_callconv cc, const char *
 b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, const char *signature,
                               const b32_val *args, b32_val *ret, b32_exit_info *info)
 {
-    b32_cpu *c = p->cpu;
+    b32_cpu *c;
     sig g;
     uint32_t saved_r[8], saved_eip, saved_flags, sp, argbase, retbuf = 0;
     b32_exit_info local;
@@ -376,6 +376,8 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
         return B32_EXIT_HOST;
     }
 
+    b32_proc_enter(p);
+    c = p->cpu;
     for (i = 0; i < 8; i++) saved_r[i] = c->r[i];
     saved_eip = c->eip;
     saved_flags = b32_cpu_get_eflags(c);
@@ -409,6 +411,7 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
             local.fault_addr = sp;
             local.write = 1;
             if (info) *info = local;
+            b32_proc_leave(p);
             return B32_EXIT_PAGE_FAULT;
         }
     }
@@ -440,7 +443,7 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
         } else if (g.ret == T_F32 || g.ret == T_F64) {
             b32_fpu_pop80(c);       /* keep the x87 stack balanced */
         }
-    } else {
+    } else if (!p->cur->exiting && !p->dying) {
         b32_proc_log(p, B32_LOG_ERROR, "call to %08x stopped: exit %d at eip %08x",
                      (unsigned)fn, (int)r, (unsigned)local.eip);
     }
@@ -449,5 +452,6 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
     for (i = 0; i < 8; i++) c->r[i] = saved_r[i];
     c->eip = saved_eip;
     b32_cpu_set_eflags(c, saved_flags);
+    b32_proc_leave(p);
     return r;
 }

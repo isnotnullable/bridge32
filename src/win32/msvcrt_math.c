@@ -243,7 +243,7 @@ static void sj_setjmp(b32_cpu *c, void *u)
     v[3] = c->r[B32_ESI];
     v[4] = sp + 4;                         /* esp after the return */
     v[5] = w32_rd32(w, sp);                /* the return address */
-    b32_mem_read(c->mem, B32_TEB_ADDR, &v[6], 4);
+    b32_mem_read(c->mem, w->p->teb, &v[6], 4);
     v[7] = 0xFFFFFFFFu;
     v[8] = 0x56433230u;                    /* "VC20" */
     {
@@ -260,7 +260,7 @@ static void sj_longjmp(b32_cpu *c, void *u)
     uint8_t *q = w32_rd(w, buf, sizeof v);
     if (!q) return;
     memcpy(v, q, sizeof v);
-    if (v[4] >= w->p->call_floor) {
+    if (v[4] >= w->p->cur->call_floor) {
         b32_proc_error(w->p, "longjmp to a setjmp made outside the current host-to-guest call");
         b32_cpu_request_exit(c, B32_EXIT_HOST);
         return;
@@ -269,7 +269,7 @@ static void sj_longjmp(b32_cpu *c, void *u)
     c->r[B32_EBX] = v[1];
     c->r[B32_EDI] = v[2];
     c->r[B32_ESI] = v[3];
-    b32_mem_write(c->mem, B32_TEB_ADDR, &v[6], 4);
+    b32_mem_write(c->mem, w->p->teb, &v[6], 4);
     /* the thunk's ret pops this return address */
     c->r[B32_ESP] = v[4] - 4;
     if (!w32_wr(w, v[4] - 4, 4)) return;

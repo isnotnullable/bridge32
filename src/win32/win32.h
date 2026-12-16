@@ -52,13 +52,19 @@ typedef struct w32_file {
     int   append;
 } w32_file;
 
-typedef enum { H_FREE = 0, H_FILE, H_FIND, H_HEAP, H_EVENT, H_MUTEX, H_MODULE } w32_htype;
+typedef enum { H_FREE = 0, H_FILE, H_FIND, H_HEAP, H_EVENT, H_MUTEX, H_MODULE, H_SEMAPHORE, H_THREAD } w32_htype;
 
 typedef struct w32_find w32_find;
 
 typedef struct {
     w32_htype type;
-    union { w32_file *file; w32_find *find; unsigned heap; } u;
+    union {
+        w32_file *file; w32_find *find; unsigned heap;
+        struct { int manual, set; } event;
+        struct { b32_thread *owner; int count; } mutex;
+        struct { int count, max; } sem;
+        b32_thread *thread;
+    } u;
 } w32_handle;
 
 /* A CRT descriptor (_open) or stream (fopen). */
@@ -94,7 +100,7 @@ typedef struct b32_win32 {
     uint32_t cmdline_a, cmdline_w, env_a, env_w, argv, argc_addr, argv_addr, environ_addr;
     uint32_t pgmptr, acmdln, wcmdln, fmode, commode, osver_addr, winver_addr, winmajor_addr, winminor_addr;
     uint32_t huge_addr, adjust_fdiv, onexit_end;
-    uint32_t strtok_next, ctime_buf, tm_buf, asctime_buf, tmpbuf;
+    uint32_t ctime_buf, tm_buf, asctime_buf, tmpbuf;
     uint32_t onexit_table[64];
     int nonexit;
 
@@ -109,7 +115,6 @@ typedef struct b32_win32 {
     uint32_t uef;               /* SetUnhandledExceptionFilter's filter      */
     uint32_t seh_dispatch_ret;  /* thunks a handler / the filter return to   */
     uint32_t seh_uef_ret;
-    int seh_abnormal;           /* a __finally runs because of an unwind     */
     uint8_t *reserved;          /* reserved-not-committed pages, 1 bit each  */
     vregion *vregions;
 } b32_win32;
@@ -138,6 +143,7 @@ void w32_fault(b32_win32 *w, uint32_t a, int write);
 
 void w32_set_last_error(b32_win32 *w, uint32_t e);
 void w32_set_errno(b32_win32 *w, int e);
+uint32_t w32_errno_addr(b32_win32 *w);
 
 /* ---- registration ------------------------------------------------------- */
 
@@ -185,6 +191,7 @@ void w32_kernel32_init(b32_win32 *w);
 void w32_msvcrt_init(b32_win32 *w);
 void w32_misc_init(b32_win32 *w);
 void w32_seh_init(b32_win32 *w);
+void w32_thread_init(b32_win32 *w);
 void w32_stdio_destroy(b32_win32 *w);
 
 #endif

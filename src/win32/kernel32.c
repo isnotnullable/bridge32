@@ -41,11 +41,11 @@ static b32_cpu *cpu_of(b32_win32 *w) { return w->p->cpu; }
 static uint32_t teb32(b32_win32 *w, uint32_t off)
 {
     uint32_t v = 0;
-    b32_mem_read(w->p->mem, B32_TEB_ADDR + off, &v, 4);
+    b32_mem_read(w->p->mem, w->p->teb + off, &v, 4);
     return v;
 }
 
-static void teb_set(b32_win32 *w, uint32_t off, uint32_t v) { b32_mem_write(w->p->mem, B32_TEB_ADDR + off, &v, 4); }
+static void teb_set(b32_win32 *w, uint32_t off, uint32_t v) { b32_mem_write(w->p->mem, w->p->teb + off, &v, 4); }
 
 /* ---- errors and the process --------------------------------------------------- */
 
@@ -53,18 +53,17 @@ FN(k_GetLastError) { USE; r->u = teb32(w, TEB_LAST_ERROR); }
 FN(k_SetLastError) { USE; w32_set_last_error(w, a[0].u); }
 FN(k_SetErrorMode) { USE; r->u = 0; }
 FN(k_GetCurrentProcess) { USE; r->u = 0xFFFFFFFFu; }
-FN(k_GetCurrentThread) { USE; r->u = 0xFFFFFFFEu; }
 FN(k_GetCurrentProcessId) { USE; r->u = teb32(w, TEB_PID); }
 FN(k_GetCurrentThreadId) { USE; r->u = teb32(w, TEB_TID); }
 
 static void end_process(b32_win32 *w, uint32_t code, const char *how)
 {
     b32_proc_error(w->p, "the guest called %s(%u)", how, (unsigned)code);
+    b32_proc_kill_all(w->p);             /* the other threads end too */
     b32_cpu_request_exit(cpu_of(w), B32_EXIT_HOST);
 }
 
 FN(k_ExitProcess) { USE; end_process(w, a[0].u, "ExitProcess"); }
-FN(k_ExitThread) { USE; end_process(w, a[0].u, "ExitThread"); }
 FN(k_TerminateProcess) { USE; end_process(w, a[1].u, "TerminateProcess"); r->i = 1; }
 FN(k_FatalAppExitA)
 {
@@ -132,7 +131,7 @@ static void system_info(b32_win32 *w, uint32_t at)
     v = 0x00010000u; memcpy(q + 8, &v, 4);
     v = 0x7FFEFFFFu; memcpy(q + 12, &v, 4);
     v = 1; memcpy(q + 16, &v, 4);        /* active processor mask */
-    v = 1; memcpy(q + 20, &v, 4);        /* one processor: guests are single-threaded */
+    v = 1; memcpy(q + 20, &v, 4);        /* one processor: guest threads take turns */
     v = 586; memcpy(q + 24, &v, 4);
     v = 0x10000u; memcpy(q + 28, &v, 4);
     q[32] = 6;                           /* family 6 */
@@ -340,7 +339,13 @@ FN(k_LoadLibraryExA)
 }
 FN(k_LoadLibraryExW) { char buf[260]; USE; if (w32_wstr(w, a[0].p, buf, sizeof buf)) r->u = load_library(w, buf); }
 FN(k_FreeLibrary) { USE; r->i = 1; }   /* modules stay loaded */
-FN(k_DisableThreadLibraryCalls) { USE; r->i = 1; }
+FN(k_DisableThreadLibraryCalls)
+{
+    b32_module *m;
+    USE;
+    for (m = p->modules; m; m = m->next) if (m->base == a[0].u) m->no_thread_calls = 1;
+    r->i = 1;
+}
 
 FN(k_GetProcAddress)
 {
@@ -628,6 +633,11 @@ FN(k_IsBadStringPtrA)
 
 /* ---- TLS and fibre-local storage (one thread: the same slots) ------------------------------ */
 
+static void wr_teb_of(b32_win32 *w, b32_thread *t, uint32_t off, uint32_t v)
+{
+    if (t->teb) b32_mem_write(w->p->mem, t->teb + off, &v, 4);
+}
+
 FN(k_TlsAlloc)
 {
     unsigned i;
@@ -636,7 +646,11 @@ FN(k_TlsAlloc)
         uint32_t *bits = i < 32 ? &w->tls_used : &w->tls_used_hi;
         if (!(*bits & (1u << (i & 31)))) {
             *bits |= 1u << (i & 31);
+            b32_thread *t;
             teb_set(w, W32_TEB_TLS + 4 * i, 0);
+            /* a new slot is empty in every thread */
+            wr_teb_of(w, &p->main_thread, W32_TEB_TLS + 4 * i, 0);
+            for (t = p->threads; t; t = t->next) wr_teb_of(w, t, W32_TEB_TLS + 4 * i, 0);
             r->u = i;
             return;
         }
@@ -666,19 +680,8 @@ FN(k_TlsSetValue)
     r->i = 1;
 }
 
-/* ---- synchronisation: guests are single-threaded ---------------------------------------------- */
+/* ---- interlocked operations (an instruction and a built-in function are atomic: see loader/thread.c) ---- */
 
-FN(k_InitializeCriticalSection)
-{
-    uint8_t *q;
-    USE;
-    q = w32_wr(w, a[0].p, 24);
-    if (!q) return;
-    memset(q, 0, 24);
-    memset(q + 4, 0xFF, 4);   /* LockCount = -1 */
-    r->i = 1;
-}
-FN(k_EnterCriticalSection) { USE; }
 FN(k_InterlockedIncrement) { uint32_t v; USE; v = w32_rd32(w, a[0].p) + 1; w32_wr32(w, a[0].p, v); r->u = v; }
 FN(k_InterlockedDecrement) { uint32_t v; USE; v = w32_rd32(w, a[0].p) - 1; w32_wr32(w, a[0].p, v); r->u = v; }
 FN(k_InterlockedExchange) { USE; r->u = w32_rd32(w, a[0].p); w32_wr32(w, a[0].p, a[1].u); }
@@ -706,9 +709,6 @@ FN(k_InterlockedPopEntrySList)
     if (r->u) w32_wr32(w, a[0].p, w32_rd32(w, r->u));
 }
 
-FN(k_CreateEventA) { USE; r->u = w32_handle_new(w, H_EVENT); }
-FN(k_CreateMutexA) { USE; r->u = w32_handle_new(w, H_MUTEX); }
-FN(k_WaitForSingleObject) { USE; r->u = 0; }    /* WAIT_OBJECT_0 */
 
 FN(k_CloseHandle)
 {
@@ -906,7 +906,6 @@ FN(k_GetTimeZoneInformation)
     memcpy(q, &bias, 4);
     r->u = 0;    /* TIME_ZONE_ID_UNKNOWN: no daylight rules */
 }
-FN(k_Sleep) { USE; }
 
 /* ---- the environment and start-up ------------------------------------------------------------------ */
 
@@ -1774,11 +1773,9 @@ static const w32_export kernel32[] = {
     { "SetLastError", "v(u)", S, k_SetLastError },
     { "SetErrorMode", "u(u)", S, k_SetErrorMode },
     { "GetCurrentProcess", "u()", S, k_GetCurrentProcess },
-    { "GetCurrentThread", "u()", S, k_GetCurrentThread },
     { "GetCurrentProcessId", "u()", S, k_GetCurrentProcessId },
     { "GetCurrentThreadId", "u()", S, k_GetCurrentThreadId },
     { "ExitProcess", "v(u)", S, k_ExitProcess },
-    { "ExitThread", "v(u)", S, k_ExitThread },
     { "TerminateProcess", "i(uu)", S, k_TerminateProcess },
     { "FatalAppExitA", "v(up)", S, k_FatalAppExitA },
     { "DebugBreak", "v()", S, k_DebugBreak },
@@ -1848,13 +1845,6 @@ static const w32_export kernel32[] = {
     { "FlsFree", "i(u)", S, k_TlsFree },
     { "FlsGetValue", "u(u)", S, k_TlsGetValue },
     { "FlsSetValue", "i(uu)", S, k_TlsSetValue },
-    { "InitializeCriticalSection", "v(p)", S, k_InitializeCriticalSection },
-    { "InitializeCriticalSectionAndSpinCount", "i(pu)", S, k_InitializeCriticalSection },
-    { "InitializeCriticalSectionEx", "i(puu)", S, k_InitializeCriticalSection },
-    { "EnterCriticalSection", "v(p)", S, k_EnterCriticalSection },
-    { "LeaveCriticalSection", "v(p)", S, k_EnterCriticalSection },
-    { "DeleteCriticalSection", "v(p)", S, k_EnterCriticalSection },
-    { "TryEnterCriticalSection", "i(p)", S, k_ReturnTrue },
     { "InterlockedIncrement", "i(p)", S, k_InterlockedIncrement },
     { "InterlockedDecrement", "i(p)", S, k_InterlockedDecrement },
     { "InterlockedExchange", "i(pi)", S, k_InterlockedExchange },
@@ -1864,13 +1854,6 @@ static const w32_export kernel32[] = {
     { "InterlockedFlushSList", "p(p)", S, k_InterlockedFlushSList },
     { "InterlockedPushEntrySList", "p(pp)", S, k_InterlockedPushEntrySList },
     { "InterlockedPopEntrySList", "p(p)", S, k_InterlockedPopEntrySList },
-    { "CreateEventA", "u(piip)", S, k_CreateEventA },
-    { "CreateEventW", "u(piip)", S, k_CreateEventA },
-    { "SetEvent", "i(u)", S, k_ReturnTrue },
-    { "ResetEvent", "i(u)", S, k_ReturnTrue },
-    { "CreateMutexA", "u(pip)", S, k_CreateMutexA },
-    { "ReleaseMutex", "i(u)", S, k_ReturnTrue },
-    { "WaitForSingleObject", "u(uu)", S, k_WaitForSingleObject },
     { "CloseHandle", "i(u)", S, k_CloseHandle },
     { "EncodePointer", "p(p)", S, k_EncodePointer },
     { "DecodePointer", "p(p)", S, k_EncodePointer },
@@ -1890,9 +1873,6 @@ static const w32_export kernel32[] = {
     { "LocalFileTimeToFileTime", "i(pp)", S, k_LocalFileTimeToFileTime },
     { "CompareFileTime", "i(pp)", S, k_CompareFileTime },
     { "GetTimeZoneInformation", "u(p)", S, k_GetTimeZoneInformation },
-    { "Sleep", "v(u)", S, k_Sleep },
-    { "SleepEx", "u(ui)", S, k_ReturnZero },
-    { "SwitchToThread", "i()", S, k_ReturnZero },
     { "GetCommandLineA", "p()", S, k_GetCommandLineA },
     { "GetCommandLineW", "p()", S, k_GetCommandLineW },
     { "GetEnvironmentStrings", "p()", S, k_GetEnvironmentStrings },
