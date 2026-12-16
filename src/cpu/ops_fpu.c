@@ -265,6 +265,67 @@ static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f8
 }
 #endif
 
+#if B32_HOST_X87
+/*
+ * The transcendentals on the host's x87 as well, while the guest masks
+ * every exception: the hardware's own results, to the last bit and with
+ * its C1, as translated code gets when it runs them inline. The software
+ * versions below compute in double precision and are close, not exact,
+ * so a DLL's results would otherwise depend on whether a block ran
+ * translated or not. Only finite, nonzero operands come here (and for
+ * sin, cos and tan only those in range); the special cases stay with the
+ * software, which matches the hardware for them.
+ */
+enum { HT_SIN, HT_COS, HT_SINCOS, HT_PTAN, HT_PATAN, HT_YL2X, HT_YL2XP1, HT_F2XM1 };
+
+static int host_trans_ok(b32_cpu *c) { return !c->soft_fp && (FPU->cw & 0x3F) == 0x3F; }
+
+static void host_trans(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f80 b, b32_f80 *r0, b32_f80 *r1)
+{
+    uint16_t cur, sw, cw = FPU->cw;
+    b32_f80 x0, x1;
+    x0.se = x1.se = 0;
+    x0.m = x1.m = 0;
+    cur = (uint16_t)b32_x87_fnstcw();
+    if (cur != cw) {
+        if (!c->host_cw_saved) { c->host_cw = cur; c->host_cw_saved = 1; }
+        b32_x87_fldcw(cw);
+    }
+    b32_x87_fnclex();
+#if B32_HOST_X87_ASM
+    b32_x87_trans(op, &a, &b, &x0, &x1, &sw);
+#else
+    switch (op) {
+    case HT_SIN: __asm__ volatile("fldt %[a]\n\tfsin\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                                  : [r] "=m"(x0), [sw] "=m"(sw) : [a] "m"(a) : "st"); break;
+    case HT_COS: __asm__ volatile("fldt %[a]\n\tfcos\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                                  : [r] "=m"(x0), [sw] "=m"(sw) : [a] "m"(a) : "st"); break;
+    case HT_F2XM1: __asm__ volatile("fldt %[a]\n\tf2xm1\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                                    : [r] "=m"(x0), [sw] "=m"(sw) : [a] "m"(a) : "st"); break;
+    case HT_SINCOS: __asm__ volatile("fldt %[a]\n\tfsincos\n\tfnstsw %[sw]\n\tfstpt %[r1]\n\tfstpt %[r0]"
+                                     : [r0] "=m"(x0), [r1] "=m"(x1), [sw] "=m"(sw) : [a] "m"(a) : "st", "st(1)"); break;
+    case HT_PTAN: __asm__ volatile("fldt %[a]\n\tfptan\n\tfnstsw %[sw]\n\tfstpt %[r1]\n\tfstpt %[r0]"
+                                   : [r0] "=m"(x0), [r1] "=m"(x1), [sw] "=m"(sw) : [a] "m"(a) : "st", "st(1)"); break;
+    case HT_PATAN: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\tfpatan\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                                    : [r] "=m"(x0), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    case HT_YL2X: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\tfyl2x\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                                   : [r] "=m"(x0), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    default: __asm__ volatile("fldt %[b]\n\tfldt %[a]\n\tfyl2xp1\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                              : [r] "=m"(x0), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
+    }
+#endif
+    e->exc |= (sw & 0x3Fu) | ((sw & 0x200u) ? (unsigned)F80_C1 : 0u);
+    *r0 = x0;
+    if (r1) *r1 = x1;
+}
+/* finite and not zero */
+static int host_trans_arg(b32_f80 x)
+{
+    int k = f80_class(x);
+    return k == F80_NORMAL || k == F80_DENORMAL;
+}
+#endif
+
 /* op: 0 add 1 mul 2 com 3 comp 4 sub 5 subr 6 div 7 divr */
 static b32_f80 arith_soft(f80_env *e, unsigned op, b32_f80 a, b32_f80 b)
 {
@@ -718,11 +779,21 @@ static void x_unary(b32_cpu *c, const b32_insn *in)
     case U_RNDINT: r = f80_round_int(&e, x); break;
     case U_SIN: case U_COS:
         if (is_nan_class(k)) { f80_nan1(&e, x, &r); break; }
+#if B32_HOST_X87
+        if (host_trans_ok(c) && host_trans_arg(x) && F80_EXP(x) < 0x3FFF + 63) {
+            host_trans(c, &e, in->op == U_SIN ? HT_SIN : HT_COS, x, x, &r, NULL);
+            FPU->sw &= (uint16_t)~SW_C2;
+            break;
+        }
+#endif
         if (!trig(&e, in->op, x, &r)) { FPU->sw |= SW_C2; return; }
         FPU->sw &= (uint16_t)~SW_C2;
         break;
     default: /* f2xm1 */
         if (f80_nan1(&e, x, &r)) break;
+#if B32_HOST_X87
+        if (host_trans_ok(c) && host_trans_arg(x)) { host_trans(c, &e, HT_F2XM1, x, x, &r, NULL); break; }
+#endif
         if (k == F80_ZERO) { r = x; break; }
         if (k == F80_INF) { r = F80_SIGN(x) ? f80_make(1, 0x3FFF, 0x8000000000000000ull) : x; break; }
         if (k == F80_DENORMAL) e.exc |= F80_DE;
@@ -775,6 +846,9 @@ static void x_push2(b32_cpu *c, const b32_insn *in)
         if (k == F80_ZERO) { r0 = x; r1 = F_ONE; }
         else if (k == F80_INF) { e.exc |= F80_IE; r0 = r1 = f80_indefinite; }
         else if (F80_EXP(x) >= 0x3FFF + 63) { FPU->sw |= SW_C2; return; }
+#if B32_HOST_X87
+        else if (host_trans_ok(c)) host_trans(c, &e, HT_PTAN, x, x, &r0, &r1);
+#endif
         else {
             if (k == F80_DENORMAL) e.exc |= F80_DE;
             e.exc |= F80_PE;
@@ -783,6 +857,16 @@ static void x_push2(b32_cpu *c, const b32_insn *in)
         }
         FPU->sw &= (uint16_t)~SW_C2;
     } else {                                 /* fsincos: st0 = sin, push cos */
+#if B32_HOST_X87
+        if (host_trans_ok(c) && host_trans_arg(x) && F80_EXP(x) < 0x3FFF + 63) {
+            host_trans(c, &e, HT_SINCOS, x, x, &r0, &r1);
+            FPU->sw &= (uint16_t)~SW_C2;
+            if (finish(c, &e, 0)) return;
+            set_st(c, 0, r0);
+            push(c, r1);
+            return;
+        }
+#endif
         if (!trig(&e, U_SIN, x, &r0)) { FPU->sw |= SW_C2; return; }
         trig(&e, U_COS, x, &r1);
         FPU->sw &= (uint16_t)~SW_C2;
@@ -935,6 +1019,15 @@ static void x_binary(b32_cpu *c, const b32_insn *in)
     }
     x = st(c, 0);
     y = st(c, 1);
+#if B32_HOST_X87
+    if (in->op <= B_PATAN && host_trans_ok(c) && host_trans_arg(x) && host_trans_arg(y)) {
+        host_trans(c, &e, in->op == B_YL2X ? HT_YL2X : in->op == B_YL2XP1 ? HT_YL2XP1 : HT_PATAN, x, y, &r, NULL);
+        if (finish(c, &e, 0)) return;
+        set_st(c, 1, r);
+        pop(c);
+        return;
+    }
+#endif
     switch (in->op) {
     case B_YL2X: r = log2_of(&e, x, 0, y); break;
     case B_YL2XP1: r = log2_of(&e, x, 1, y); break;
