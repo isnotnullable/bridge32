@@ -68,8 +68,7 @@
  *     can therefore be overrun by the instructions between two polls. A
  *     loop that ends in a compare and a jcc back tests for the poll ahead
  *     of the compare, so that the jcc itself goes to the loop's top; a
- *     stop there leaves the two instructions for the next run. Where the
- *     compare sets the flags whatever they were, the test is test and jz. A
+ *     stop there leaves the two instructions for the next run. A
  *     handler that asks for a stop (a write to translated code) gets it
  *     right after its own instruction.
  *   - Instructions that may run a nested guest call (HLE traps) or end the
@@ -150,7 +149,7 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
-enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL, ST_POLL_AHEAD, ST_POLL_OVER };
+enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL, ST_POLL_AHEAD };
 /* Code out of line. ST_SLOW (a record through its handler, then back):
  * x87 / mx say the host's x87 / MXCSR must hold the guest's again after
  * the handler; fpend is the record whose fip and fop are not yet in the
@@ -164,8 +163,6 @@ typedef struct {
     int spill, remat, respill, sk, dyn, at;
     int32_t unret;
     uint32_t target;
-    int form;             /* ST_POLL_OVER: cmp_mem's kind of record, or 0 */
-    int pchk;             /* ST_SLOW: the record's own test for the poll was passed by */
     b32_block *b;         /* the block of record i */
 } stub;
 
@@ -188,7 +185,7 @@ typedef struct jc {
     int slow[2];          /* its slow-path stubs (see slow_label_v), or -1 */
     int back;             /* where they come back to, or -1 */
     int retired;          /* the block's instructions are counted already */
-    int polled;           /* ... and the poll is tested for, ahead of the last two records (2: with test and jz, see flag_killer) */
+    int polled;           /* ... and the poll is tested for, ahead of the last two records */
     int ahead_at, ahead_lab;   /* that test's jrcxz, and where it leads */
     int32_t unret;        /* ... by this much, while the record before the last is translated */
     int nlab, nfix, nstub;
@@ -2039,7 +2036,7 @@ static void emit_term(jc *j, const b32_insn *in)
             if (lab < 0) flush_acc(j);
             /* the way on is to code this unit has already: the jcc goes
              * there, and what it jumped to can follow */
-            for (k = 0; !j->polled && k < j->nub; k++) {
+            for (k = 0; j->polled != 1 && k < j->nub; k++) {
                 unit_blk *ub = &j->ub[k];
                 if (ub->b->eip == next && ub->done && ub->x87k == j->x87k && ub->mxk == j->mxk && ub->acc == j->acc) {
                     jcc_l(j, in->op ^ 1u, ub->lab);
@@ -2212,25 +2209,6 @@ static void emit_bail(jc *j, int i)
     jmp_a(j, j->J->exit_eip);
 }
 
-static int xover(void) { static int x = -1; if (x < 0) x = getenv("B32X_OVER") ? atoi(getenv("B32X_OVER")) : 2; return x; }
-static int cmp_mem(const b32_insn *in)
-{
-    unsigned op = in->opcode;
-    if (in->two_byte || !in->mem || in->osz != 4) return 0;
-    if (op == 0x39 && in->fn == T->alu_rm_r[7][2][1]) return 1;
-    if (op == 0x3B && in->fn == T->alu_r_rm[7][2][1]) return 2;
-    if ((op == 0x81 || op == 0x83) && in->reg == 7 && in->fn == T->alu_rm_i[7][2][1]) return 3;
-    if (op == 0x85 && in->fn == T->test_rm_r[2][1]) return 4;
-    return 0;
-}
-static void cmp_mem_tail(jc *j, const b32_insn *in, int form)
-{
-    if (form == 1) alu_rr(j, 4, 7, RAX, G[in->reg]);
-    else if (form == 2) alu_rr(j, 4, 7, G[in->reg], RAX);
-    else if (form == 3) alu_ri(j, 4, 7, RAX, in->imm);
-    else test_rr(j, 4, RAX, G[in->reg]);
-}
-
 static void emit_stubs(jc *j)
 {
     int k;
@@ -2264,20 +2242,6 @@ static void emit_stubs(jc *j)
             if (s->remat || s->respill) call_cont(j, j->J->mat_dyn);
             if (s->respill) spill_seq(j);
             r12_add(j, s->unret);
-            if (s->pchk) {
-                /* the step toward the poll was taken ahead of this record
-                 * and the test for it comes after its load: here instead */
-                int l8;
-                if (!s->remat && !s->respill) call_cont(j, j->J->mat_dyn);
-                O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);          /* movzx ecx, r12w */
-                l8 = jecxz8(j, 1);
-                jmp_l(j, s->back);
-                bind8(j, l8);
-                r12_add(j, -retire_d(1, 0));
-                mov_ri(j, RAX, j->b->insn[s->i + 1].addr);
-                call_cont(j, j->J->poll);
-                r12_add(j, retire_d(1, 0));
-            }
             jmp_l(j, s->back);
             lab_bind(j, bail);
             emit_bail(j, s->i);
@@ -2336,24 +2300,6 @@ static void emit_stubs(jc *j)
             r12_add(j, retire_d(2, 0));
             jmp_l(j, s->back);
             break;
-        case ST_POLL_OVER:
-            /* the record before the jcc here, then the poll, which stops
-             * ahead of the jcc */
-            j->cur = s->i;
-            j->term = 0;
-            j->hf = 1; j->fmem = 0; j->sk = -1;
-            j->slow[0] = j->slow[1] = -1;
-            j->back = -1;
-            j->gdir = 0;
-            j->unret = 0;
-            if (s->form) cmp_mem_tail(j, &j->b->insn[s->i], s->form);
-            else emit_insn(j, &j->b->insn[s->i]);
-            r12_add(j, -retire_d(1, 0));
-            mov_ri(j, RAX, j->b->insn[s->i + 1].addr);
-            call_cont(j, j->J->poll);
-            r12_add(j, retire_d(1, 0));
-            jmp_l(j, s->back);
-            break;
         default:   /* ST_POLL */
             if (!s->dyn) mov_ri(j, RAX, s->target);
             call_cont(j, j->J->poll);
@@ -2363,24 +2309,6 @@ static void emit_stubs(jc *j)
     }
 }
 
-/* A register-only instruction that sets all six arithmetic flags whatever
- * they were (so not adc or sbb, which read CF, nor inc or dec, which keep
- * it): ahead of it the translator may use a host test of its own. */
-static int flag_killer(const b32_insn *in)
-{
-    unsigned op = in->opcode;
-    if (in->two_byte) return 0;
-    if (op < 0x40 && (op & 7) < 6) return (op >> 3) != 2 && (op >> 3) != 3 && ((op & 7) >= 4 || !in->mem);
-    if (op == 0xA8 || op == 0xA9) return 1;
-    if (in->mem) return 0;
-    if (op >= 0x80 && op <= 0x83) return in->reg != 2 && in->reg != 3;
-    if (op == 0x84 || op == 0x85) return 1;
-    if (op == 0xF6 || op == 0xF7) return in->reg < 2;
-    return 0;
-}
-
-/* cmp or test of a 32-bit memory operand with a register or a constant:
- * the load can go first, into eax, and the rest is register-only. */
 static void emit_body(jc *j, uint32_t jn)
 {
     b32_block *b = j->b;
@@ -2389,7 +2317,6 @@ static void emit_body(jc *j, uint32_t jn)
      * ahead of the jcc, so that a cmp and the jcc stay next to each other */
     int early = jn == n && b->real == n && n >= 2 && b->insn[n - 1].fn == T->jcc;
     uint32_t acc0;
-    int pchk = 0;
     j->hf = 1;
     j->fmem = 0;
     j->sk = -1;
@@ -2413,13 +2340,12 @@ static void emit_body(jc *j, uint32_t jn)
         j->back = -1;
         j->term = i == n - 1 && (b->real == n || i >= b->real);
         if (j->term) {
-            pchk = 0;
             emit_term(j, in);
         } else if (early && i == n - 2 && (term_tick(j, &b->insn[n - 1]) || !acc_ok(j))) {
             uint8_t *p0 = j->p;
             int hf = j->hf, fmem = j->fmem, sk = j->sk, fpend = j->fpend, dpend = j->dpend;
             int nlab = j->nlab, nfix = j->nfix, nstub = j->nstub, nsite = j->nsite;
-            int tick = term_tick(j, &b->insn[n - 1]), ok = 0, at = -1, lab = -1;
+            int tick = term_tick(j, &b->insn[n - 1]), ok, at = -1, lab = -1;
             acc0 = j->acc;
             /* A loop's jump back: the test for the poll goes here, ahead
              * of the compare, where a stop leaves the two records for
@@ -2427,16 +2353,9 @@ static void emit_body(jc *j, uint32_t jn)
              * when fip and fop of an x87 record would be stored here only
              * to be replaced by this record's, and not when the record
              * comes out too long for the jrcxz to reach past the jcc.
-             *
-             * When the record sets the flags anyway (flag_killer), the
-             * test is a test of r12w and a jz, which is less work for the
-             * host than movzx and jrcxz. A stop must not show the flags
-             * that left, so its stub does the record itself first, and
-             * the stop or the way back is after the record. */
+             */
             int ahead = tick && j->hf &&
                 !((fpend >= 0 || dpend) && !in->two_byte && in->opcode >= 0xD8 && in->opcode <= 0xDF);
-            int over = ahead && xover() ? flag_killer(in) ? 1 : xover() > 1 && j->fast && cmp_mem(in) ? 2 : 0 : 0;
-            pchk = 0;
             for (;;) {
                 int back = -1;
                 j->unret = retire_d(b->real, tick);
@@ -2444,37 +2363,16 @@ static void emit_body(jc *j, uint32_t jn)
                 if (ahead) {
                     stub *s;
                     flush_fip(j);
-                    s = stub_new(j, over ? ST_POLL_OVER : ST_POLL_AHEAD);
+                    s = stub_new(j, ST_POLL_AHEAD);
                     s->i = (int)i;
                     back = s->back = lab_new(j);
                     lab = s->lab;
-                    if (over == 2) {
-                        s->form = cmp_mem(in);
-                        ok = ea(j, in);
-                        if (ok) {
-                            guard(j, RDX, 4, GR);
-                            mov_rm(j, 4, RAX, GMEM(RDX));
-                            eb(j, 0x66); eb(j, 0x45); eb(j, 0x85); eb(j, 0xE4);   /* test r12w, r12w */
-                            jcc_l(j, 4, lab);
-                            cmp_mem_tail(j, in, s->form);
-                            fl_set(j);
-                            lab_bind(j, back);
-                            pchk = 1;
-                            break;
-                        }
-                    } else if (over) {
-                        eb(j, 0x66); eb(j, 0x45); eb(j, 0x85); eb(j, 0xE4);   /* test r12w, r12w */
-                        jcc_l(j, 4, lab);
-                    } else {
-                        O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);  /* movzx ecx, r12w */
-                        at = jecxz8(j, 1);
-                        lab_bind(j, back);
-                    }
+                    O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);  /* movzx ecx, r12w */
+                    at = jecxz8(j, 1);
+                    lab_bind(j, back);
                 }
-                if (over != 2) ok = emit_insn(j, in);
-                /* the stub's copy of the record must be as plain as it looks */
-                if (ok && over == 1 && j->slow[0] < 0 && j->slow[1] < 0 && j->back < 0) { lab_bind(j, back); break; }
-                if (ok && !over && (!ahead || pos(j) - (at + 1) + 11 <= 127)) break;
+                ok = emit_insn(j, in);
+                if (ok && (!ahead || pos(j) - (at + 1) + 11 <= 127)) break;
                 j->p = p0;
                 j->acc = acc0;
                 j->fpend = fpend; j->dpend = dpend;
@@ -2484,18 +2382,17 @@ static void emit_body(jc *j, uint32_t jn)
                 j->back = -1;
                 j->istart = -1;
                 j->unret = 0;
-                if (!ok && over != 2) break;
-                if (over) over = 0;
-                else ahead = 0;
+                if (!ok) break;
+                ahead = 0;
             }
             if (ok) {
                 j->retired = 1;
-                if (ahead) { j->polled = over ? 2 : 1; j->ahead_at = at; j->ahead_lab = lab; }
+                if (ahead) { j->polled = 1; j->ahead_at = at; j->ahead_lab = lab; }
             } else {
                 run_handler(j, (int)i);
             }
             j->unret = 0;
-        } else if ((pchk = 0), !emit_insn(j, in)) {
+        } else if (!emit_insn(j, in)) {
             run_handler(j, (int)i);
         }
         if (j->back >= 0) {
@@ -2508,7 +2405,6 @@ static void emit_body(jc *j, uint32_t jn)
                 s->respill = j->fmem && j->sk == (int)B32_CC_LAHF;
                 s->x87 = j->x87k;
                 s->mx = j->mxk;
-                s->pchk = pchk;
             }
             lab_bind(j, j->back);
             /* the handler may have left another kind of lazy state */
