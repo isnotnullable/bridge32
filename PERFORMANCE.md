@@ -665,4 +665,4 @@ Linux machine, `738448b` against part 15's `710ec5e` (median of seven): integer 
    * **Now: 1.1x on every figure,** the owner's goal. What is furthest from it is Lua on both machines (1.4x and 1.5x), then the SSE frames on the Zen+ desktop (1.22x to 1.27x), the larger frames on the Xeon (up to 1.20x), and integer code and zlib's compression on the Zen+ desktop (1.15x and 1.13x).
    * **Benchmark against the same 32-bit code natively** in CI: done, for the kernels on Linux and for the DLL files themselves on Windows.
    * An ARM64 backend comes after version 1.0 (see the roadmap). Until then ARM64 hosts interpret.
-3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.
+3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8. A first measurement exists: quake2-modern's `gamebench`, a scripted player on base1, base2 and jail1, gave 2.6x to 3.1x the native game code's cost with bridge32 at PR #17 ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)); it needs repeating on the current `main`.
