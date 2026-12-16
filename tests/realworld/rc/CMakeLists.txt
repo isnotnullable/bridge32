@@ -159,7 +159,12 @@ if(RC_BOX2D)
   rc_lib(box2d_lib box2d box2d)
   rc_external(box2d ${RC_BOX2D} ${box2d_lib} -DBOX2D_SAMPLES=OFF -DBOX2D_UNIT_TESTS=OFF -DBOX2D_BENCHMARKS=OFF
     -DBOX2D_DOCS=OFF -DBOX2D_VALIDATE=OFF -DBOX2D_PROFILE=OFF)
-  rc_dll(box2d box2d.c)
+  if(MSVC)
+    # 32-bit MSVC lacks two 64-bit intrinsics Box2D uses
+    rc_dll(box2d box2d.c box2d_msvc32.c)
+  else()
+    rc_dll(box2d box2d.c)
+  endif()
   add_dependencies(rc_box2d ext_box2d)
   set_target_properties(rc_box2d PROPERTIES C_STANDARD 17)
   target_include_directories(rc_box2d PRIVATE ${CMAKE_BINARY_DIR}/ext/box2d/include)
