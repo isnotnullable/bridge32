@@ -208,6 +208,7 @@ struct b32_cpu {
     struct b32_jit *jit;      /* NULL when the JIT is off                 */
     uint32_t jit_host_mx;     /* the host's MXCSR while the guest's is loaded */
     uint32_t jit_mx_tmp;
+    uint8_t jit_mx_same;      /* ... which was the host's own already (mx_load) */
     uint8_t jit_mx_live;      /* host code runs with the guest's MXCSR and
                                * xmm registers on the host                */
     uint8_t jit_host_xmm[32]; /* the host's xmm6 and xmm7 meanwhile (Windows) */
