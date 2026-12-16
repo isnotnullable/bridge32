@@ -6,11 +6,21 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #35: JIT: loops (the poll ahead of the compare, blocks translated together); fast x87 pointers by default (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #35: README (history row, the Zen+ desktop at `ef569ea`, the two switches), PERFORMANCE part 13, ROADMAP; CHANGES, with PR #34's hashes |
+| b878632 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: the two experimental forms of the shadow jump (`BRIDGE32_JIT_SHADOW=2` and `3`) removed again; units described in the header comment |
+| 68b76d2 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a block is translated together with blocks it leads to (a unit): direct jumps inside it, the x87 and MXCSR state known across its blocks, code that counts on no state shared with every other way into its block; `BRIDGE32_JIT_UNITS=0` for block by block, which the instruction tests use. `fop` and `fdp` recorded only while an x87 exception is unmasked by default; `BRIDGE32_X87_POINTERS=exact` for every instruction. Test `cpu.units` |
+| ef569ea | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a block that ends in a `jcc` back to a loop's top tests for the poll ahead of the instruction before the `jcc`, and the `jcc` goes to the top itself. Test `cpu.loop_slices` (four kinds of loop in slices of 1 to 40 instructions against single steps) |
+
 ### PR #34: Switches for the x87 pointers and the jump table shadow; math on MinGW hosts (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_JIT_SHADOW=0`; on a MinGW x86-64 host the math functions call the Windows C runtime's (each tried once with the x87 register stack full before it is called with no x87 state saved), with `tests/harness/crt_math.h` for the reference side of the tests; `pop` in two host instructions; README (Threadripper figures at #33), PERFORMANCE part 12, ROADMAP; CHANGES, with PR #33's hashes |
+| 99e987b | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #34 into main |
+| 3d90353 | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_JIT_SHADOW=0`; on a MinGW x86-64 host the math functions call the Windows C runtime's (each tried once with the x87 register stack full before it is called with no x87 state saved), with `tests/harness/crt_math.h` for the reference side of the tests; `pop` in two host instructions; README (Threadripper figures at #33), PERFORMANCE part 12, ROADMAP; CHANGES, with PR #33's hashes |
 | 42451d5 | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_X87_POINTERS=fault`: `fop` and `fdp` recorded only while an x87 exception is unmasked, as current CPUs do; off by default. Test `fpu.pointers` |
 
 ### PR #33: JIT: jump tables through a shadow of host code addresses; more leaves (branch `claude/project-thread-h9xkl4`)

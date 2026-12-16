@@ -400,6 +400,35 @@ Each is a few percent and each is there for a reason (exact instruction counts a
 
 **`pop`** is two host instructions instead of three (the load goes straight to the guest register). No measurable change.
 
+## Step 2, part 13: loops (December 2026)
+
+The 256-entity x87 frame spends its time in a loop over pairs of entities: three blocks, 25 guest instructions, and 48 host instructions where the same code run natively has 27. The 21 extra ones were two tests for the x87 state (8), stores of `fip`, `fop` and `fdp` (6), three counts (3), the poll (2) and three jumps between blocks. The arithmetic itself is the guest's, instruction for instruction, so on a CPU that retires three or four instructions a cycle the ratio of the instruction counts is close to the ratio of the times: 1.5x. This part removes most of the extra ones.
+
+**The poll ahead of the compare.** A block that ended in a `jcc` back to a loop's top tested for the poll after the `jcc`, because a stop there has a simple meaning (the jump is done). That made every trip around a loop a `jcc` not taken, the test, and a `jmp`. The test now comes ahead of the compare (it does not touch the flags), where a stop means that the last two instructions of the block have not run: the stub that handles it takes them off the count and gives the compare's address as the place to go on. The `jcc` then goes to the loop's top itself. Measured on the Linux machine (interleaved runs in one session): integer 9.6 ms to 9.3 ms, Lua 59.5 ms to 54.5 ms, the 256-entity frames 259 µs to 232 µs (x87) and 141 µs to 131 µs (SSE). On the Zen+ desktop (`ef569ea` against `99e987b`): integer 1.26x to 1.18x, zlib 1.23x and 1.15x to 1.16x and 1.11x, the SSE frames 1.46x and 1.50x to 1.38x and 1.39x (64 and 256 entities), Lua 1.92x to 1.87x; the x87 frames did not move there.
+
+**Units.** A block was translated on its own, and what it knew about the x87 and MXCSR state (whether the host's registers hold the guest's) ended with it, so each block that used the x87 tested for it again. A block is now translated together with blocks it leads to: the way on from a `jcc` follows directly, a `jmp`'s target comes next, and the block a `jcc` jumps to follows later in the same run of host code, breadth first, up to 24 blocks or 1 KiB of host code. Inside such a unit jumps go straight to their targets with no stub to resolve, and the state is known, so a block reached with the x87 state loaded has no test. A loop that is first entered without that knowledge gets its blocks twice: the jump back from the end, where the state is known, goes to a second copy of the loop's top that counts on it, and from then on the loop runs in the second copy with no test at all. Host code that counts on no state is the host code of its block for every other way in, so integer code exists once, as before; without that rule the Lua benchmark's code grew from 1.4 MB to 6.6 MB and nothing was gained. When the way on from a `jcc` is to code the unit already has, the `jcc` is turned around so that it goes there and its own target follows. Measured the same way: x87 frames 8 to 10% faster, SSE frames 5 to 8%, Lua about 3%, integer and zlib unchanged.
+
+Translated code used to come back to the run loop the first time it took each jump, to have it resolved. Inside a unit it does not, so a run with a budget of 1 no longer stops after the first block: the instruction tests, which run one instruction per block that way, set `BRIDGE32_JIT_UNITS=0`. The documented rule (a budget is checked at backward and indirect jumps) has not changed.
+
+**Calls and returns inside a unit** were tried and are not in: a `call` went on into the function, and the `ret` compared the address it found with the call's and went on after the call. Every call site then has its own copy of what it calls; the Lua benchmark's code grew to 4.8 MB and its time did not improve.
+
+**`fop` and `fdp` as current CPUs record them** is now the default, by the owner's decision on the question part 12 left open (`BRIDGE32_X87_POINTERS=exact` for the other). On the Zen+ desktop the switch was worth 2.8%, 3.7% and 6.3% on the x87 frames of 16, 64 and 256 entities.
+
+Together, on the Linux machine (`b878632` against `7c046e3`, `tools/perf_history.py`, median of seven):
+
+| | Before | After |
+|---|---:|---:|
+| Integer | 1.17x (9.88 ms) | 1.16x (9.83 ms) |
+| Lua | 1.60x (60.2 ms) | 1.50x (56.3 ms) |
+| x87 frame, 16 / 64 / 256 entities | 1.17x / 1.37x / 1.50x | 1.09x / 1.15x / 1.21x |
+| SSE frame, 16 / 64 / 256 entities | 1.22x / 1.36x / 1.39x | 1.16x / 1.20x / 1.25x |
+
+The pair loop is now 31 host instructions for the 27 of the native code: one count per block and the poll are what is left.
+
+**The Lua integer loop on Zen+** (part 12's open question): with the shadow off it runs in 78 ms there (1.31x), with it in 102 ms, and a variant that loads the shadow's slot into a register and jumps through the register is as slow as the jump through memory. So it is not the form of the jump. What differs otherwise is what runs ahead of it (the route through the eip table has a taken `jecxz` there); a variant with such a jump was built for timing, and its result decides whether the shadow stays on for that CPU. Function calls are faster with the shadow there (27.5 ms against 31.3 ms), and the whole Lua script is the same either way.
+
+**What is left.** In the Lua profile about 10% of the host instructions in translated code are the per-block counts, 6% the poll at returns and indirect jumps, and every return goes through the eip table (9 host instructions and an indirect jump, once per 50 guest instructions). Candidates: counts added up along the paths inside a unit, and a table for returns that is indexed with the address itself.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
