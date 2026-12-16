@@ -10,7 +10,7 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Opus 5.5) | CMake: `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` (GCC), `-fno-strict-aliasing`, `-fno-delete-null-pointer-checks`, `-fno-finite-loops` on GCC/Clang, `/d2UndefIntOverflow-` on MSVC, C only; README (Building), ROADMAP |
+| (this) | 2026-12-16 | isnotnullable (Opus 5.5) | CMake: `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` (GCC), `-fno-strict-aliasing`, `-fno-delete-null-pointer-checks`, `-fno-finite-loops` on GCC/Clang, MSVC's undocumented signed-overflow switch tried and used only if accepted, C only; README (Building), ROADMAP |
 
 ### PR #31: JIT: math functions with no x87 state saved; Lua parts in the benchmark (branch `claude/project-thread-h9xkl4`)
 
