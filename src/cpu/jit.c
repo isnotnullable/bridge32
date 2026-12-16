@@ -45,8 +45,10 @@
  *     jrcxz.
  *   - A block leaves by jumping to the next block's host code: a jmp or
  *     jcc straight to it, once a stub has looked the target up and aimed
- *     the jump (the stub runs once), or through a direct-mapped eip table
- *     for returns and indirect jumps.
+ *     the jump (the stub runs once). Returns and indirect jumps go through
+ *     the eip map, a sparse table with a slot for every eip (jmp
+ *     [emap + eip*8]), which is filled from the direct-mapped eip tables
+ *     the run loop keeps; where there is no map, they look in those.
  *   - A block is translated together with blocks it leads to, as one
  *     unit: the way on from a jcc follows it directly, a jmp's target
  *     comes next, and what a jcc jumps to follows later in the same run
@@ -56,8 +58,9 @@
  *     unit twice for it, once for each state. Code that counts on no such
  *     state is its block's host code for every other way in as well.
  *   - r12 counts: its upper 48 bits the instructions retired since host
- *     code was entered (added, with lea, where a block leaves; written to
- *     stats.instructions whenever C code may look), its low 16 bits the
+ *     code was entered (added, with lea, where a block leaves, or where a
+ *     chain of blocks inside a unit does; written to stats.instructions
+ *     whenever C code may look), its low 16 bits the
  *     steps left to the next poll. Backward jumps and jumps through the
  *     table take a step, so every loop does; at 0 the poll routine stops
  *     host code when the budget is used up or a stop was asked for
@@ -65,7 +68,8 @@
  *     can therefore be overrun by the instructions between two polls. A
  *     loop that ends in a compare and a jcc back tests for the poll ahead
  *     of the compare, so that the jcc itself goes to the loop's top; a
- *     stop there leaves the two instructions for the next run. A
+ *     stop there leaves the two instructions for the next run. Where the
+ *     compare sets the flags whatever they were, the test is dec and jz. A
  *     handler that asks for a stop (a write to translated code) gets it
  *     right after its own instruction.
  *   - Instructions that may run a nested guest call (HLE traps) or end the
