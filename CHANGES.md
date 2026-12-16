@@ -6,11 +6,21 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #30: JIT: direct calls into the C runtime, x87 state kept across heap calls and string instructions (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #30: README (history row, Lua by part, the fixes of #28 confirmed on the Threadripper), PERFORMANCE part 9 and the call/return experiment's result on Zen+, ROADMAP; CHANGES |
+| bda1519 | 2026-12-16 01:13 | isnotnullable (Fable 5.2) | JIT: built-in leaves with plain 32-bit stack arguments are called by translated code itself (`call_fn_dir`); the heap functions and `FlsGetValue`/`FlsSetValue` are leaves; string instructions keep the guest's x87 state in the host's, single `movs` and `stos` inline; `strcmp` tests the page flags itself; unit test `win32.direct_call`, jitdiff covers the string instructions |
+
+PR #29 (the call/return pairing experiment behind `BRIDGE32_PAIR=1`) was closed without merging after it was timed on the Zen+ desktop; see PERFORMANCE.md, part 8.
+
 ### PR #28: Zen+ figures at 8da48c6; fixes for the two checks that failed there (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Update CHANGES |
+| f0f2d60 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #28 into main |
+| 0b24871 | 2026-12-16 | isnotnullable (Fable 5.2) | Update CHANGES |
 | e3e1b14 | 2026-12-16 00:37 | isnotnullable (Fable 5.2) | README: the Windows desktop figures (Threadripper 2990WX) measured again at `8da48c6`, and the two checks that failed there with their causes; ROADMAP and PERFORMANCE follow |
 | c8aeacb | 2026-12-16 00:37 | isnotnullable (Fable 5.2) | Interpreter: the host's x87 control word is loaded again before the math library is called (`fyl2x` and the other transcendentals on MinGW hosts); jitdiff: the whole two-page area is put back and compared between runs (program 154199) |
 
