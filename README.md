@@ -137,7 +137,7 @@ The question bridge32 has to answer is: how much slower does this 32-bit binary 
 | Linux, Intel Xeon | Interpreter, before any performance work | 33x | 45x | 42x | 68x | | |
 | | **Now** (#42) | **1.1x** | **1.4x** | **1.0x** | **1.0x** | | |
 | Windows 11, AMD Threadripper 2990WX (Zen+) | Earliest measured there (before #21) | 3.5x | 5.3x | 2.6x | 4.1x | 3.3x | 3.5x |
-| | **Now** (part of #42) | **1.15x** | **1.5x** | **1.05x** | **1.2x** | **1.1x** | **1.05x** |
+| | **Now** (#42) | **1.15x** | **1.5x** | **1.05x** | **1.2x** | **1.1x** | **1.05x** |
 | Windows CI, AMD EPYC, MSVC-built DLLs | At #35, a single run | 1.2x | 1.5x | 1.3x | 1.3x | 1.1x | 1.1x |
 
 In absolute terms on the Linux machine: the integer benchmark takes 8.4 ms natively, took 281 ms in the interpreter and takes 9.6 ms now. The Lua script went from 1660 ms to 51 ms (37 ms natively), and a 16-entity game frame from 105 µs to 2.5 µs (2.5 µs natively).
