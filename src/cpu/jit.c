@@ -45,8 +45,10 @@
  *     jrcxz.
  *   - A block leaves by jumping to the next block's host code: a jmp or
  *     jcc straight to it, once a stub has looked the target up and aimed
- *     the jump (the stub runs once), or through a direct-mapped eip table
- *     for returns and indirect jumps.
+ *     the jump (the stub runs once). Returns and indirect jumps go through
+ *     the eip map, a sparse table with a slot for every eip (jmp
+ *     [emap + eip*8]), which is filled from the direct-mapped eip tables
+ *     the run loop keeps; where there is no map, they look in those.
  *   - A block is translated together with blocks it leads to, as one
  *     unit: the way on from a jcc follows it directly, a jmp's target
  *     comes next, and what a jcc jumps to follows later in the same run
@@ -56,8 +58,9 @@
  *     unit twice for it, once for each state. Code that counts on no such
  *     state is its block's host code for every other way in as well.
  *   - r12 counts: its upper 48 bits the instructions retired since host
- *     code was entered (added, with lea, where a block leaves; written to
- *     stats.instructions whenever C code may look), its low 16 bits the
+ *     code was entered (added, with lea, where a block leaves, or where a
+ *     chain of blocks inside a unit does; written to stats.instructions
+ *     whenever C code may look), its low 16 bits the
  *     steps left to the next poll. Backward jumps and jumps through the
  *     table take a step, so every loop does; at 0 the poll routine stops
  *     host code when the budget is used up or a stop was asked for
@@ -65,7 +68,8 @@
  *     can therefore be overrun by the instructions between two polls. A
  *     loop that ends in a compare and a jcc back tests for the poll ahead
  *     of the compare, so that the jcc itself goes to the loop's top; a
- *     stop there leaves the two instructions for the next run. A
+ *     stop there leaves the two instructions for the next run. Where the
+ *     compare sets the flags whatever they were, the test is dec and jz. A
  *     handler that asks for a stop (a write to translated code) gets it
  *     right after its own instruction.
  *   - Instructions that may run a nested guest call (HLE traps) or end the
@@ -146,7 +150,7 @@ typedef const b32_insn *(*enter_fn)(b32_cpu *c, void *code);
 
 typedef struct { int base, index, scale; int32_t disp; } mop;
 
-enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL, ST_POLL_AHEAD };
+enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL, ST_POLL_AHEAD, ST_POLL_OVER };
 /* Code out of line. ST_SLOW (a record through its handler, then back):
  * x87 / mx say the host's x87 / MXCSR must hold the guest's again after
  * the handler; fpend is the record whose fip and fop are not yet in the
@@ -164,8 +168,9 @@ typedef struct {
 } stub;
 
 /* A block as part of a unit: its host code is at label lab, and counts on
- * the x87 / MXCSR state x87k / mxk says. */
-typedef struct { b32_block *b; int lab, x87k, mxk, done; } unit_blk;
+ * the x87 / MXCSR state x87k / mxk says, and on r12 being acc instructions
+ * behind (see jc.acc). */
+typedef struct { b32_block *b; int lab, x87k, mxk, done; uint32_t acc; } unit_blk;
 
 typedef struct jc {
     b32_cpu *c;
@@ -181,7 +186,7 @@ typedef struct jc {
     int slow[2];          /* its slow-path stubs (see slow_label_v), or -1 */
     int back;             /* where they come back to, or -1 */
     int retired;          /* the block's instructions are counted already */
-    int polled;           /* ... and the poll is tested for, ahead of the last two records */
+    int polled;           /* ... and the poll is tested for, ahead of the last two records (2: with dec, see flag_killer) */
     int ahead_at, ahead_lab;   /* that test's jrcxz, and where it leads */
     int32_t unret;        /* ... by this much, while the record before the last is translated */
     int nlab, nfix, nstub;
@@ -210,6 +215,12 @@ typedef struct jc {
      * block; nextu: the block to go on with, right where the last ended,
      * or -1. */
     int ext, nub, nextu;
+    /* Instructions of earlier blocks of the unit that r12 has not counted
+     * yet. Where the x87 or MXCSR state is known, a block that goes on
+     * inside the unit leaves its count to the next one, so a chain of
+     * blocks counts once; code that counts on no state has acc 0, as
+     * every way into it expects. */
+    uint32_t acc;
     unit_blk ub[MAXU];
     int lab[MAXL];
     struct { int at, lab; } fix[MAXF];
@@ -217,6 +228,15 @@ typedef struct jc {
 } jc;
 
 typedef struct { uint32_t pc, to; } trap_ent;   /* arena offsets */
+
+/* A sparse table of host code addresses in parts of `per` bytes: all of it
+ * reserved, a part committed on demand with every slot leading to `miss`. */
+typedef struct {
+    uint8_t *base;
+    size_t size, per;
+    uint32_t *page;       /* the parts that are there */
+    size_t n, cap;
+} smap;
 
 struct b32_jit {
     uint8_t *mem;
@@ -244,10 +264,19 @@ struct b32_jit {
      * page with translated code (B32_PF_CODE), so that whatever changes it
      * flushes the translator and the shadow with it. A jump to a slot
      * whose pages are absent faults and asks b32_jit_run for them. */
-    uint8_t *shadow;
-    uint32_t *shpage;     /* guest pages with a shadow */
-    size_t nshpage, capshpage;
+    uint8_t *shadow;      /* sh.base */
+    smap sh;
     uint8_t *shadow_miss;
+    /* The eip map: where a ret or an indirect jump or call finds the host
+     * code for the eip it goes to. The 8-byte slot of eip e is at
+     * emap + 8*e, with the address of the block's host code, or of
+     * emap_miss, which looks in the eip tables and fills the slot. All
+     * 32 GiB are reserved; a host page of it, the slots of 512 eips, is
+     * there once a jump has asked for it (the jump faults, and
+     * b32_jit_run makes the page). */
+    uint8_t *emap;        /* em.base */
+    smap em;
+    uint8_t *emap_miss;
     uint8_t *enter, *exit, *exit_eip, *exit_eip_hf, *link, *dyn2, *poll, *call_fn, *mat_dyn, *mx_load, *x87_load, *hle_go, *call_fn_nx, *call_fn_fp, *call_fn_fd, *call_fn_dir, *sync_c;
     jc *scratch;
 #if defined(_WIN32)
@@ -479,6 +508,11 @@ static void r12_add(jc *j, int32_t d)
  * poll as well (see exit_path and exit_dyn, which then test for it). */
 static int32_t retire_d(uint32_t n, int tick) { return (int32_t)(n << 16) - (tick ? 1 : 0); }
 static void retire(jc *j, uint32_t n, int tick) { r12_add(j, retire_d(n, tick)); }
+/* what earlier blocks of the unit left uncounted, for the caller to count */
+static uint32_t take_acc(jc *j) { uint32_t a = j->acc; j->acc = 0; return a; }
+static void flush_acc(jc *j) { if (j->acc) retire(j, take_acc(j), 0); }
+/* a block may leave its count to the next one here */
+static int acc_ok(const jc *j) { return j->ext && (j->x87k || j->mxk); }
 
 static void spill(jc *j)
 {
@@ -645,7 +679,7 @@ static int slow_label_v(jc *j, int v)
         s->fpend = j->fpend;
         s->dpend = j->dpend; s->dbase = j->dbase; s->ddisp = j->ddisp;
         s->spill = !v;
-        s->unret = j->unret;
+        s->unret = j->unret - retire_d(j->acc, 0);
         if (!j->term) {
             if (j->back < 0) j->back = lab_new(j);
             s->back = j->back;
@@ -1698,7 +1732,7 @@ static int unit_label(jc *j, uint32_t target, int fall)
     int k;
     if (!j->ext) return -1;
     for (k = 0; k < j->nub; k++)
-        if (j->ub[k].b->eip == target && j->ub[k].x87k == j->x87k && j->ub[k].mxk == j->mxk) break;
+        if (j->ub[k].b->eip == target && j->ub[k].x87k == j->x87k && j->ub[k].mxk == j->mxk && j->ub[k].acc == j->acc) break;
     if (k == j->nub) {
         b32_block *b;
         if (j->nub >= MAXU || pos(j) > UNIT_BYTES || j->nlab > MAXL / 2 || j->nfix > MAXF / 2 ||
@@ -1714,6 +1748,7 @@ static int unit_label(jc *j, uint32_t target, int fall)
         j->ub[k].x87k = j->x87k;
         j->ub[k].mxk = j->mxk;
         j->ub[k].done = 0;
+        j->ub[k].acc = j->acc;
         j->nub++;
     }
     if (fall && !j->ub[k].done) { j->nextu = k; return -2; }
@@ -1728,7 +1763,7 @@ static void leave(jc *j, uint32_t target, int check, int last)
     int lab = unit_label(j, target, last && !check);
     stub *p;
     if (lab == -2) return;
-    if (lab < 0) { exit_path(j, target, check); return; }
+    if (lab < 0) { flush_acc(j); exit_path(j, target, check); return; }
     if (!check) { jmp_l(j, lab); return; }
     p = stub_new(j, ST_POLL);
     p->target = target;
@@ -1805,6 +1840,25 @@ static void exit_dyn(jc *j, uint32_t n)
     O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);              /* movzx ecx, r12w */
     l8 = jecxz8(j, 1);                                  /* jrcxz: poll     */
     lab_bind(j, p->back);
+    if (j->fast && j->J->emap) {
+        /* through the eip map: the jump faults when the target's page
+         * has no map yet, which the run loop then makes */
+        int at, lf = lab_new(j);
+        mov_ri64(j, RDX, (uint64_t)(uintptr_t)j->J->emap);
+        at = pos(j);
+        jmp_m(j, MX(RDX, RAX, 3, 0));
+        if (j->nsite >= MAXT) { j->toomany = 1; return; }
+        j->site[j->nsite].at = at;
+        j->site[j->nsite].lab = lf;
+        j->nsite++;
+        bind8(j, l8);
+        jmp_l(j, p->lab);
+        lab_bind(j, lf);
+        mov_mr(j, 4, CPU(OFF(jit_em_eip)), RAX);
+        mov_mi(j, 1, CPU(OFF(jit_em_want)), 1);
+        jmp_a(j, j->J->exit_eip_hf);
+        return;
+    }
     O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);              /* movzx ebp, ax   */
     lea_tab(j);
     mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));              /* ~eip of the entry */
@@ -1866,6 +1920,7 @@ static void emit_leaf_hle(jc *j, const b32_insn *in)
     int out = lab_new(j), dyn = lab_new(j), usual = lab_new(j), called = lab_new(j);
     const struct b32_hle_entry *he = &j->c->hle[in->imm];
     int ret_n = -1;
+    flush_acc(j);
     if (ss_flat(j) && b32_mem_host_ptr(j->c->mem, next, 3)) {
         if (nb[0] == 0xC3) ret_n = 0;
         else if (nb[0] == 0xC2) ret_n = nb[1] | nb[2] << 8;
@@ -1958,27 +2013,33 @@ static void emit_term(jc *j, const b32_insn *in)
          * throw this block away: nothing of the block runs after the
          * call. hle_go continues at the eip the function leaves. */
         fl_spill(j);
-        retire(j, real - 1, 0);
+        retire(j, real - 1 + take_acc(j), 0);
         mov_ri64(j, RAX, (uint64_t)(uintptr_t)in);
         jmp_a(j, j->J->hle_go);
         return;
     }
     if ((uint32_t)j->cur >= real || in->fn == T->jmp) {
         fl_need(j);
-        retire(j, real, tick);
+        if (!tick && acc_ok(j)) j->acc += real;
+        else retire(j, real + take_acc(j), tick);
         leave(j, in->imm, tick, 1);
         return;
     }
     if (in->fn == T->jcc) {
         fl_need(j);
-        if (!j->retired) retire(j, real, tick);
+        if (!j->retired) {
+            if (!tick && acc_ok(j)) j->acc += real;
+            else retire(j, real + take_acc(j), tick);
+        }
         if (!tick || j->polled) {
             int lab = unit_label(j, in->imm, 0), k;
+            /* a jump that leaves the unit wants everything counted */
+            if (lab < 0) flush_acc(j);
             /* the way on is to code this unit has already: the jcc goes
              * there, and what it jumped to can follow */
-            for (k = 0; !j->polled && k < j->nub; k++) {
+            for (k = 0; j->polled != 1 && k < j->nub; k++) {
                 unit_blk *ub = &j->ub[k];
-                if (ub->b->eip == next && ub->done && ub->x87k == j->x87k && ub->mxk == j->mxk) {
+                if (ub->b->eip == next && ub->done && ub->x87k == j->x87k && ub->mxk == j->mxk && ub->acc == j->acc) {
                     jcc_l(j, in->op ^ 1u, ub->lab);
                     leave(j, in->imm, 0, 1);
                     return;
@@ -1990,7 +2051,7 @@ static void emit_term(jc *j, const b32_insn *in)
                 eb(j, 0x0F); eb(j, 0x80u + in->op);
                 link_rel(j, in->imm);
             }
-            if (j->polled) {
+            if (j->polled == 1) {
                 /* the jrcxz of the test ahead needs its way out close by */
                 leave(j, next, 0, 0);
                 bind8(j, j->ahead_at);
@@ -2014,7 +2075,7 @@ static void emit_term(jc *j, const b32_insn *in)
         fl_need(j);
         mov_mi(j, 4, GMEM(RDX), next);
         push_done(j);
-        retire(j, real, tick);
+        retire(j, real + take_acc(j), tick);
         exit_path(j, in->imm, tick);
         return;
     }
@@ -2023,17 +2084,17 @@ static void emit_term(jc *j, const b32_insn *in)
         fl_need(j);
         mov_rm(j, 4, RAX, GMEM(RSI));
         lea(j, 4, RSI, M(RSI, (int32_t)(4 + in->imm)));
-        exit_dyn(j, real);
+        exit_dyn(j, real + take_acc(j));
         return;
     }
     if (in->fn == T->jmp_rm[2][0] || in->fn == T->jmp_rm[2][1]) {
         if (in->mem && shadow_ok(j, in)) {
-            emit_shadow_jmp(j, in, in, real);
+            emit_shadow_jmp(j, in, in, real + j->acc);
         } else if (!in->mem && pend < 0 && j->hf && j->cur > 0 && j->eacur == j->cur - 1 &&
                    j->b->insn[j->cur - 1].reg == in->rm && shadow_ok(j, &j->b->insn[j->cur - 1])) {
             /* mov reg, [table + index*4] and jmp reg: the same, and the
              * mov has left the slot's address in rdx */
-            emit_shadow_jmp(j, in, NULL, real);
+            emit_shadow_jmp(j, in, NULL, real + j->acc);
         }
         if (in->mem) {
             ea(j, in);
@@ -2044,7 +2105,7 @@ static void emit_term(jc *j, const b32_insn *in)
             fl_need(j);
             mov_rr(j, 4, RAX, G[in->rm]);
         }
-        exit_dyn(j, real);
+        exit_dyn(j, real + take_acc(j));
         return;
     }
     if (in->fn == T->call_rm[2][0] || in->fn == T->call_rm[2][1]) {
@@ -2064,14 +2125,14 @@ static void emit_term(jc *j, const b32_insn *in)
         push_done(j);
         if (park) mov_rm(j, 4, RAX, CPU(OFF(eip)));
         else mov_rr(j, 4, RAX, RCX);
-        exit_dyn(j, real);
+        exit_dyn(j, real + take_acc(j));
         return;
     }
     /* loop family: 0 loopne 1 loope 2 loop 3 jecxz */
     {
         int ecx = G[B32_ECX], l8, lnot = -1;
         fl_need(j);
-        retire(j, real, tick);
+        retire(j, real + take_acc(j), tick);
         if (in->op == 3) {
             mov_rr(j, 4, RCX, ecx);
             l8 = jecxz8(j, 0);
@@ -2119,6 +2180,7 @@ static void run_handler(jc *j, int i)
 {
     stub *s;
     int nx;
+    flush_acc(j);
     flush_fip(j);
     fl_spill(j);
     nx = str_handler(&j->b->insn[i]);
@@ -2187,6 +2249,7 @@ static void emit_stubs(jc *j)
             break;
         }
         case ST_SLOW_EXIT:
+            r12_add(j, -s->unret);
             if (s->spill) spill_seq(j);
             if (s->fpend >= 0) store_fip(j, s->fpend);
             if (s->dpend) store_fdp(j, s->dbase, s->ddisp);
@@ -2238,6 +2301,23 @@ static void emit_stubs(jc *j)
             r12_add(j, retire_d(2, 0));
             jmp_l(j, s->back);
             break;
+        case ST_POLL_OVER:
+            /* the record before the jcc here, then the poll, which stops
+             * ahead of the jcc */
+            j->cur = s->i;
+            j->term = 0;
+            j->hf = 1; j->fmem = 0; j->sk = -1;
+            j->slow[0] = j->slow[1] = -1;
+            j->back = -1;
+            j->gdir = 0;
+            j->unret = 0;
+            emit_insn(j, &j->b->insn[s->i]);
+            r12_add(j, -retire_d(1, 0));
+            mov_ri(j, RAX, j->b->insn[s->i + 1].addr);
+            call_cont(j, j->J->poll);
+            r12_add(j, retire_d(1, 0));
+            jmp_l(j, s->back);
+            break;
         default:   /* ST_POLL */
             if (!s->dyn) mov_ri(j, RAX, s->target);
             call_cont(j, j->J->poll);
@@ -2247,6 +2327,24 @@ static void emit_stubs(jc *j)
     }
 }
 
+/* A register-only instruction that sets ZF SF OF AF and PF whatever they
+ * were, and sets CF as well or leaves it alone (inc, dec): ahead of it the
+ * translator may use a host dec, which leaves CF alone too, for a test of
+ * its own. */
+static int flag_killer(const b32_insn *in)
+{
+    unsigned op = in->opcode;
+    if (in->two_byte) return 0;
+    if (op < 0x40 && (op & 7) < 6) return (op >> 3) != 2 && (op >> 3) != 3 && ((op & 7) >= 4 || !in->mem);
+    if (op >= 0x40 && op < 0x50) return 1;
+    if (op == 0xA8 || op == 0xA9) return 1;
+    if (in->mem) return 0;
+    if (op >= 0x80 && op <= 0x83) return in->reg != 2 && in->reg != 3;
+    if (op == 0x84 || op == 0x85) return 1;
+    if (op == 0xF6 || op == 0xF7 || op == 0xFE || op == 0xFF) return in->reg < 2;
+    return 0;
+}
+
 static void emit_body(jc *j, uint32_t jn)
 {
     b32_block *b = j->b;
@@ -2254,6 +2352,7 @@ static void emit_body(jc *j, uint32_t jn)
     /* a block that ends in jcc counts its instructions before the record
      * ahead of the jcc, so that a cmp and the jcc stay next to each other */
     int early = jn == n && b->real == n && n >= 2 && b->insn[n - 1].fn == T->jcc;
+    uint32_t acc0;
     j->hf = 1;
     j->fmem = 0;
     j->sk = -1;
@@ -2278,36 +2377,53 @@ static void emit_body(jc *j, uint32_t jn)
         j->term = i == n - 1 && (b->real == n || i >= b->real);
         if (j->term) {
             emit_term(j, in);
-        } else if (early && i == n - 2) {
+        } else if (early && i == n - 2 && (term_tick(j, &b->insn[n - 1]) || !acc_ok(j))) {
             uint8_t *p0 = j->p;
             int hf = j->hf, fmem = j->fmem, sk = j->sk, fpend = j->fpend, dpend = j->dpend;
             int nlab = j->nlab, nfix = j->nfix, nstub = j->nstub, nsite = j->nsite;
             int tick = term_tick(j, &b->insn[n - 1]), ok, at = -1, lab = -1;
+            acc0 = j->acc;
             /* A loop's jump back: the test for the poll goes here, ahead
              * of the compare, where a stop leaves the two records for
              * later; then the jcc itself can go to the loop's top. Not
              * when fip and fop of an x87 record would be stored here only
              * to be replaced by this record's, and not when the record
-             * comes out too long for the jrcxz to reach past the jcc. */
+             * comes out too long for the jrcxz to reach past the jcc.
+             *
+             * When the record sets the flags anyway (flag_killer), the
+             * test is a dec and a jz, which is less work for the host
+             * than movzx and jrcxz. A stop must not show the flags the
+             * dec left, so its stub does the record itself first, and
+             * the stop or the way back is after the record. */
             int ahead = tick && j->hf &&
                 !((fpend >= 0 || dpend) && !in->two_byte && in->opcode >= 0xD8 && in->opcode <= 0xDF);
+            int over = ahead && flag_killer(in);
             for (;;) {
-                j->unret = retire_d(b->real, tick);
-                r12_add(j, j->unret);
+                int back = -1;
+                j->unret = retire_d(b->real, tick && !over);
+                r12_add(j, j->unret + retire_d(take_acc(j), 0));
                 if (ahead) {
                     stub *s;
                     flush_fip(j);
-                    s = stub_new(j, ST_POLL_AHEAD);
+                    s = stub_new(j, over ? ST_POLL_OVER : ST_POLL_AHEAD);
                     s->i = (int)i;
-                    s->back = lab_new(j);
+                    back = s->back = lab_new(j);
                     lab = s->lab;
-                    O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);      /* movzx ecx, r12w */
-                    at = jecxz8(j, 1);
-                    lab_bind(j, s->back);
+                    if (over) {
+                        eb(j, 0x66); eb(j, 0x41); eb(j, 0xFF); eb(j, 0xCC);   /* dec r12w */
+                        jcc_l(j, 4, lab);
+                    } else {
+                        O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);  /* movzx ecx, r12w */
+                        at = jecxz8(j, 1);
+                        lab_bind(j, back);
+                    }
                 }
                 ok = emit_insn(j, in);
-                if (ok && (!ahead || pos(j) - (at + 1) + 11 <= 127)) break;
+                /* the stub's copy of the record must be as plain as it looks */
+                if (ok && over && j->slow[0] < 0 && j->slow[1] < 0 && j->back < 0) { lab_bind(j, back); break; }
+                if (ok && !over && (!ahead || pos(j) - (at + 1) + 11 <= 127)) break;
                 j->p = p0;
+                j->acc = acc0;
                 j->fpend = fpend; j->dpend = dpend;
                 j->hf = hf; j->fmem = fmem; j->sk = sk;
                 j->nlab = nlab; j->nfix = nfix; j->nstub = nstub; j->nsite = nsite;
@@ -2316,11 +2432,12 @@ static void emit_body(jc *j, uint32_t jn)
                 j->istart = -1;
                 j->unret = 0;
                 if (!ok) break;
-                ahead = 0;
+                if (over) over = 0;
+                else ahead = 0;
             }
             if (ok) {
                 j->retired = 1;
-                if (ahead) { j->polled = 1; j->ahead_at = at; j->ahead_lab = lab; }
+                if (ahead) { j->polled = over ? 2 : 1; j->ahead_at = at; j->ahead_lab = lab; }
             } else {
                 run_handler(j, (int)i);
             }
@@ -2349,7 +2466,7 @@ static void emit_body(jc *j, uint32_t jn)
         flush_fip(j);
         fl_spill(j);
         /* the run loop executes the last record */
-        retire(j, jn, 0);
+        retire(j, jn + take_acc(j), 0);
         mov_mi(j, 4, CPU(OFF(eip)), b->eip);
         mov_ri64(j, RAX, (uint64_t)(uintptr_t)&b->insn[jn]);
         jmp_a(j, j->J->exit);
@@ -2384,6 +2501,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
         j->ub[0].lab = lab_new(j);
         j->ub[0].x87k = j->ub[0].mxk = 0;
         j->ub[0].done = 0;
+        j->ub[0].acc = 0;
         /* the blocks of the unit: the one a block ends at first, then
          * those that are jumped to */
         while (u >= 0 && !j->full && !j->toomany) {
@@ -2397,6 +2515,7 @@ int b32_jit_compile(b32_cpu *c, b32_block *b)
             j->b = ubk;
             j->x87k = ub->x87k;
             j->mxk = ub->mxk;
+            j->acc = ub->acc;
             j->nextu = -1;
             emit_body(j, bn);
             u = j->nextu;
@@ -2608,6 +2727,32 @@ static void gen_shared(jc *j, struct b32_jit *J)
         bind8(j, l2);
         mov_rm(j, 8, RDX, CPU(OFF(jit_sh_slot)));
         mov_mr(j, 8, M(RDX, 0), RCX);
+        jmp_r(j, RCX);
+    }
+
+    /* emap_miss: a jump through the eip map met a slot that is not filled.
+     * eax is the eip. Finds the block as dyn2 does and puts its code in
+     * the slot. Keeps the host flags. */
+    if (J->emap) {
+        int l1, l2;
+        J->emap_miss = j->p;
+        O(j, 4, 0x0FB7, 2, RBP, RAX, NULL, 0);                    /* movzx ebp, ax */
+        lea_tab(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, 0));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        l1 = jecxz8(j, 0);
+        tab2_index(j);
+        mov_rm(j, 4, RCX, MX(RDX, RBP, 2, (int32_t)(TAB_SIZE * 12)));
+        lea(j, 4, RCX, MX(RCX, RAX, 0, 1));
+        eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                       /* jecxz: found */
+        jmp_a(j, J->exit_eip_hf);
+        mov_rm(j, 8, RCX, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 16)));
+        eb(j, 0xEB); eb(j, 0); l2 = pos(j) - 1;
+        bind8(j, l1);
+        mov_rm(j, 8, RCX, MX(RDX, RBP, 3, (int32_t)(TAB_SIZE * 4)));
+        bind8(j, l2);
+        mov_ri64(j, RDX, (uint64_t)(uintptr_t)J->emap);
+        mov_mr(j, 8, MX(RDX, RAX, 3, 0), RCX);
         jmp_r(j, RCX);
     }
 
@@ -3086,61 +3231,68 @@ static void code_free(void *p, size_t n)
 
 /* ---- the shadow of the jump tables ---------------------------------------- */
 
-#define SHADOW_SIZE ((size_t)1 << 33)
 
-static uint8_t *shadow_reserve(void)
+static void smap_reserve(smap *m, size_t size, size_t per)
 {
+    memset(m, 0, sizeof *m);
+    m->size = size;
+    m->per = per;
 #if defined(_WIN32)
-    return (uint8_t *)VirtualAlloc(NULL, SHADOW_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+    m->base = (uint8_t *)VirtualAlloc(NULL, size, MEM_RESERVE, PAGE_NOACCESS);
 #else
-    void *p = mmap(NULL, SHADOW_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    return p == MAP_FAILED ? NULL : (uint8_t *)p;
+    {
+        void *p = mmap(NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        m->base = p == MAP_FAILED ? NULL : (uint8_t *)p;
+    }
 #endif
 }
-static void shadow_release(uint8_t *p)
+static void smap_release(smap *m)
 {
-    if (!p) return;
+    free(m->page);
+    m->page = NULL;
+    if (!m->base) return;
 #if defined(_WIN32)
-    VirtualFree(p, 0, MEM_RELEASE);
+    VirtualFree(m->base, 0, MEM_RELEASE);
 #else
-    munmap(p, SHADOW_SIZE);
+    munmap(m->base, m->size);
 #endif
+    m->base = NULL;
 }
-/* the shadow of one guest page: every slot leads to shadow_miss */
-static int shadow_commit(struct b32_jit *J, uint32_t page)
+static int smap_commit(smap *m, uint32_t page, const uint8_t *miss)
 {
-    uint8_t *p = J->shadow + (size_t)page * 2 * B32_PAGE_SIZE;
+    uint8_t *p = m->base + (size_t)page * m->per;
     size_t i;
-    if (J->nshpage == J->capshpage) {
-        size_t cap = J->capshpage ? J->capshpage * 2 : 64;
-        uint32_t *t = (uint32_t *)realloc(J->shpage, cap * sizeof *t);
+    if (m->n == m->cap) {
+        size_t cap = m->cap ? m->cap * 2 : 64;
+        uint32_t *t = (uint32_t *)realloc(m->page, cap * sizeof *t);
         if (!t) return 0;
-        J->shpage = t;
-        J->capshpage = cap;
+        m->page = t;
+        m->cap = cap;
     }
 #if defined(_WIN32)
-    if (!VirtualAlloc(p, 2 * B32_PAGE_SIZE, MEM_COMMIT, PAGE_READWRITE)) return 0;
+    if (!VirtualAlloc(p, m->per, MEM_COMMIT, PAGE_READWRITE)) return 0;
 #else
-    if (mprotect(p, 2 * B32_PAGE_SIZE, PROT_READ | PROT_WRITE) != 0) return 0;
+    if (mprotect(p, m->per, PROT_READ | PROT_WRITE) != 0) return 0;
 #endif
-    for (i = 0; i < 2 * B32_PAGE_SIZE; i += 8) memcpy(p + i, &J->shadow_miss, 8);
-    J->shpage[J->nshpage++] = page;
+    for (i = 0; i < m->per; i += 8) memcpy(p + i, &miss, 8);
+    m->page[m->n++] = page;
     return 1;
 }
-static void shadow_clear(struct b32_jit *J)
+static void smap_clear(smap *m)
 {
     size_t i;
-    for (i = 0; i < J->nshpage; i++) {
-        uint8_t *p = J->shadow + (size_t)J->shpage[i] * 2 * B32_PAGE_SIZE;
+    for (i = 0; i < m->n; i++) {
+        uint8_t *p = m->base + (size_t)m->page[i] * m->per;
 #if defined(_WIN32)
-        VirtualFree(p, 2 * B32_PAGE_SIZE, MEM_DECOMMIT);
+        VirtualFree(p, m->per, MEM_DECOMMIT);
 #else
-        if (mmap(p, 2 * B32_PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
-            mprotect(p, 2 * B32_PAGE_SIZE, PROT_NONE);
+        if (mmap(p, m->per, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+            mprotect(p, m->per, PROT_NONE);
 #endif
     }
-    J->nshpage = 0;
+    m->n = 0;
 }
+
 /* A jump found no shadow at the guest address c->jit_sh_ea: the page gets
  * one if it may, and else the jump (whose jrcxz is at c->jit_sh_site)
  * stops trying. */
@@ -3151,7 +3303,7 @@ static void shadow_request(b32_cpu *c)
     uint32_t page = c->jit_sh_ea >> 12;
     c->jit_sh_site = NULL;
     if ((c->mem->pflags[page] & (B32_PF_MAPPED | B32_PF_R | B32_PF_W)) == (B32_PF_MAPPED | B32_PF_R) &&
-        shadow_commit(J, page)) {
+        smap_commit(&J->sh, page, J->shadow_miss)) {
         b32_mem_code_built(c->mem, page);
         return;
     }
@@ -3232,7 +3384,12 @@ int b32_jit_create(b32_cpu *c)
     {
         /* BRIDGE32_JIT_SHADOW=0: jump tables through the eip table, as other indirect jumps */
         const char *env = getenv("BRIDGE32_JIT_SHADOW");
-        J->shadow = J->fast && !(env && env[0] == '0') ? shadow_reserve() : NULL;
+        if (J->fast && !(env && env[0] == '0')) smap_reserve(&J->sh, (size_t)1 << 33, 2 * B32_PAGE_SIZE);
+        J->shadow = J->sh.base;
+        /* BRIDGE32_JIT_EIPMAP=0: rets and indirect jumps through the eip table */
+        env = getenv("BRIDGE32_JIT_EIPMAP");
+        if (J->fast && !(env && env[0] == '0')) smap_reserve(&J->em, (size_t)1 << 35, B32_PAGE_SIZE);
+        J->emap = J->em.base;
         env = getenv("BRIDGE32_JIT_UNITS");
         J->units = !(env && env[0] == '0');
     }
@@ -3262,7 +3419,8 @@ int b32_jit_create(b32_cpu *c)
     J->rf_added = RtlAddFunctionTable(&J->rf, 1, (DWORD64)(uintptr_t)J->mem) ? 1 : 0;
     if (!J->rf_added) {
         arena_remove(J->slot);
-        shadow_release(J->shadow);
+        smap_release(&J->sh);
+        smap_release(&J->em);
         code_free(J->mem, ARENA_SIZE);
         free(J->scratch);
         free(J);
@@ -3283,9 +3441,8 @@ void b32_jit_destroy(b32_cpu *c)
 #endif
     arena_remove(J->slot);
     free(J->trap);
-    shadow_clear(J);
-    shadow_release(J->shadow);
-    free(J->shpage);
+    smap_release(&J->sh);
+    smap_release(&J->em);
     code_free(J->mem, ARENA_SIZE);
     free(J->scratch);
     free(J);
@@ -3303,7 +3460,8 @@ void b32_jit_flush(b32_cpu *c)
     if (!c->jit) return;
     c->jit->used = c->jit->base_used;
     c->jit->ntrap = 0;
-    shadow_clear(c->jit);
+    smap_clear(&c->jit->sh);
+    smap_clear(&c->jit->em);
     tab_clear(c->jit);
 }
 
@@ -3315,6 +3473,15 @@ const b32_insn *b32_jit_run(b32_cpu *c, b32_block *b)
     if (b->eip != c->sentinel) tab_put(J, b->eip, b->jit);
     r = f(c, b->jit);
     if (c->jit_sh_site) shadow_request(c);
+    if (c->jit_em_want) {
+        /* a jump found no eip map for the page of its target */
+        c->jit_em_want = 0;
+        if (!smap_commit(&J->em, c->jit_em_eip >> 9, J->emap_miss)) {
+            /* no memory for it: translate again, without the map */
+            J->emap = NULL;
+            c->flush_req = 1;
+        }
+    }
     return r;
 }
 
