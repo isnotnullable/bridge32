@@ -293,20 +293,21 @@ static uint32_t grd32(b32_process *p, uint32_t a)
     return v;
 }
 
-static b32_status call_init(b32_module *m, uint32_t fn, const char *what)
+static b32_status call_init(b32_module *m, uint32_t fn, const char *what, uint32_t reason)
 {
     uint32_t args[3], ret = 0;
     b32_exit_info info;
     b32_exit r;
-    args[0] = m->base; args[1] = DLL_PROCESS_ATTACH; args[2] = 0;
+    args[0] = m->base; args[1] = reason; args[2] = 0;
     r = b32_process_call(m->proc, fn, B32_STDCALL, args, 3, &ret, &info);
     if (r != B32_EXIT_NONE) {
+        if (m->proc->cur->exiting || m->proc->dying) return B32_ERR_INIT;   /* the thread is ending */
         if (r != B32_EXIT_UNIMPLEMENTED)
             b32_proc_error(m->proc, "%s of %s stopped with exit %d at eip %08x",
                            what, m->name, (int)r, (unsigned)info.eip);
         return B32_ERR_INIT;
     }
-    if (!strcmp(what, "DllMain") && ret == 0) {
+    if (reason == DLL_PROCESS_ATTACH && !strcmp(what, "DllMain") && ret == 0) {
         b32_proc_error(m->proc, "DllMain of %s returned FALSE", m->name);
         return B32_ERR_INIT;
     }
@@ -341,20 +342,92 @@ static b32_status setup_tls(b32_module *m)
     m->tls_index = p->tls_count++;
     {
         uint32_t ix = (uint32_t)m->tls_index;
-        b32_mem_write(p->mem, p->tls_array + 4 * ix, &block, 4);
+        b32_thread *t;
+        b32_mem_write(p->mem, p->main_thread.tls_array + 4 * ix, &block, 4);
         if (idx_addr && b32_mem_write(p->mem, idx_addr, &ix, 4) != B32_OK) {
             b32_proc_error(p, "TLS index slot of %s not writable", m->name);
             return B32_ERR_BADIMAGE;
         }
+        /* the threads that exist already get their blocks now */
+        for (t = p->threads; t; t = t->next)
+            if (t->tls_array && b32_pe_thread_tls(p, t, m) != B32_OK) return B32_ERR_NOMEM;
     }
     return B32_OK;
 }
 
+/* A copy of m's TLS template for thread t, from the guest heap. The
+ * template is read from the image again: its initial values. */
+static b32_status thread_tls_one(b32_process *p, b32_thread *t, b32_module *m)
+{
+    uint32_t dir = m->base + m->tls_rva, start, len, zero, block;
+    if (m->tls_index < 0) return B32_OK;
+    start = grd32(p, dir);
+    len = grd32(p, dir + 4) - start;
+    zero = grd32(p, dir + 16);
+    block = b32_heap_alloc(p, len + zero + 4, 0, 1);
+    if (!block) return B32_ERR_NOMEM;
+    if (len) {
+        const void *src = b32_mem_host_ptr(p->mem, start, len);
+        if (src) b32_mem_write(p->mem, block, src, len);
+    }
+    b32_mem_write(p->mem, t->tls_array + 4 * (uint32_t)m->tls_index, &block, 4);
+    return B32_OK;
+}
+
+b32_status b32_pe_thread_tls(b32_process *p, b32_thread *t, b32_module *m)
+{
+    if (m) return thread_tls_one(p, t, m);
+    for (m = p->modules; m; m = m->next) {
+        b32_status st = thread_tls_one(p, t, m);
+        if (st != B32_OK) return st;
+    }
+    return B32_OK;
+}
+
+static void tls_callbacks(b32_module *m, uint32_t reason)
+{
+    uint32_t cbs, k;
+    if (!m->tls_rva) return;
+    cbs = grd32(m->proc, m->base + m->tls_rva + 12);
+    for (k = 0; cbs && k < 64; k++) {
+        uint32_t fn = grd32(m->proc, cbs + 4 * k);
+        if (!fn) break;
+        if (call_init(m, fn, "TLS callback", reason) != B32_OK) break;
+    }
+}
+
+void b32_pe_thread_notify(b32_process *p, uint32_t reason)
+{
+    /* p->modules has the latest first: a thread's start goes to the
+     * modules in load order, its end in the reverse */
+    b32_module *list[256], *m;
+    int n = 0, i;
+    for (m = p->modules; m && n < 256; m = m->next)
+        if (m->attached) list[n++] = m;
+    for (i = 0; i < n; i++) {
+        m = list[reason == 2 ? n - 1 - i : i];
+        tls_callbacks(m, reason);
+        if (m->entry && !m->no_thread_calls) call_init(m, m->entry, "DllMain", reason);
+        if (p->cur->exiting == 2 || p->dying) break;
+    }
+}
+
+static b32_status module_init(b32_module *m);
+
 b32_status b32_module_init(b32_module *m)
 {
     b32_status st;
-    uint32_t cbs, k;
     if (!m) return B32_ERR_INVAL;
+    b32_proc_enter(m->proc);
+    st = module_init(m);
+    b32_proc_leave(m->proc);
+    return st;
+}
+
+static b32_status module_init(b32_module *m)
+{
+    b32_status st;
+    uint32_t cbs, k;
     if (m->initialised) return B32_OK;
     m->initialised = 1;
     st = setup_tls(m);
@@ -364,12 +437,14 @@ b32_status b32_module_init(b32_module *m)
         for (k = 0; cbs && k < 64; k++) {
             uint32_t fn = grd32(m->proc, cbs + 4 * k);
             if (!fn) break;
-            st = call_init(m, fn, "TLS callback");
+            st = call_init(m, fn, "TLS callback", DLL_PROCESS_ATTACH);
             if (st != B32_OK) return st;
         }
     }
-    if (m->entry) return call_init(m, m->entry, "DllMain");
-    return B32_OK;
+    if (m->entry) st = call_init(m, m->entry, "DllMain", DLL_PROCESS_ATTACH);
+    /* from here on the module hears of threads that start and end */
+    if (st == B32_OK) m->attached = 1;
+    return st;
 }
 
 /* ---- the loader ---------------------------------------------------------- */
@@ -543,7 +618,7 @@ b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_
         if (!peb_base) b32_mem_write(p->mem, B32_PEB_ADDR + PEB_IMAGE_BASE, &m->base, 4);
     }
     if (out) *out = m;
-    if (!(flags & B32_LOAD_NO_INIT)) return b32_module_init(m);
+    if (!(flags & B32_LOAD_NO_INIT)) return module_init(m);
     return B32_OK;
 
 fail_unlink:
@@ -563,5 +638,10 @@ fail:
 b32_status b32_process_load(b32_process *p, const char *name, const void *data, size_t size,
                             unsigned flags, b32_module **out)
 {
-    return b32_pe_load(p, name, data, size, flags, out);
+    b32_status st;
+    if (!p) return B32_ERR_INVAL;
+    b32_proc_enter(p);
+    st = b32_pe_load(p, name, data, size, flags, out);
+    b32_proc_leave(p);
+    return st;
 }

@@ -6,11 +6,23 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #27: Guest threads that take turns (branch `claude/project-thread-amankd`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (merge) | 2026-12-16 | Claude (Fable 5.2) | Merge PR #27 into main |
+| (this) | 2026-12-16 | Claude (Fable 5.2) | Update CHANGES for the merge |
+| 372bda2 | 2026-12-15 | Claude (Fable 5.2) | CI: the temporary import list removed (the MSVC-built zlib and Lua DLLs import no thread-creating function, so their critical sections stay free); CHANGES |
+| 98d8ee2 | 2026-12-15 | Claude (Fable 5.2) | Windows layer: the current TEB's address kept in the process; a short path for critical sections; CI: temporary list of the static CRT's thread imports |
+| 48a10e9 | 2026-12-15 | Claude (Fable 5.2) | Docs for PR #27: README (threads row, how it works), ROADMAP (done: threads one at a time; planned: guest threads in parallel), header comments; CHANGES |
+| 54385a2 | 2026-12-15 23:47 | Claude (Fable 5.2) | Guest threads: a process becomes multithreaded when the guest calls `CreateThread`/`_beginthread(ex)` or a host thread attaches (`b32_process_thread_attach`), and runs as before until then; each thread has its own `b32_cpu`, stack, TEB, static TLS and `errno`, and the threads take turns holding the process (`src/loader/thread.c`), with time slices in the run loop; kernel32: threads, events, mutexes, semaphores, critical sections, `WaitForSingleObject`/`WaitForMultipleObjects`, `Sleep` (`src/win32/thread.c`); `DLL_THREAD_ATTACH`/`DETACH` and TLS callbacks per thread; `b32_process_blocking_begin`/`end` for host functions that wait; host threads and locks in `src/host.c`; the JIT's arena list is locked; test `b32_threadtest` on `tests/dll/threaddll.c`, with the JIT and interpreted |
+
 ### PR #26: JIT: operands in place, host calls and the x87 state at the C runtime; Windows baseline in CI (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
+| e30a220 | 2026-12-15 | isnotnullable (Fable 5.2) | Merge PR #26 into main |
+| e46df8a | 2026-12-15 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
 | 40945f3 | 2026-12-15 21:19 | isnotnullable (Fable 5.2) | Docs for PR #26: README (performance rows for each step, Windows CI figures, change of direction), PERFORMANCE part 8 and plan, ROADMAP; CHANGES |
 | 17ba346 | 2026-12-15 21:14 | isnotnullable (Fable 5.2) | JIT: C runtime functions that return a float (`sqrt`, `atan2`, `sin`, ...) keep the guest's x87 registers in the host's: `fnstenv`/`fldenv` around the call and the result pushed by translated code, in place of a whole state save and restore; unit test `win32.x87_fp_leaf` |
 | 87e9a16 | 2026-12-15 21:06 | isnotnullable (Fable 5.2) | JIT: `fnstenv` and `fldenv` inline; jitdiff covers them |

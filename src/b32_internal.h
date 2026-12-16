@@ -245,7 +245,29 @@ struct b32_cpu {
     struct b32_hle_entry { b32_hle_fn fn; void *user; int leaf; } *hle;
     int hle_count, hle_cap;
     int hle_cur;              /* HLE function running now, or -1          */
+
+    /* The CPUs of one process's threads form a ring and share the HLE
+     * table: b32_cpu_add_hle on one updates them all. */
+    b32_cpu *sibling;
+    /* With B32_STOP_SLICE in stop_req: when stats.instructions reaches
+     * slice_end the run loop calls slice_fn, which lets another thread run
+     * and sets the next slice_end (loader/thread.c). Otherwise slice_end
+     * is the largest count there is: translated code runs up to it. */
+    uint64_t slice_end;
+    void (*slice_fn)(b32_cpu *c, void *user);
+    void *slice_user;
 };
+
+/* b32_cpu.stop_req bits */
+enum {
+    B32_STOP_ONCE  = 1,   /* b32_cpu_stop: the run that sees it ends, and clears it */
+    B32_STOP_DEAD  = 2,   /* every run ends at once, from now on (a thread that exits) */
+    B32_STOP_SLICE = 4    /* time slices: see slice_end                  */
+};
+
+/* A CPU for another thread of the same guest: the same memory, HLE table
+ * and settings as `of`, its own registers and translated code. */
+b32_cpu *b32_cpu_create_sibling(b32_cpu *of);
 
 /* Exits. These record the reason and unwind to b32_cpu_run. */
 B32_NORETURN void b32_raise_page_fault(b32_cpu *c, uint32_t addr, int write, int exec);

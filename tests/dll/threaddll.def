@@ -1,0 +1,17 @@
+LIBRARY threaddll.dll
+EXPORTS
+    th_counter
+    th_spin
+    th_tls
+    th_pingpong
+    th_semaphore
+    th_exit
+    th_work
+    th_work_total
+    th_blocking
+    th_single
+    th_attach DATA
+    th_detach DATA
+    th_tls_attach DATA
+    th_tls_detach DATA
+    th_leave_running
