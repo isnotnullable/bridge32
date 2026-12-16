@@ -1091,7 +1091,8 @@ static void store_fip(jc *j, int i)
 {
     const b32_insn *in = &j->b->insn[i];
     mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
-    mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
+    /* x87_ptr_fault: inline x87 code runs with every exception masked */
+    if (!j->c->x87_ptr_fault) mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
 }
 /* fdp = host register base + disp. Uses rax. */
 static void store_fdp(jc *j, int base, int32_t disp)
@@ -1207,7 +1208,7 @@ static int emit_x87(jc *j, const b32_insn *in)
     if (k & B32_X87J_SWAX) flush_fdp(j);           /* eax may be the register */
     if (in->mem) { mop m = GMEM(RDX); O(j, 4, 0xD8u | x, 1, (int)(mrm >> 3) & 7, -1, &m, 0); }
     else { eb(j, 0xD8u | x); eb(j, mrm); }
-    if (in->mem && !(k & B32_X87J_CTRL)) {
+    if (in->mem && !(k & B32_X87J_CTRL) && !j->c->x87_ptr_fault) {
         /* fdp, after the access: a fault must find the old one */
         uint32_t base = j->c->seg_base[in->seg];
         j->dpend = 0;

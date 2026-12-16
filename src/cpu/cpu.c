@@ -192,7 +192,9 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
     c->sibling = c;
     c->slice_end = ~(uint64_t)0;
     {
-        const char *env = getenv("BRIDGE32_JIT");
+        const char *env = getenv("BRIDGE32_X87_POINTERS");
+        if (env && env[0] == 'f') c->x87_ptr_fault = 1;
+        env = getenv("BRIDGE32_JIT");
         if (env && env[0] == '0') c->jit_off = 1;
         else b32_jit_create(c);
     }
