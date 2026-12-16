@@ -68,7 +68,11 @@
  *     can therefore be overrun by the instructions between two polls. A
  *     loop that ends in a compare and a jcc back tests for the poll ahead
  *     of the compare, so that the jcc itself goes to the loop's top; a
- *     stop there leaves the two instructions for the next run. A
+ *     stop there leaves the two instructions for the next run. In code
+ *     that counts on no x87 or MXCSR state, a jump back inside a unit
+ *     may leave its step to a second copy of the code it jumps to, which
+ *     takes the step at its own jump back: such a loop tests for the
+ *     poll every other time round (put_off). A
  *     handler that asks for a stop (a write to translated code) gets it
  *     right after its own instruction.
  *   - Instructions that may run a nested guest call (HLE traps) or end the
