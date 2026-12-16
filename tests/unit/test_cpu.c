@@ -38,6 +38,40 @@ static void page_fault_restart(void)
     env_free(&e);
 }
 
+/* A fault in the middle of a run of pushes: esp and the stack are as the
+ * pushes before it left them, and the run goes on from there. */
+static void push_run_fault(void)
+{
+    static const uint8_t code[] = {
+        0xBC, 0x08, 0x10, 0x90, 0x00,       /* mov esp, 0x901008 */
+        0xB8, 0x01, 0x00, 0x00, 0x00, 0xBB, 0x02, 0x00, 0x00, 0x00,   /* mov eax, 1; mov ebx, 2 */
+        0xB9, 0x03, 0x00, 0x00, 0x00, 0xBA, 0x04, 0x00, 0x00, 0x00,   /* mov ecx, 3; mov edx, 4 */
+        0x50, 0x53, 0x51, 0x52,             /* push eax, ebx, ecx (the page below), edx */
+        0x5E, 0x5F, 0x5D, 0xCC              /* pop esi, edi, ebp; int3 */
+    };
+    env e; b32_exit_info i; b32_exit r;
+    uint32_t v[2] = { 0, 0 };
+    CHECK(env_init(&e));
+    CHECK_EQ(b32_mem_map(e.m, 0x901000, 0x1000, B32_PROT_RW), B32_OK);
+    r = RUN(&e, code, &i);
+    CHECK_EQ(r, B32_EXIT_PAGE_FAULT);
+    CHECK_EQ(i.fault_addr, 0x900FFC);
+    CHECK_EQ(i.write, 1);
+    CHECK_EQ(i.eip, PROG_ORG + 27);
+    CHECK_EQ(REG(&e, ESP), 0x901000);
+    CHECK_EQ(b32_mem_read(e.m, 0x901000, v, 8), B32_OK);
+    CHECK_EQ(v[0], 2);
+    CHECK_EQ(v[1], 1);
+    CHECK_EQ(b32_mem_map(e.m, 0x900000, 0x1000, B32_PROT_RW), B32_OK);
+    r = b32_cpu_run(e.c, 100, &i);
+    CHECK_EQ(r, B32_EXIT_INT);
+    CHECK_EQ(REG(&e, ESP), 0x901004);
+    CHECK_EQ(REG(&e, ESI), 4);
+    CHECK_EQ(REG(&e, EDI), 3);
+    CHECK_EQ(REG(&e, EBP), 2);
+    env_free(&e);
+}
+
 static void read_only_write(void)
 {
     static const uint8_t code[] = { 0x89, 0x05, 0x00, 0x00, 0x50, 0x00, 0xCC }; /* mov [0x500000], eax */
@@ -486,6 +520,7 @@ static void units(void)
 B32T_SUITE(b32t_cpu) = {
     { "cpu.divide_error", divide_error },
     { "cpu.page_fault_restart", page_fault_restart },
+    { "cpu.push_run_fault", push_run_fault },
     { "cpu.read_only_write", read_only_write },
     { "cpu.cross_page_access", cross_page_access },
     { "cpu.exec_fault", exec_fault },

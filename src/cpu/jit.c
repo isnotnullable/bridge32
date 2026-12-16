@@ -164,7 +164,8 @@ enum { ST_SLOW, ST_SLOW_EXIT, ST_BAIL, ST_XCHK, ST_MX, ST_X87, ST_LINK, ST_POLL,
  * r12 has already counted for the records after this one. */
 typedef struct {
     int type, lab, back, i, areg, nbytes, slow, x87, mx, fpend, dpend, dbase;
-    uint32_t fipa;        /* fip an earlier block of the unit left pending, or 0 */
+    uint32_t fipa;
+    int spa, spb;        /* fip an earlier block of the unit left pending, or 0 */
     int32_t ddisp;
     int spill, remat, respill, sk, dyn, at;
     int32_t unret;
@@ -216,6 +217,7 @@ typedef struct jc {
      * record of its own; kfip: the same for the code the terminator being
      * emitted leads to inside the unit (part of the unit's block key). */
     uint32_t fipin, kfip;
+    int spd, spkeep;          /* see sp_flush */
     /* dpend: fdp of the last x87 record with a memory operand is not yet
      * stored; it is guest register dbase (as a host register) plus ddisp */
     int dpend, dbase;
@@ -695,6 +697,7 @@ static int slow_label_v(jc *j, int v)
         s->i = j->cur;
         s->fpend = j->fpend;
         s->fipa = j->fpend < 0 ? j->fipin : 0;
+        s->spa = s->spb = j->spd;
         s->dpend = j->dpend; s->dbase = j->dbase; s->ddisp = j->ddisp;
         s->spill = !v;
         s->unret = j->unret - retire_d(j->acc, 0);
@@ -1076,16 +1079,37 @@ static void keep_end(jc *j, unsigned cc, unsigned bit)
 }
 
 /* A push: GMEM(RDX) is where it stores, then push_done moves esp. */
+/* A run of pushes and pops moves esp once: within it rsi stays as it was
+ * and spd is what esp has moved by, which the stack accesses add to their
+ * displacement. Every other record, and whatever leaves the block, sees
+ * rsi brought up to date first (sp_flush); a slow path that starts inside
+ * the run brings it up to date for the handler and takes that back before
+ * it returns (stub.spa, stub.spb). Only with fast memory and a flat ss. */
+static void sp_flush(jc *j)
+{
+    if (j->spd) lea(j, 4, RSI, M(RSI, j->spd));
+    j->spd = 0;
+}
+static int sp_defer(const jc *j, const b32_insn *in)
+{
+    unsigned op = in->opcode;
+    if (!j->fast || in->two_byte || in->osz != 4 || !ss_flat(j) || j->spd < -1024 || j->spd > 1024) return 0;
+    if (op >= 0x50 && op <= 0x57) return in->fn == T->push_r[2] && in->reg != B32_ESP;
+    if (op >= 0x58 && op <= 0x5F) return in->fn == T->pop_r[2] && in->reg != B32_ESP;
+    if (op == 0x68 || op == 0x6A) return in->fn == T->push_i[2];
+    return 0;
+}
+
 static void push_addr(jc *j)
 {
     j->gdir = 0;
-    if (j->fast) { j->gdir = 1; j->gbase = RSI; j->gdisp = -4; return; }
+    if (j->fast) { j->gdir = 1; j->gbase = RSI; j->gdisp = j->spd - 4; return; }
     lea(j, 4, RDX, M(RSI, -4));
     guard(j, RDX, 4, GW);
 }
 static void push_done(jc *j)
 {
-    if (j->gdir) lea(j, 4, RSI, M(RSI, -4));
+    if (j->gdir) { j->spd -= 4; if (!j->spkeep) sp_flush(j); }
     else mov_rr(j, 4, RSI, RDX);
     j->gdir = 0;
 }
@@ -1593,8 +1617,9 @@ static int emit_insn(jc *j, const b32_insn *in)
         guard(j, RSI, 4, GR);
         if (in->reg != B32_ESP) {
             /* a load that faults leaves its register alone */
-            mov_rm(j, 4, G[in->reg], GMEM(RSI));
-            lea(j, 4, RSI, M(RSI, 4));
+            mov_rm(j, 4, G[in->reg], MX(RSI, R13, 0, j->spd));
+            j->spd += 4;
+            if (!j->spkeep) sp_flush(j);
             return 1;
         }
         mov_rm(j, 4, RAX, GMEM(RSI));
@@ -2108,6 +2133,7 @@ static void emit_term(jc *j, const b32_insn *in)
     int tick = j->retired ? j->rtick : term_tick(j, in);
     int pend = j->fpend;
     if (j->retired) { j->off = j->roff; j->offto = in->imm; }
+    if (!(j->fast && (uint32_t)j->cur < real && (in->fn == T->call[2] || in->fn == T->ret[2]))) sp_flush(j);
     if (tick) j->gen = j->top = 0;
     if (fip_goes_on(j, in)) j->kfip = j->fpend >= 0 ? j->b->insn[j->fpend].addr : j->fipin;
     else flush_fip(j);
@@ -2194,8 +2220,9 @@ static void emit_term(jc *j, const b32_insn *in)
     if (in->fn == T->ret[2]) {
         guard(j, RSI, 4, GR);
         fl_need(j);
-        mov_rm(j, 4, RAX, GMEM(RSI));
-        lea(j, 4, RSI, M(RSI, (int32_t)(4 + in->imm)));
+        mov_rm(j, 4, RAX, MX(RSI, R13, 0, j->spd));
+        lea(j, 4, RSI, M(RSI, (int32_t)(4 + in->imm) + j->spd));
+        j->spd = 0;
         exit_dyn(j, real + take_acc(j));
         return;
     }
@@ -2292,6 +2319,7 @@ static void run_handler(jc *j, int i)
 {
     stub *s;
     int nx;
+    sp_flush(j);
     flush_acc(j);
     flush_fip(j);
     fl_spill(j);
@@ -2337,6 +2365,7 @@ static void emit_stubs(jc *j)
             int bail = lab_new(j);
             r12_add(j, -s->unret);
             if (s->spill) spill_seq(j);
+            if (s->spa) lea(j, 4, RSI, M(RSI, s->spa));
             if (s->fpend >= 0) store_fip(j, s->fpend);
             else if (s->fipa) mov_mi(j, 4, CPU(O_FPU(fip)), s->fipa);
             if (s->dpend) store_fdp(j, s->dbase, s->ddisp);
@@ -2355,6 +2384,7 @@ static void emit_stubs(jc *j)
             /* the flags as the code after the record expects them */
             if (s->remat || s->respill) call_cont(j, j->J->mat_dyn);
             if (s->respill) spill_seq(j);
+            if (s->spb) lea(j, 4, RSI, M(RSI, -s->spb));
             r12_add(j, s->unret);
             jmp_l(j, s->back);
             lab_bind(j, bail);
@@ -2364,6 +2394,7 @@ static void emit_stubs(jc *j)
         case ST_SLOW_EXIT:
             r12_add(j, -s->unret);
             if (s->spill) spill_seq(j);
+            if (s->spa) lea(j, 4, RSI, M(RSI, s->spa));
             if (s->fpend >= 0) store_fip(j, s->fpend);
             else if (s->fipa) mov_mi(j, 4, CPU(O_FPU(fip)), s->fipa);
             if (s->dpend) store_fdp(j, s->dbase, s->ddisp);
@@ -2443,6 +2474,8 @@ static void emit_body(jc *j, uint32_t jn)
     j->cur = -1;
     j->fpend = -1;
     j->kfip = 0;
+    j->spd = 0;
+    j->spkeep = 0;
     j->dpend = 0;
     j->retired = 0;
     j->off = 0;
@@ -2458,6 +2491,8 @@ static void emit_body(jc *j, uint32_t jn)
         j->slow[0] = j->slow[1] = -1;
         j->back = -1;
         j->term = i == n - 1 && (b->real == n || i >= b->real);
+        j->spkeep = !j->term && sp_defer(j, in) && !(early && i == n - 2);
+        if (!j->term && !j->spkeep) sp_flush(j);
         if (j->term) {
             emit_term(j, in);
         } else if (early && i == n - 2 && (term_tick(j, &b->insn[n - 1]) || !acc_ok(j))) {
@@ -2528,6 +2563,7 @@ static void emit_body(jc *j, uint32_t jn)
                 s->respill = j->fmem && j->sk == (int)B32_CC_LAHF;
                 s->x87 = j->x87k;
                 s->mx = j->mxk;
+                s->spb = j->spd;
             }
             lab_bind(j, j->back);
             /* the handler may have left another kind of lazy state */
@@ -2535,6 +2571,8 @@ static void emit_body(jc *j, uint32_t jn)
         }
     }
     j->cur = -1;
+    j->spkeep = 0;
+    sp_flush(j);
     if (jn < n) {
         flush_fip(j);
         fl_spill(j);
