@@ -69,7 +69,7 @@
  *     loop that ends in a compare and a jcc back tests for the poll ahead
  *     of the compare, so that the jcc itself goes to the loop's top; a
  *     stop there leaves the two instructions for the next run. Where the
- *     compare sets the flags whatever they were, the test is dec and jz. A
+ *     compare sets the flags whatever they were, the test is test and jz. A
  *     handler that asks for a stop (a write to translated code) gets it
  *     right after its own instruction.
  *   - Instructions that may run a nested guest call (HLE traps) or end the
@@ -186,7 +186,7 @@ typedef struct jc {
     int slow[2];          /* its slow-path stubs (see slow_label_v), or -1 */
     int back;             /* where they come back to, or -1 */
     int retired;          /* the block's instructions are counted already */
-    int polled;           /* ... and the poll is tested for, ahead of the last two records (2: with dec, see flag_killer) */
+    int polled;           /* ... and the poll is tested for, ahead of the last two records (2: with test and jz, see flag_killer) */
     int ahead_at, ahead_lab;   /* that test's jrcxz, and where it leads */
     int32_t unret;        /* ... by this much, while the record before the last is translated */
     int nlab, nfix, nstub;
@@ -2327,21 +2327,19 @@ static void emit_stubs(jc *j)
     }
 }
 
-/* A register-only instruction that sets ZF SF OF AF and PF whatever they
- * were, and sets CF as well or leaves it alone (inc, dec): ahead of it the
- * translator may use a host dec, which leaves CF alone too, for a test of
- * its own. */
+/* A register-only instruction that sets all six arithmetic flags whatever
+ * they were (so not adc or sbb, which read CF, nor inc or dec, which keep
+ * it): ahead of it the translator may use a host test of its own. */
 static int flag_killer(const b32_insn *in)
 {
     unsigned op = in->opcode;
     if (in->two_byte) return 0;
     if (op < 0x40 && (op & 7) < 6) return (op >> 3) != 2 && (op >> 3) != 3 && ((op & 7) >= 4 || !in->mem);
-    if (op >= 0x40 && op < 0x50) return 1;
     if (op == 0xA8 || op == 0xA9) return 1;
     if (in->mem) return 0;
     if (op >= 0x80 && op <= 0x83) return in->reg != 2 && in->reg != 3;
     if (op == 0x84 || op == 0x85) return 1;
-    if (op == 0xF6 || op == 0xF7 || op == 0xFE || op == 0xFF) return in->reg < 2;
+    if (op == 0xF6 || op == 0xF7) return in->reg < 2;
     return 0;
 }
 
@@ -2391,16 +2389,16 @@ static void emit_body(jc *j, uint32_t jn)
              * comes out too long for the jrcxz to reach past the jcc.
              *
              * When the record sets the flags anyway (flag_killer), the
-             * test is a dec and a jz, which is less work for the host
-             * than movzx and jrcxz. A stop must not show the flags the
-             * dec left, so its stub does the record itself first, and
+             * test is a test of r12w and a jz, which is less work for the
+             * host than movzx and jrcxz. A stop must not show the flags
+             * that left, so its stub does the record itself first, and
              * the stop or the way back is after the record. */
             int ahead = tick && j->hf &&
                 !((fpend >= 0 || dpend) && !in->two_byte && in->opcode >= 0xD8 && in->opcode <= 0xDF);
             int over = ahead && flag_killer(in);
             for (;;) {
                 int back = -1;
-                j->unret = retire_d(b->real, tick && !over);
+                j->unret = retire_d(b->real, tick);
                 r12_add(j, j->unret + retire_d(take_acc(j), 0));
                 if (ahead) {
                     stub *s;
@@ -2410,7 +2408,7 @@ static void emit_body(jc *j, uint32_t jn)
                     back = s->back = lab_new(j);
                     lab = s->lab;
                     if (over) {
-                        eb(j, 0x66); eb(j, 0x41); eb(j, 0xFF); eb(j, 0xCC);   /* dec r12w */
+                        eb(j, 0x66); eb(j, 0x45); eb(j, 0x85); eb(j, 0xE4);   /* test r12w, r12w */
                         jcc_l(j, 4, lab);
                     } else {
                         O(j, 4, 0x0FB7, 2, RCX, R12, NULL, 0);  /* movzx ecx, r12w */
