@@ -1,12 +1,168 @@
 # Performance
 
-Target, set by the owner: **at most 2x slower than the same 32-bit code run natively, lower if possible.** bridge32 is for DLLs that cannot be rebuilt, so that is the comparison that counts; the README's table uses it. Most tables below were written with the ratio against a 64-bit build of the same source first, which is a different question (what a port would get), and give the 32-bit ratio in a separate column or table. Absolute times matter too: a slowdown on work that takes microseconds natively may not matter.
+bridge32 is for DLLs that cannot be rebuilt, so the question it has to answer is: how much slower does this 32-bit binary run through bridge32 than it would run natively in a 32-bit process? That ratio is what this file tracks. 1x would mean no cost at all.
 
-The [Performance section of the README](README.md#performance) has the short version: one table from the state before any performance work to current `main`, with every step measured again on one machine. This file is the detail behind it. Its tables were written step by step, on cloud hosts whose speed varied, so compare figures within one table here and use the README's table to compare steps.
+* **The first target, set by the owner, was at most 2x.** Every tracked figure is under it on the three machines measured: 1.1x to 1.4x on a Linux Xeon, 1.05x to 1.5x on a Zen+ Windows desktop, and 1.1x to 1.5x in Windows CI.
+* **The owner's goal now is 1.1x on every figure.** On the Xeon, integer code is at 1.12x, the frames between 1.08x and 1.20x and Lua at 1.38x. On the Zen+ desktop the x87 frames (1.04x to 1.08x) and zlib's decompression (1.05x) are there; integer code (1.15x), zlib's compression (1.13x), the SSE frames (1.22x to 1.27x) and Lua (1.5x) are not. That optimization pass is under way.
+* **Version 1.0** is the state when the performance work is finished.
+
+The [README](README.md#performance) has the short version. This file has, in order: the history of every step measured on one machine, the Windows measurements, why bridge32 became a translator, the benchmark itself, and then the notes of each step as it was written. Those step notes (from "Baseline" on) were written on cloud hosts whose speed varied, and most give the ratio against a 64-bit build of the same source first, which is a different question (what a port would get). Compare figures within one of their tables, and use the history table to compare steps. Absolute times matter too: a slowdown on work that takes microseconds natively may not matter.
+
+## The history, step by step on one machine
+
+Three figures are tracked: integer code, a Lua script, and a floating-point game frame in its x87 and SSE builds. This table walks from the state before any performance work to today. Every row after the baseline is the merge commit of one pull request, or one of the steps inside #21 and #26, and all of them were built and timed on one machine by the same method, so the rows can be compared with each other. Each cell is the slowdown against the same 32-bit code run natively, with the time through bridge32 in brackets.
+
+| State | Integer | Lua | Game frame, x87 | Game frame, SSE | Against a 64-bit rebuild |
+|---|---:|---:|---:|---:|---:|
+| The same 32-bit code run natively (the 1x reference) | 8.4 ms | 37 ms | 2.5 µs | 2.1 µs | |
+| **Baseline:** interpreter with the exact software float core (`ec0476b`) | 33x (281 ms) | 45x (1660 ms) | 42x (105 µs) | 68x (142 µs) | 32x / 62x / 128x / 173x |
+| Float fast paths: SSE and x87 arithmetic on the host's float units ([#13](https://github.com/isnotnullable/bridge32/pull/13)) | 33x (275 ms) | 45x (1650 ms) | 31x (79 µs) | 23x (49 µs) | 31x / 60x / 95x / 59x |
+| JIT, integer core ([#14](https://github.com/isnotnullable/bridge32/pull/14)) | 7.1x (60 ms) | 9.0x (333 ms) | 31x (78 µs) | 23x (48 µs) | 6.9x / 12.3x / 95x / 58x |
+| JIT, SSE inline ([#15](https://github.com/isnotnullable/bridge32/pull/15)) | 7.6x (64 ms) | 9.4x (346 ms) | 31x (79 µs) | 3.4x (7.1 µs) | 7.4x / 12.6x / 96x / 8.6x |
+| JIT, x87 inline, plus `inc`/`dec` and `mov` immediate ([#16](https://github.com/isnotnullable/bridge32/pull/16)) | 3.2x (27 ms) | 6.4x (235 ms) | 4.0x (10.2 µs) | 4.8x (10.0 µs) | 3.1x / 8.5x / 12.4x / 12.1x |
+| Direct C runtime calls, `mul`/`div` inline, x87 transcendentals on the host ([#17](https://github.com/isnotnullable/bridge32/pull/17)) | 3.2x (27 ms) | 5.6x (209 ms) | 2.9x (7.4 µs) | 3.7x (7.7 µs) | 3.2x / 7.6x / 9.0x / 9.3x |
+| Lazy-flag stores left out when the next instruction overwrites them ([#18](https://github.com/isnotnullable/bridge32/pull/18)) | 1.9x (16 ms) | 5.4x (200 ms) | 3.0x (7.6 µs) | 3.5x (7.4 µs) | 1.9x / 7.2x / 9.3x / 9.0x |
+| x87 and MXCSR state checked once per block, `fip`/`fop` stores deferred ([#19](https://github.com/isnotnullable/bridge32/pull/19)) | 1.9x (16 ms) | 5.5x (202 ms) | 2.6x (6.6 µs) | 3.5x (7.5 µs) | 1.9x / 7.3x / 8.1x / 9.1x |
+| Guest memory through a host-protected view, no checks on loads and stores; the instruction count in a host register ([#21](https://github.com/isnotnullable/bridge32/pull/21), `18005b7`) | 1.8x (15 ms) | 3.6x (138 ms) | 2.3x (5.7 µs) | 3.3x (6.9 µs) | 1.8x / 5.1x / 7.0x / 8.5x |
+| Guest flags in the host's flags, operands used in place, blocks jump straight to each other (#21, `98ead21`) | 1.2x (10 ms) | 2.8x (107 ms) | 2.1x (5.3 µs) | 2.9x (6.2 µs) | 1.2x / 3.8x / 6.4x / 7.5x |
+| Guest `xmm` registers in host `xmm` registers, SSE instructions run as they are (#21, `b494595`) | 1.2x (10 ms) | 2.8x (107 ms) | 2.1x (5.3 µs) | 2.3x (4.8 µs) | 1.2x / 3.9x / 6.5x / 5.9x |
+| More instructions inline, a second lookup table for indirect jumps, a cheaper call bridge (#21, `1583f57`) | 1.2x (9.9 ms) | 2.5x (95 ms) | 2.1x (5.2 µs) | 2.3x (4.8 µs) | 1.2x / 3.4x / 6.4x / 5.9x |
+| Memory operands addressed in place, `fdp` stored once per run of x87 instructions ([#26](https://github.com/isnotnullable/bridge32/pull/26), `3fef056`) | 1.2x (9.9 ms) | 2.4x (88 ms) | 1.9x (4.9 µs) | 2.2x (4.6 µs) | 1.2x / 3.3x / 6.0x / 5.7x |
+| Calls to host functions stay in translated code; the x87 state stays in the host's x87 across C runtime functions that do not use it (#26, `f00462d`) | 1.2x (10 ms) | 2.1x (76 ms) | 1.9x (4.9 µs) | 2.1x (4.5 µs) | 1.2x / 2.8x / 6.0x / 5.5x |
+| Blocks start on a cache line, a shorter call bridge, `bt` with a register offset on memory and `fnstenv`/`fldenv` inline (#26, `87e9a16`) | 1.2x (9.9 ms) | 1.9x (70 ms) | 1.9x (4.9 µs) | 2.1x (4.5 µs) | 1.1x / 2.6x / 6.1x / 5.5x |
+| Math functions of the C runtime without the x87 state save and restore (#26, `17ba346`) | 1.2x (9.9 ms) | 1.9x (70 ms) | 1.6x (4.0 µs) | 1.7x (3.6 µs) | 1.1x / 2.6x / 4.9x / 4.4x |
+| Built-in C runtime functions called straight from translated code; the x87 state kept across heap calls and string instructions; single `movs` and `stos` inline ([#30](https://github.com/isnotnullable/bridge32/pull/30), `bda1519`) | 1.2x (9.9 ms) | 1.6x (59 ms) | 1.6x (4.0 µs) | 1.7x (3.6 µs) | 1.1x / 2.2x / 4.9x / 4.4x |
+| Math functions of the C runtime called with no x87 state saved at all, where the host's math library works in SSE registers (#31, `08888a7`) | 1.2x (9.9 ms) | 1.6x (61 ms) | 1.2x (3.0 µs) | 1.2x (2.6 µs) | 1.2x / 2.2x / 3.6x / 3.1x |
+| Jump tables (a `switch`, an interpreter's dispatch) through a shadow table of host code addresses; more character and number conversion functions of the C runtime called as leaves; 32-bit `idiv` after `cdq` (#33, `7c046e3`) | 1.2x (9.9 ms) | 1.5x (56 ms) | 1.2x (3.0 µs) | 1.2x (2.6 µs) | 1.2x / 2.1x / 3.6x / 3.1x |
+| Loops test for the poll ahead of their compare, so the jump back is one `jcc`; a block is translated together with the blocks it leads to, with the x87 and MXCSR state checks once per loop; `fop` and `fdp` recorded as current CPUs do (#35, `b878632`) | 1.2x (9.8 ms) | 1.5x (56 ms) | 1.1x (2.8 µs) | 1.2x (2.4 µs) | 1.1x / 2.0x / 3.4x / 3.0x |
+| Returns and indirect jumps through a map with a slot for every address; one instruction count per chain of blocks in floating-point code (#36, `01125dc`) | 1.2x (9.9 ms) | 1.4x (54 ms) | 1.1x (2.7 µs) | 1.1x (2.4 µs) | 1.1x / 2.0x / 3.3x / 2.9x |
+| The shorter poll test of #36 taken out again; four experiments timed and dropped (#37, `d8019ad`; part 15 below) | 1.2x (9.8 ms) | 1.4x (53 ms) | 1.1x (2.8 µs) | 1.1x (2.4 µs) | 1.1x / 1.9x / 3.3x / 2.9x |
+| Integer loops test for the poll every other time round, by running a second copy of themselves; units twice the size (#38, `738448b`; part 16 below) | 1.1x (9.5 ms) | 1.4x (52 ms) | 1.1x (2.8 µs) | 1.1x (2.4 µs) | 1.1x / 1.9x / 3.3x / 2.9x |
+| **Latest measured** (#38, `738448b`) | **1.1x** | **1.4x** | **1.1x** | **1.1x** | |
+| Target for version 1.0 (reached) | 2x | 2x | 2x | 2x | |
+| The owner's goal now | 1.1x | 1.1x | 1.1x | 1.1x | |
+
+<!-- Later performance pull requests each add a row above "Latest measured", measured with tools/perf_history.py (with --native32 and --cpu) on the machine described below, and update the "Latest measured" row. Include the previous row's commit in the run: if it does not reproduce its figures, the machine has changed, and every row is measured again. -->
+
+The last column is a different question: how the same run compares with the source rebuilt as native 64-bit code, in the order integer / Lua / x87 frame / SSE frame. It is there for hosts that do have the source and are weighing a port. It is not bridge32's cost and not the target: a 64-bit compiler uses SSE registers and vectorises the frame, so the rebuilt frame (0.82 µs) is about 3x faster than the 32-bit x87 code before bridge32 is involved at all, and rebuilt Lua (28 ms) is 1.3x faster. Integer code runs at the same speed either way.
+
+What the columns are:
+
+* **Integer** is CRC-32, an insertion sort and a hash over a buffer (`bk_int` in `tests/bench/kernels.c`).
+* **Lua** is an unmodified Lua 5.4.7 DLL running a script of recursive calls, string work, a table sort and math. It makes over a million calls into the C runtime per run. Taken apart, the recursive calls and the math loop run at 1.4x, an integer loop and the sort at 1.6x and string formatting at 1.7x; the last two are mostly C runtime calls, and were at 2.0x and 2.7x before #30. The parts are in `tests/bench/lua_parts`; `--lua-script FILE` on the benchmark programs runs one of them in place of the whole script.
+* **Game frame** stands in for server-side game code with 16 entities: gravity, friction, a trace call into the host for every fourth entity, a nearest-neighbour scan, then `sqrt`, `atan2` and `asin`. The same source is compiled for the x87, as Quake 2-era mods were, and for SSE2. It is not a real Quake 2 frame; that measurement comes with the real game DLL.
+
+Five things the table does not show on its own:
+
+* **The 32-bit reference is the same source and flags, not the same file.** The machine is Linux, which cannot load the DLLs natively, so the reference is the kernels and Lua built as 32-bit Linux code by the same GCC version with the guest DLL's flags (`tests/bench/native32.c`). For Lua that also means glibc in place of the C runtime bridge32 provides. [On Windows](#on-windows-against-the-dll-files-themselves) the reference is the DLL files themselves.
+* **Larger frames cost a little more.** With 64 entities the x87 and SSE frames are at 1.15x and 1.16x, and with 256 at 1.20x and 1.13x (1.4x to 1.5x before #35 and #36, whose changes are mostly about loops). The 16-entity frame spends more of its time in `sqrt`, `atan2` and `asin` calls, which was what made it the slowest before #26 and is what #31 made cheap.
+* **The x87's last-opcode and last-operand pointers follow current CPUs.** Since #35, `fop` and `fdp` (as `fnstenv`, `fnsave` and `fxsave` show them) are recorded only while an x87 exception is unmasked, which is what Intel CPUs since Haswell and AMD's Zen do; the last instruction's address is always recorded. `BRIDGE32_X87_POINTERS=exact` records all three for every x87 instruction, as older CPUs do, at a cost of 3 to 6% on x87-heavy loops.
+* **The SSE frame got slower in #16** (7.1 µs to 10.0 µs) and #17 took most of that back. The frame calls `atan2` and `asin`, which are x87 code in the guest's C runtime, so the SSE frame also depends on how x87 code is handled. The cause of the step in #16 was not investigated here.
+* **zlib**, the other real-world library in the benchmark, has no 32-bit native reference on this machine; the Windows measurement below has one (1.2x compressing and 1.2x decompressing; 3.3x and 3.5x before #21). Against a 64-bit rebuild it went from 21x to 3.0x compressing and from 23x to 3.1x decompressing with the JIT's integer core in #14, and to 1.5x and 1.3x with #21.
+
+### How the history was measured
+
+* **Machine:** a cloud VM with 4 vCPUs of an Intel Xeon at 2.3 GHz (family 6, model 173), Linux 6.18, GCC 13.3. It is a shared host, but the runs were steady: an earlier session on the same machine gave medians within 5% of these for every figure in the table. The rows up to #19 were timed in one session and the #21 rows in a later one, which timed the #19 commit again and got the same figures (16 ms, 204 ms, 6.8 µs, 7.6 µs). The #26 rows come from a third, which timed the last #21 commit again (9.9 ms, 93 ms, 5.2 µs, 4.7 µs), and the #30 and #31 rows from a fourth, which timed #26's last commit again (9.9 ms, 71 ms, 4.1 µs, 3.6 µs). The #35 row's session timed #33's commit again at 9.9 ms, 60 ms, 3.0 µs and 2.6 µs: Lua moves by a few milliseconds from session to session on this machine, so its 1.5x in the #33 and #35 rows is 56 ms against that session's 60 ms, not against the 56 ms of the row above. The #36 row comes from the same session as #35's and timed #35's commit again at 9.8 ms, 57 ms, 2.8 µs and 2.5 µs. The #37 row timed #36's last commit again at 9.9 ms, 53 ms, 2.7 µs and 2.4 µs.
+* **Builds:** the library and benchmark with GCC in CMake's Release mode. The guest DLLs (`bench.dll`, zlib 1.3.1, Lua 5.4.7) were built once by MinGW GCC 13 (`-O2 -march=pentium3` for `bench.dll`) and used for every row, so every row runs the same guest code. The benchmark's kernels have not changed since they were added. The 32-bit native reference is the kernels built by GCC 13.3 with `-m32 -O2 -march=pentium3` (x87 or SSE2 as in the DLL), and Lua with `-m32 -O3`.
+* **Runs:** `b32_bench` and the 32-bit native program pinned to one core. Each reports the best of three runs for each figure, and the table gives the median of seven such reports, with the commits interleaved in every round.
+* **Baseline:** `ec0476b` is the commit that added the benchmark. Its library sources are those of the commit before it, which is the state before any performance work.
+* **Windows:** measured separately, in the next section.
+
+### Reproducing the history
+
+To reproduce on Linux (with `gcc-mingw-w64-i686` installed), build the guest DLLs once, then let `tools/perf_history.py` build and time each commit:
+
+```sh
+tc=$PWD/tests/dll/toolchain-mingw32.cmake
+git clone -b v1.3.1 https://github.com/madler/zlib.git zlib-dll-src
+git clone -b v1.3.1 https://github.com/madler/zlib.git zlib-native-src
+git clone -b v5.4.7 https://github.com/lua/lua.git lua-src
+cmake -S tests/bench/dll -B build-bench -DCMAKE_TOOLCHAIN_FILE=$tc -DCMAKE_BUILD_TYPE=Release
+cmake --build build-bench
+cmake -S zlib-dll-src -B build-zlib32 -DCMAKE_TOOLCHAIN_FILE=$tc -DCMAKE_BUILD_TYPE=Release
+cmake --build build-zlib32 --target zlib
+cmake -S tests/realworld/lua -B build-lua32 -DCMAKE_TOOLCHAIN_FILE=$tc -DCMAKE_BUILD_TYPE=Release -DLUA_SOURCE=$PWD/lua-src
+cmake --build build-lua32
+
+python3 tools/perf_history.py --cpu 2 \
+    --bench-dll build-bench/bench.dll \
+    --zlib-dll build-zlib32/libzlib.dll --zlib-source zlib-native-src \
+    --lua-dll build-lua32/lua54.dll --lua-source lua-src \
+    --native32 tests/bench/b32_bench_native32 \
+    ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904 41af043 bb916ad
+```
+
+The script prints two rows per commit, against 32-bit native code and against the 64-bit build, with every workload `b32_bench` has. `--native32` names the 32-bit native program built from `tests/bench/native32.c`; the commands to build it, with Lua, are at the top of that file and need `gcc-multilib`. For a single run of the current tree, and for Windows, see [How it's measured](#how-its-measured) below.
+
+## On Windows, against the DLL files themselves
+
+**In CI, with the current code.** Since #26 the Windows real-world job of every CI run loads the MSVC-built `bench.dll`, zlib and Lua DLLs natively in a 32-bit process (`tests/bench/native32_dll.c`) and then runs the same files through bridge32, on a GitHub-hosted runner (AMD EPYC 7763, MSVC host build). These are single runs on shared machines, so they move from run to run; two runs of #26's last commits and one each of #30 and #31 gave:
+
+| | Integer | Lua | Game frame, x87 (16 / 64 / 256 entities) | Game frame, SSE (16 / 64 / 256) | zlib compress | zlib uncompress |
+|---|---:|---:|---:|---:|---:|---:|
+| `1ac1bed` | 1.3x | 1.8x | 1.3x / 1.5x / 1.6x | 1.3x / 1.4x / 1.5x | 1.1x | 1.1x |
+| `17ba346` | 1.1x | 2.0x | 1.6x / 1.5x / 1.3x | 1.8x / 1.9x / 1.6x | 1.2x | 1.1x |
+| `9821c79` (#30) | 1.2x | 1.7x | 1.5x / 1.4x / 1.3x | 1.8x / 1.8x / 1.6x | 1.1x | 1.1x |
+| `189b879` (#31) | 1.2x | 1.5x | 1.4x / 1.5x / 1.6x | 1.4x / 1.4x / 1.2x | 1.1x | 1.2x |
+| `6866fde` (#33) | 1.1x | 1.7x | 1.5x / 1.4x / 1.3x | 1.7x / 1.8x / 1.6x | 1.2x | 1.2x |
+| `98fd6b7` (#35) | 1.2x | 1.5x | 1.3x / 1.4x / 1.4x | 1.3x / 1.3x / 1.2x | 1.1x | 1.1x |
+
+The MSVC-built DLLs link the C runtime statically, so its code (the heap, `printf`, the math functions) runs as guest code here, where the MinGW-built DLLs of the Linux table call bridge32's own C runtime. MSVC's x87 build of the game frame is itself much slower natively than its SSE build (27 ms against 12 ms for 100 frames of 256 entities), so its ratio comes out lower than on Linux.
+
+**On a desktop machine, with the current code.** A 32-bit process loads `bench.dll`, the zlib DLL and the Lua DLL with `LoadLibrary` and times them (`tests/bench/native32_dll.c`), and `b32_bench` runs the same files through bridge32 in a 64-bit process. These DLLs are MinGW builds, as in the Linux table, so they call bridge32's own C runtime. The library code is `8da48c6` (#27 merged). The same machine, DLL files and method measured `d8362c7` earlier, which is the library code of the #19 row of the history table; that row is kept for comparison.
+
+| | Integer | Lua | Game frame, x87 | Game frame, SSE | zlib compress | zlib uncompress |
+|---|---:|---:|---:|---:|---:|---:|
+| The DLL loaded natively by a 32-bit process (the 1x reference) | 9.5 ms | 79 ms | 3.8 µs | 3.1 µs | 64 ms | 4.2 ms |
+| The same DLL through bridge32 (`8da48c6`) | **1.3x** (12.2 ms) | **2.3x** (180 ms) | **1.7x** (6.4 µs) | **1.9x** (5.9 µs) | **1.2x** (79 ms) | **1.2x** (4.8 ms) |
+| At #30 (`21b3dd5`), a later session (native: 9.7 ms, 78 ms, 3.8 µs, 3.2 µs, 64 ms, 4.1 ms) | **1.25x** (12.1 ms) | **2.0x** (158 ms) | **1.6x** (6.1 µs) | **1.9x** (6.0 µs) | **1.2x** (79 ms) | **1.2x** (4.9 ms) |
+| At #33 (`81b54cc`), a later session (native: 9.5 ms, 78 ms, 3.9 µs, 3.1 µs, 64 ms, 4.2 ms) | **1.26x** (12.0 ms) | **1.9x** (147 ms) | **1.6x** (6.3 µs) | **1.85x** (5.7 µs) | **1.2x** (79 ms) | **1.2x** (4.9 ms) |
+| Part of #35 (`ef569ea`: the loops' poll test only), a later session (native: 9.5 ms, 79 ms, 3.8 µs, 3.1 µs, 65 ms, 4.2 ms) | **1.18x** (11.2 ms) | **1.9x** (149 ms) | **1.4x** (5.1 µs) | **1.5x** (4.5 µs) | **1.2x** (75 ms) | **1.1x** (4.6 ms) |
+| At #35 (`68b76d2`), the same session (native: 9.6 ms, 81 ms, 3.8 µs, 3.1 µs, 64 ms, 4.2 ms) | **1.16x** (11.1 ms) | **1.6x** (130 ms) | **1.2x** (4.6 µs) | **1.35x** (4.2 µs) | **1.2x** (76 ms) | **1.1x** (4.6 ms) |
+| The first commit of #36 (`76e126d`: the eip map), the same session, with less else running (native: 9.4 ms, 77 ms, 3.8 µs, 3.2 µs, 62 ms, 4.1 ms) | **1.16x** (10.9 ms) | **1.6x** (122 ms) | **1.2x** (4.4 µs) | **1.3x** (4.1 µs) | **1.2x** (73 ms) | **1.1x** (4.4 ms) |
+| At #37 (`a1c127e`, the same code as `d8019ad`), the same session | **1.17x** (11.1 ms) | **1.6x** (126 ms) | **1.1x** (4.4 µs) | **1.3x** (4.1 µs) | **1.2x** (75 ms) | **1.1x** (4.6 ms) |
+| At #38 as merged (`714853d`), a later session (native: 9.6 ms, 80 ms, 3.9 µs, 3.2 µs, 64 ms, 4.2 ms; medians of seven) | **1.15x** (11.0 ms) | **1.5x** (122 ms) | **1.1x** (4.2 µs) | **1.3x** (4.0 µs) | **1.1x** (73 ms) | **1.05x** (4.4 ms) |
+| Before #21 (`d8362c7`), same machine | 3.5x (32 ms) | 5.3x (399 ms) | 2.6x (9.7 µs) | 4.1x (12.6 µs) | 3.3x (210 ms) | 3.5x (15.2 ms) |
+
+* **The gap to the Linux figures has closed for integer code.** Before #21 this machine ran translated integer code at 3.5x where the Linux machine had 1.9x. Now it is 1.3x here against 1.2x there. At `8da48c6` Lua (2.3x against 1.9x) and the frames (1.7x and 1.9x against 1.6x and 1.7x) were a little higher here. #30 took Lua to 2.0x here (1.6x on the Linux machine). Taken apart with `--lua-script`, recursive calls (1.3x) and the integer loop (1.4x) are better here than on the Linux machine, and what remains is string formatting (2.4x against 1.8x there) and the `sqrt` loop (1.9x against 1.4x). #31, which is not timed here yet, addresses the second: on a MinGW host it applies to `sqrt` and `fabs` only, because MinGW's math library is x87 code.
+* **At #33** Lua went from 2.07x to 1.88x here, and its parts with them (function calls 1.26x to 1.12x, sort 2.17x to 2.07x, `string.format` 2.45x to 2.27x), except the integer loop, which got slower on this CPU (1.38x to 1.71x, 82 ms to 101 ms on every run) while it got faster on the Linux machine. Its dispatch jump goes through the new shadow table; `BRIDGE32_JIT_SHADOW=0` (added in #34) switches that off so the cause can be measured. The 8 GiB reservation shows as virtual size only (12.8 GB to 20.8 GB per process; committed memory and working set unchanged).
+* **At #34 and the first commit of #35** the small frames came down from 1.6x and 1.85x to 1.4x and 1.5x: on this MinGW-built host the math functions now call the Windows C runtime's, which do not use the x87 (#34; tested and timed here, the one place that has such a host). The poll test ahead of a loop's compare (#35) took integer code from 1.26x to 1.18x, zlib from 1.23x and 1.15x to 1.16x and 1.11x, and the 256-entity SSE frame from 1.50x to 1.39x. The Lua integer loop was timed three ways: 102 ms as it is, 78 ms (1.31x) with `BRIDGE32_JIT_SHADOW=0`, and 101 ms with the shadow's slot loaded into a register before the jump, so the form of the jump is not the cause; function calls are 28 ms with the shadow and 31 ms without. 
+* **At #35 as merged** Lua is at 1.60x (1.87x before its second commit): its parts are function calls 1.14x, the integer loop 1.27x, math 1.46x, sort 1.74x and `string.format` 1.87x. Translating blocks together gave Lua 9% and the SSE frames 6 to 9% here, more than on the Linux machine; the 256-entity x87 frame is 4% slower with it (29.4 ms against 28.3 ms with `BRIDGE32_JIT_UNITS=0`, on every run), which is not understood. The x87 frames otherwise gained from the pointer default. The integer loop's slowdown since #33 is gone: with blocks translated together the shadow is the fastest setting for it (75.8 ms, against 84.6 ms with `BRIDGE32_JIT_SHADOW=0`).
+* **The eip map of #36** makes every Lua part faster here (3 to 9%; the whole script 3%, Lua at 1.58x) and guest-to-host calls 6% cheaper, and leaves the rest within 1.5%. Virtual size grows by the 32 GiB per CPU (20.9 GB to 52.9 GB for the benchmark); committed memory and working set of the benchmark do not change.
+* **At #36 as merged and #37** the frames are 2 to 5% faster again (one count per chain of blocks): x87 1.12x / 1.09x / 1.06x and SSE 1.29x / 1.28x / 1.25x for 16, 64 and 256 entities. The shorter poll test #36 brought made integer code 3.5% slower here and #37 takes it out (1.17x again). #37 also timed four ideas here that did not pay and were dropped: part 15 below has them, and why the SSE frames trail the x87 ones on this CPU (native SSE code runs near the core's full width, so every extra host instruction shows).
+* **The experiment behind #38** (`3c5044d`, with switches, timed here in six settings; part 16 below): with a second copy of every loop, Lua is 4 to 8% faster (1.48x, from 1.61x in the same session; its parts: integer loop 1.20x, math 1.31x, sort 1.63x, `string.format` 1.77x, calls 1.11x) and zlib 2 to 3% (1.14x and 1.06x), integer code is level (1.17x), and the 64- and 256-entity frames are 2 to 3% slower. With copies of x87 and SSE loops only, the frames are slower and Lua does not gain, so #38 as merged copies integer loops only. As merged (`714853d`, medians of seven): integer 1.15x, x87 frames 1.08x / 1.06x / 1.04x, SSE frames 1.27x / 1.24x / 1.22x, zlib 1.13x and 1.05x, Lua 1.53x (1.51x on minimums). Run interleaved with the experiment's copy-every-loop build, it is 2 to 3% faster on the x87 frames and the 256-entity SSE frame, level on zlib, and within the Lua row's spread.
+* **Larger frames cost less,** where they used to cost more: at #35, 1.12x (x87) and 1.30x (SSE) with 64 entities, 1.10x and 1.27x with 256.
+* **Results match native in every benchmark, and the test suite passes:** the unit tests, the golden vectors in every mode, the DLL loader and thread tests (translated and interpreted), and the zlib and Lua DLL checks. Of the longer checks run by hand, the `rcpps`/`rsqrtps` tables match over all inputs and 84,384 instruction cases recorded live on this CPU match in the software-float, run-loop and JIT modes. Two things did not pass there. Both are fixed since (#28), and the fixes were run on this machine: the 84,384 cases pass in the interpreter mode as well, and all 300,000 `b32_jitdiff` programs agree.
+  * **`fyl2x` in the plain interpreter mode** (host float fast paths on) differed from the CPU beyond the allowed error in 17 of those cases, at about the 22nd to 32nd bit. It was not new: `d8362c7` fails the same vector file. The interpreter computes the logarithm with the host's math library, and it called the library with the guest's x87 control word still loaded. MinGW's library computes with the x87, so with 24-bit precision selected by the guest its result was good to about 24 bits. The host's control word is now put back first. Linux and MSVC hosts were not affected, as their libraries do not use the x87.
+  * **One of 300,000 `b32_jitdiff` programs** (number 154199) left a different x87 state in the JIT than in the interpreter. That was a fault in the test, which came in with #26: its new `fnstenv` case writes 28 bytes across a page boundary, and the test put back only 16 bytes there between the interpreter's run and the JIT's, so the second run's `fldenv` read what the first had written. With the whole area put back and compared, all 300,000 programs agree.
+* **Machine:** AMD Ryzen Threadripper 2990WX (Zen+, 32 cores), Windows 11. Host and guests built by MinGW-w64 GCC 16.2 (WinLibs, msvcrt), with the flags given above; the DLLs link libgcc statically (`-static-libgcc`). MSVC was not installed.
+* **Runs:** both programs pinned to one idle core on a memory-attached NUMA node. Each reports the best of three runs, and the table gives the median of seven such reports, interleaved. Three Quake 2 processes, a video encode and other desktop programs were running on other cores; the seven reports of each figure stayed within about 10% of each other.
+
+## Why a translator and not an interpreter
+
+bridge32 began as an interpreter and is now a dynamic binary translator with an interpreter beside it. This is why.
+
+* **The original plan** was a cached threaded interpreter. The reasoning was that Quake 2 game code is light, so the goal was a server frame under 2 ms, with a JIT as an optional last step to be decided after profiling.
+* **The target changed.** A native server frame takes microseconds, so 2 ms allowed a slowdown of a hundred times or more. The owner replaced it with: at most 2x slower than the same 32-bit code run natively.
+* **The measurements settled it.** The interpreter ran integer code about 33x slower than the same code run natively, Lua 45x, and the float game frames 42x to 68x (the baseline row in the table below). About 7 host cycles per guest instruction is normal for a threaded interpreter, and tuning one does not bring 30x down to 2x.
+* **So the main path is now translation**, from x86-32 to x86-64 (`src/cpu/jit.c`). A 32-bit DLL differs from 64-bit code mostly in pointer size and instruction encoding. Nearly every guest instruction has a host instruction that does the same thing, so translating a block should be close to encoding it again. The cost is in the glue around those instructions: a permission check for each memory access, the lookup for indirect jumps and returns, and guest registers and flags stored to memory at block ends.
+* **Most of that glue is gone** ([#21](https://github.com/isnotnullable/bridge32/pull/21)). The guest's 4 GiB is mapped with host page protection, so loads and stores need no check. Guest flags are the host's flags, so `cmp` and `jcc` are `cmp` and `jcc`. Guest integer and `xmm` registers and the x87 state are held in the host's, and instructions use their operands in place. A block ends in a jump straight to the next block, and returns and indirect jumps go through a short table lookup. The translated inner loops of the integer benchmark are close to the guest's own instructions with other register names.
+* **Then the costs at the edges** ([#26](https://github.com/isnotnullable/bridge32/pull/26)). A memory operand at a register plus a constant is addressed in place, with reserved address space at both ends of the guest's 4 GiB standing in for the wrap-around. Calls to host functions no longer leave translated code. The guest's x87 state stays in the host's x87 across the C runtime's functions, and a math function that returns a float costs two short instructions in place of a whole state save and restore.
+* **Then calls and jumps** (#30 to #36). Translated code calls the built-in C runtime's functions itself, without the trap handler and the call bridge's dispatch in between, and the math functions with no x87 state saved at all. Jump tables go through a shadow table of host code addresses, and returns and indirect jumps through a map with a slot for every guest address. Lua, which makes over a million calls into the C runtime per run, went from 1.9x to 1.4x.
+* **Then loops** (#35 and #38). A block is translated together with the blocks it leads to, the x87 and MXCSR state is tested once per loop, and a loop's jump back is one `jcc`. An integer loop tests whether it has to stop (the poll) every other time round.
+* **What did not pay** is recorded too. Pairing guest `call` and `ret` with host `call` and `ret`, so that the CPU's return predictor works, was built and measured twice and is not in; nor are three other ideas of #37 (part 15).
+* **What is left** is spread thin. Lua's remaining distance is in its C function calls and in the C runtime calls of string formatting and sorting, and the SSE frames trail on the Zen+ CPU because native SSE code runs near that core's full width, so every extra host instruction shows. A call to a function the host registered (18 ns) still takes the general path.
+* **How that compares.** Published figures for mature translators vary a lot by workload and by how far apart the two CPUs are. Rosetta 2 is reported at about 1.3x of native. [Box86's own comparison](https://box86.org/2022/03/box86-box64-vs-qemu-vs-fex-vs-rosetta2/) from 2022 puts Box64 at 1.9x to 3.7x and FEX at 3.9x to 6.8x on CPU-bound tests; both have improved since. Those translate between different CPU families, which is harder than x86 to x86. The nearest published analogue to bridge32 is MAMBO-X64, which translates 32-bit ARM code to 64-bit ARM within 7.5% of native on SPEC CPU2006 ([d'Antras et al., PLDI 2017](https://pldi17.sigplan.org/details/pldi-2017-papers/28/Low-Overhead-Dynamic-Binary-Translation-on-ARM)). bridge32 is at 1.1x on integer code and the game frames and 1.4x on Lua on the Linux machine.
+
+What the interpreter is now:
+
+* **The reference.** Every instruction has one definition, its interpreter handler, checked against real Intel and AMD CPUs. The translator is tested against it: `b32_jitdiff` runs random programs through both and compares the whole state, and the hardware vectors run in both modes.
+* **The fallback.** Hosts without a JIT backend interpret: ARM64 today, and any platform that forbids generated code. `b32_cpu_set_jit(cpu, 0)` or `BRIDGE32_JIT=0` selects it anywhere. Expect about 30x and up.
+* **The slow path.** Translated code calls the handler for any instruction it does not translate inline, and for accesses that fault.
 
 ## How it's measured
 
-`b32_bench` (`tests/bench`) runs the same C code natively and through bridge32 and compares the times and the results. The kernels in `tests/bench/kernels.c` and `vec.h` are built twice, into the benchmark itself and as a 32-bit guest DLL (`tests/bench/dll`). The x87 and SSE variants of the game-frame kernel are compiled for the x87 and SSE2 respectively, as game code of those eras was. When the real-world zlib and Lua DLLs are given, they are timed against their native builds. Each figure is the best of three runs. `tools/perf_history.py` builds and times several commits in one session and reports medians; the README's table comes from it. `tests/bench/native32.c` times the kernels, and optionally Lua, as native 32-bit code. On Windows, `tests/bench/native32_dll.c` goes one step further: a 32-bit program that loads the guest DLL files themselves (kernels, zlib and Lua) and times them natively. The README has the figures from it. CI runs a quick pass on every push so the benchmark keeps working; its timings on shared runners are only rough.
+`b32_bench` (`tests/bench`) runs the same C code natively and through bridge32 and compares the times and the results. The kernels in `tests/bench/kernels.c` and `vec.h` are built twice, into the benchmark itself and as a 32-bit guest DLL (`tests/bench/dll`). The x87 and SSE variants of the game-frame kernel are compiled for the x87 and SSE2 respectively, as game code of those eras was. When the real-world zlib and Lua DLLs are given, they are timed against their native builds. Each figure is the best of three runs. `tools/perf_history.py` builds and times several commits in one session and reports medians; the history table above comes from it. `tests/bench/native32.c` times the kernels, and optionally Lua, as native 32-bit code. On Windows, `tests/bench/native32_dll.c` goes one step further: a 32-bit program that loads the guest DLL files themselves (kernels, zlib and Lua) and times them natively. The [Windows section](#on-windows-against-the-dll-files-themselves) has the figures from it. CI runs a quick pass on every push so the benchmark keeps working; its timings on shared runners are only rough.
 
 ```powershell
 cmake -S tests/bench/dll -B build-bench -A Win32
@@ -136,7 +292,7 @@ The vector tests in `-jit` mode check the x87 forms too: the golden set and the 
 | Game frame, 64 entities, SSE | 6.9 µs | 77 µs (11x) | 66 µs (**9.7x**) |
 | Game frame, 256 entities, SSE | 76 µs | 0.70 ms (9.4x) | 0.64 ms (**8.5x**) |
 
-The "before" column was measured again on the same machine for this table. The SSE frame times differ from part 2's table, which came from an earlier run on a different cloud host. The README's later re-run of the merge commits on one machine gives a different picture for these rows: part 2's merge takes 78 µs for the 16-entity x87 frame and 7.2 µs for the SSE one, and part 3's takes 10.2 µs and 10.0 µs. So the "before" column here was not timed on part 2's merge commit, and the SSE frame got slower in part 3, not faster. Part 4 brought it back to 7.6 µs.
+The "before" column was measured again on the same machine for this table. The SSE frame times differ from part 2's table, which came from an earlier run on a different cloud host. The history table's later re-run of the merge commits on one machine gives a different picture for these rows: part 2's merge takes 78 µs for the 16-entity x87 frame and 7.2 µs for the SSE one, and part 3's takes 10.2 µs and 10.0 µs. So the "before" column here was not timed on part 2's merge commit, and the SSE frame got slower in part 3, not faster. Part 4 brought it back to 7.6 µs.
 
 ### A second baseline: the same 32-bit code on real hardware
 
@@ -245,7 +401,7 @@ After part 6 nearly every guest instruction already had its host instruction. Th
 
 Against a 64-bit build of the same source (not the target; see the top of this file) the end state is 1.15x for integer code, 6.4x and 5.9x for the 16-entity frames, 4.4x and 2.4x for the 256-entity frames, 3.4x for Lua, 1.5x for zlib compressing and 1.3x decompressing (3.1x and 3.2x after part 6). zlib has no 32-bit native reference on this machine. A guest-to-host call went from 35 ns to 26 ns.
 
-These are figures from one Linux machine with a recent Intel CPU. The Windows measurement in the README (AMD Zen+, made after part 6) showed integer code and the SSE frame costing about twice as much there as here. Repeated at `8da48c6`, the same machine gives 1.3x for integer code, 2.3x for Lua, and 1.7x and 1.9x for the x87 and SSE frames, so that gap has closed.
+These are figures from one Linux machine with a recent Intel CPU. The Windows measurement above (AMD Zen+, made after part 6) showed integer code and the SSE frame costing about twice as much there as here. Repeated at `8da48c6`, the same machine gives 1.3x for integer code, 2.3x for Lua, and 1.7x and 1.9x for the x87 and SSE frames, so that gap has closed.
 
 What changed:
 
@@ -494,18 +650,19 @@ Lua's parts there with copies of every loop, against PR 37's rules: calls 1.11x 
 
 Linux machine, `738448b` against part 15's `710ec5e` (median of seven): integer 1.12x (9.5 ms; 1.16x), Lua 1.38x (51.6 ms; 1.42x), x87 frames 1.08x / 1.15x / 1.20x (1.09x / 1.14x / 1.20x), SSE frames 1.15x / 1.16x / 1.13x (1.16x / 1.19x / 1.15x), zlib uncompress 2% faster, guest-to-host calls 18.0 ns (18.8 ns).
 
-## Plan towards 2x
+## The plan, and where it stands
 
-1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.
+1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (step 1 above). ARM64 hosts keep the software core, as the backlog requires.
 2. **A JIT from x86-32 to x86-64**, in steps:
-   * **Integer core: done** (see above).
-   * **SSE inline: done** (see above).
-   * **x87 inline: done** (see above).
-   * **Calls into the C runtime, `mul`/`div`, transcendentals: done** (see above).
-   * **Less overhead per instruction: done** (parts 5 to 7 above): lazy-flag stores, state checks, then no memory checks, guest flags and `xmm` registers in the host's, operands in place and direct jumps between blocks.
-   * **The edges: done** (part 8 above): memory operands addressed directly, host calls from translated code, the x87 state kept across the C runtime, math functions without a state save.
-   * **Next:** the cost of a call into the C runtime (about 18 ns), `rep stos` inline, then a last pass over integer code.
-   * **Older AMD CPUs: measured** (README, Zen+ at `8da48c6`): integer 1.3x, frames 1.7x and 1.9x, zlib 1.2x, Lua 2.3x. Lua there is what is left above the target. Windows itself is measured in CI now.
-   * **Benchmark against the same 32-bit code natively** in CI: done for the kernels on Linux (the last step of the real-world job), so that the emulator's own overhead is tracked next to the comparison with a 64-bit build.
+   * **Integer core, SSE inline, x87 inline: done** (parts 1 to 3).
+   * **Calls into the C runtime, `mul`/`div`, transcendentals: done** (part 4).
+   * **Less overhead per instruction: done** (parts 5 to 7): lazy-flag stores, state checks, then no memory checks, guest flags and `xmm` registers in the host's, operands in place and direct jumps between blocks.
+   * **The edges: done** (part 8): memory operands addressed directly, host calls from translated code, the x87 state kept across the C runtime, math functions without a state save.
+   * **The way into the C runtime: done** (parts 9 and 10): built-in functions called straight from translated code, math functions with no x87 state saved.
+   * **Jump tables, returns and indirect jumps: done** (parts 11 and 14): the shadow table and the eip map.
+   * **Loops: done** (parts 13 and 16): the poll ahead of the compare, blocks translated together, an integer loop that tests for the poll every other time round.
+   * **At most 2x: reached** on the Linux Xeon, on the Zen+ desktop and in Windows CI, for every tracked figure.
+   * **Now: 1.1x on every figure,** the owner's goal. What is furthest from it is Lua on both machines (1.4x and 1.5x), then the SSE frames on the Zen+ desktop (1.22x to 1.27x), the larger frames on the Xeon (up to 1.20x), and integer code and zlib's compression on the Zen+ desktop (1.15x and 1.13x).
+   * **Benchmark against the same 32-bit code natively** in CI: done, for the kernels on Linux and for the DLL files themselves on Windows.
    * An ARM64 backend comes after version 1.0 (see the roadmap). Until then ARM64 hosts interpret.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8.
