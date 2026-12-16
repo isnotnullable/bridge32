@@ -193,6 +193,11 @@ static const char *const leaf_names[] = {
     /* character classes */
     "isalpha", "isupper", "islower", "isdigit", "isxdigit", "isspace", "ispunct", "isalnum",
     "isprint", "isgraph", "iscntrl", "isascii", "toupper", "tolower",
+    "_isctype", "__isascii", "_toupper", "_tolower", "towupper", "towlower", "iswctype", "is_wctype",
+    "iswalpha", "iswdigit", "iswspace", "__p__pctype", "__p___mb_cur_max",
+    "strerror", "wcscpy", "wcscmp", "wcstombs", "mbstowcs",
+    "_strtoi64", "_strtoui64", "_atoi64", "_itoa", "itoa", "_ltoa", "ltoa", "_ultoa", "_i64toa", "_ui64toa",
+    "div", "ldiv", "_expand", "__doserrno",
     /* heap, errno, locale, small integer helpers */
     "malloc", "calloc", "realloc", "free", "_msize", "_errno", "setlocale", "localeconv",
     "abs", "labs", "rand", "srand",
@@ -205,6 +210,8 @@ static const char *const leaf_names[] = {
     /* kernel32 */
     "EnterCriticalSection", "LeaveCriticalSection", "TryEnterCriticalSection",
     "InitializeCriticalSection", "DeleteCriticalSection",
+    "MultiByteToWideChar", "WideCharToMultiByte", "GetACP", "GetOEMCP", "GetCPInfo", "IsDBCSLeadByte",
+    "lstrlenA", "lstrlenW", "lstrcpyA", "lstrcmpA", "lstrcmpiA", "GetCurrentProcess", "GetCurrentProcessId",
     "HeapAlloc", "HeapFree", "HeapReAlloc", "HeapSize", "GetProcessHeap",
     "GlobalAlloc", "GlobalFree", "LocalAlloc", "LocalFree",
     "FlsGetValue", "FlsSetValue",
