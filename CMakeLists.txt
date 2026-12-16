@@ -22,6 +22,54 @@ else()
   endif()
 endif()
 
+# Real-world behaviour, not the standard's "undefined behaviour": the code
+# may rely on what the hardware and compiler actually do (an emulator does
+# this everywhere), so the optimizer must not assume UB never happens and
+# delete code because of it. Every target here gets: signed overflow and
+# pointer arithmetic wrap (two's complement), no type-based alias analysis
+# (pointer casts and union punning just read the bytes), null checks kept
+# even after a dereference, and loops without side effects not assumed to
+# end. MSVC does no type-based alias analysis and keeps null checks
+# already; its optimizer may assume signed overflow cannot happen, and the
+# only switch against that is undocumented (see below). C only: the MASM file gets none of these.
+# The guest test DLLs (tests/dll, tests/bench/dll, tests/realworld) are
+# separate projects built with their compilers' defaults on purpose: they
+# stand in for third-party 32-bit code.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  # -fwrapv-pointer is GCC 8+ and Clang 20+; GCC's -fno-strict-overflow
+  # means both wraps (Clang before 20 takes it and ignores it, so GCC only).
+  # Each flag is checked, and one a compiler doesn't know is left out.
+  set(realworld -fwrapv -fwrapv-pointer -fno-strict-aliasing
+      -fno-delete-null-pointer-checks -fno-finite-loops)
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    list(APPEND realworld -fno-strict-overflow)
+  endif()
+  include(CheckCCompilerFlag)
+  set(CMAKE_REQUIRED_FLAGS -Werror)
+  foreach(flag ${realworld})
+    string(MAKE_C_IDENTIFIER "B32_HAS${flag}" var)
+    check_c_compiler_flag(${flag} ${var})
+    if(${var})
+      add_compile_options($<$<COMPILE_LANGUAGE:C>:${flag}>)
+    endif()
+  endforeach()
+  unset(CMAKE_REQUIRED_FLAGS)
+elseif(MSVC)
+  # MSVC's optimizer may assume signed overflow can't happen. Its only
+  # switch against that is undocumented and has changed name over the
+  # years, and current compilers reject both spellings (error C1007), so
+  # each is tried and used only if this compiler takes it.
+  include(CheckCCompilerFlag)
+  foreach(flag /d2UndefIntOverflow- /d2SSAOptimizerUndefinedIntOverflow-)
+    string(MAKE_C_IDENTIFIER "HAS${flag}" var)
+    check_c_compiler_flag(${flag} ${var})
+    if(${var})
+      add_compile_options($<$<COMPILE_LANGUAGE:C>:${flag}>)
+      break()
+    endif()
+  endforeach()
+endif()
+
 # The reference generator runs instructions natively, so it must be a
 # 32-bit x86 program. It is built in its own configure (see README).
 if(BRIDGE32_REFGEN_ONLY)
