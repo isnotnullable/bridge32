@@ -6,11 +6,12 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
-### PR #41: JIT: the x87 state stays put across an embedder's functions; `fip` across blocks; runs of pushes and pops (branch `claude/project-thread-h9xkl4`)
+### PR #42: JIT: the x87 state stays put across an embedder's functions; `fip` across blocks; runs of pushes and pops (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #41: PERFORMANCE part 17 (the three changes, both machines, what was dropped), the history row and the Zen+ row, README, ROADMAP, the translator's header comment; CHANGES, with the hashes of PRs #39 and #40 |
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | The pull request's number corrected in the docs (#42); merge of main (PR #41) |
+| bdbde65 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #42: PERFORMANCE part 17 (the three changes, both machines, what was dropped), the history row and the Zen+ row, README, ROADMAP, the translator's header comment; CHANGES, with the hashes of PRs #39 and #40 |
 | b67302a | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a run of pushes and pops moves `esp` once (`sp_flush`); test `cpu.push_run_fault` |
 | f661e75 | 2026-12-16 | isnotnullable (Fable 5.2) | The four-copies experiment taken out again: no gain on either machine |
 | d70bef3 | 2026-12-16 | isnotnullable (Fable 5.2) | A call bridge function registered through the public API is called with the guest's x87 state left in place (`b32_hle_entry.park`, `b32_jit_unpark`); test `bridge.callback_x87` |
