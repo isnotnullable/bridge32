@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #39: Docs: the Zen+ desktop at PR #38 as merged (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README and PERFORMANCE part 16: the Zen+ desktop's figures for `714853d`; CHANGES, with PR #38's hashes |
+
 ### PR #38: JIT: an integer loop tests for the poll every other time round; larger units (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #38: PERFORMANCE part 16 (the copies, the six settings timed on the Zen+ desktop, Lua's time on the Xeon), README (history row, the Zen+ desktop), ROADMAP, the translator's header comment; CHANGES, with PR #37's hashes |
+| 714853d | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #38 into main |
+| 467019a | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #38: PERFORMANCE part 16 (the copies, the six settings timed on the Zen+ desktop, Lua's time on the Xeon), README (history row, the Zen+ desktop), ROADMAP, the translator's header comment; CHANGES, with PR #37's hashes |
 | 738448b | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: an integer loop's jump back leaves its step toward the poll to a second copy of the loop (`put_off`); units hold 2048 bytes and 48 blocks; the experiment's switches go |
 | 3c5044d | 2026-12-16 | isnotnullable (Fable 5.2) | Experiment: copies of loops so that a loop tests for the poll every other time round, with switches for timing (`B32X_*`) |
 

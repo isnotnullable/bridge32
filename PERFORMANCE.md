@@ -490,7 +490,7 @@ Zen+ desktop, `3c5044d` in six settings (emulated time, min of seven interleaved
 | zlib compress / uncompress | 1.18x / 1.09x | 1.18x / 1.08x | 1.14x / 1.06x | 1.16x / 1.05x | 1.17x / 1.11x | 1.17x / 1.07x |
 | Lua (min; medians 129, 125, 123, 125, 125, 121 ms) | 1.61x | 1.58x | 1.48x | 1.54x | 1.58x | 1.54x |
 
-Lua's parts there with copies of every loop, against PR 37's rules: calls 1.11x (1.11x), integer loop 1.20x (1.25x), math 1.31x (1.46x), sort 1.63x (1.70x), `string.format` 1.77x (1.81x). The merged setting, copies of integer loops only, is not timed on that machine yet.
+Lua's parts there with copies of every loop, against PR 37's rules: calls 1.11x (1.11x), integer loop 1.20x (1.25x), math 1.31x (1.46x), sort 1.63x (1.70x), `string.format` 1.77x (1.81x). The merged setting, copies of integer loops only (`714853d`, medians of seven, a later session): integer 1.15x, x87 frames 1.08x / 1.06x / 1.04x, SSE frames 1.27x / 1.24x / 1.22x, zlib 1.13x and 1.05x, Lua 1.53x. Interleaved with the copy-every-loop build it is 2 to 3% faster on the x87 frames and the 256-entity SSE frame, 1.5% on integer code, level on zlib, and 3% slower on the Lua median, which is inside that row's spread.
 
 Linux machine, `738448b` against part 15's `710ec5e` (median of seven): integer 1.12x (9.5 ms; 1.16x), Lua 1.38x (51.6 ms; 1.42x), x87 frames 1.08x / 1.15x / 1.20x (1.09x / 1.14x / 1.20x), SSE frames 1.15x / 1.16x / 1.13x (1.16x / 1.19x / 1.15x), zlib uncompress 2% faster, guest-to-host calls 18.0 ns (18.8 ns).
 
