@@ -10,7 +10,9 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Opus 5.5) | CMake: `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` (GCC), `-fno-strict-aliasing`, `-fno-delete-null-pointer-checks`, `-fno-finite-loops` on GCC/Clang, MSVC's undocumented signed-overflow switch tried and used only if accepted, C only; README (Building), ROADMAP |
+| (this) | 2026-12-16 | isnotnullable (Opus 5.5) | CHANGES for the merge |
+| 964a4b4 | 2026-12-16 02:32 | isnotnullable (Opus 5.5) | MSVC: the undocumented signed-overflow switch (`/d2UndefIntOverflow-`, `/d2SSAOptimizerUndefinedIntOverflow-`) only if the compiler takes it; Visual Studio 2022 rejects both (C1007) |
+| 098f397 | 2026-12-16 02:31 | isnotnullable (Opus 5.5) | CMake: `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` (GCC), `-fno-strict-aliasing`, `-fno-delete-null-pointer-checks`, `-fno-finite-loops` on GCC/Clang, `/d2UndefIntOverflow-` on MSVC, C only; README (Building), ROADMAP |
 
 ### PR #31: JIT: math functions with no x87 state saved; Lua parts in the benchmark (branch `claude/project-thread-h9xkl4`)
 
