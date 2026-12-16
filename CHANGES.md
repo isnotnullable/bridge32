@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #43: Docs: the Zen+ desktop at PR #42 (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | PERFORMANCE: the Zen+ desktop's figures for `3363f40`, with Lua's parts; README; CHANGES, with PR #42's hashes |
+
 ### PR #42: JIT: the x87 state stays put across an embedder's functions; `fip` across blocks; runs of pushes and pops (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Merge of main (PR #41) into the branch; CHANGES, with PR #41's hashes |
+| aa44649 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #42 into main |
+| 3363f40 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge of main (PR #41) into the branch; CHANGES, with PR #41's hashes |
 | e5d761a | 2026-12-16 | isnotnullable (Fable 5.2) | The pull request's number corrected in the docs (#42) |
 | bdbde65 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #42: PERFORMANCE part 17 (the three changes, both machines, what was dropped), the history row and the Zen+ row, README, ROADMAP, the translator's header comment; CHANGES, with the hashes of PRs #39 and #40 |
 | b67302a | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: a run of pushes and pops moves `esp` once (`sp_flush`); test `cpu.push_run_fault` |
