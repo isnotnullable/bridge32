@@ -234,12 +234,14 @@ static const char *const leaf_fp_names[] = {
 
 /* Those of them whose host side does not use the x87 at all: on x86-64
  * the compiler and the math library work in SSE registers. MinGW's
- * library is the exception (much of it is x87 code), so there only the
- * ones msvcrt_math.c computes itself are listed. Test win32.x87_fp_direct
- * calls each with the guest's register stack full. */
+ * library is the exception (much of it is x87 code): on such a host
+ * msvcrt_math.c calls the Windows C runtime's functions instead, and each
+ * is on the list only if a call with the register stack full left the
+ * x87 as it was (w32_math_keeps_x87). Test win32.x87_fp_direct calls each
+ * with the guest's register stack full. */
 static const char *const leaf_sse_names[] = {
 #if defined(__MINGW32__)
-    "sqrt", "fabs", "fabsf"
+    "sqrt", "fabs", "fabsf", "_isnan", "_finite"
 #else
     "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10",
     "sqrt", "floor", "ceil", "fabs", "atan2", "pow", "fmod", "_hypot", "hypot", "ldexp", "frexp",
@@ -265,7 +267,12 @@ static int is_sse_leaf(const char *name)
     size_t i;
     for (i = 0; i < sizeof leaf_sse_names / sizeof leaf_sse_names[0]; i++)
         if (!strcmp(leaf_sse_names[i], name)) return 1;
+#if defined(__MINGW32__) && defined(__x86_64__)
+    /* the Windows C runtime's function, tried with the register stack full */
+    return w32_math_keeps_x87(name);
+#else
     return 0;
+#endif
 }
 
 void w32_register(b32_win32 *w, const char *dll, const w32_export *t, size_t n)

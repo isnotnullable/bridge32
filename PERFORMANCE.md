@@ -384,6 +384,22 @@ The shadow is 8 GiB of reserved address space per JIT, of which a guest page's t
 
 Each is a few percent and each is there for a reason (exact instruction counts and budgets, a stop within a bounded time, lazy loading of the float state), so none was removed. Translating a block together with the blocks it falls through to was considered and not built: on this loop it saves one jump per pass, because the loop's other two transfers are taken conditional jumps, which already go straight to their block. Lua's string formatting and sort are flat profiles of small functions; the return through the eip table is the largest single item there, and pairing calls with returns on the host stack was measured in part 8 at 2 to 4% on Intel and nothing on Zen+.
 
+## Step 2, part 12: switches for two open questions, and math on MinGW hosts (December 2026)
+
+**The Zen+ desktop at part 11's code** (`81b54cc`): Lua 2.07x to 1.88x, function calls 1.26x to 1.12x, sort 2.17x to 2.07x, `string.format` 2.45x to 2.27x, integer 1.26x, zlib 1.23x and 1.18x, frames between 1.19x and 1.85x as before. One part got slower there: the integer loop, 1.38x to 1.71x (82 ms to 101 ms, on each of seven runs), where the Linux machine measured 54 ms to 50 ms for the same DLL. That loop's dispatch is a single jump through the shadow table. Why that costs more on Zen+ is not known yet. `BRIDGE32_JIT_SHADOW=0` turns the shadow off (jump tables go through the eip table again), so the same binary can be timed both ways on that machine.
+
+**The x87's last-instruction pointers.** Every x87 instruction that is not a control instruction records its address (`fip`), its opcode (`fop`) and its operand's address (`fdp`); `fnstenv`, `fnsave` and `fxsave` show them. Translated code defers these stores to the end of a run of x87 instructions, but a block that uses the x87 still pays two to four of them. Intel CPUs since Haswell and AMD's Zen record the opcode and the operand address only for an instruction that raises an unmasked exception, so the same code run natively does not pay for them. `BRIDGE32_X87_POINTERS=fault` models that: the interpreter records `fop` and `fdp` only while an x87 exception is unmasked, and inline x87 code, which runs only with all of them masked, stores `fip` alone. Off by default; whether it becomes the default is the owner's decision.
+
+| x87 game frame | Default | `BRIDGE32_X87_POINTERS=fault` |
+|---|---:|---:|
+| 16 entities | 2.93 µs | 2.86 µs |
+| 64 entities | 23.5 µs | 22.3 µs |
+| 256 entities | 252 µs | 237 µs |
+
+**Math functions on a MinGW host.** Part 10 called the C runtime's math functions with no x87 state saved, except on a MinGW-built host, whose own math library is x87 code; there every `asin` or `tan` still paid `fnstenv` and `fldenv` twice. The benchmark's game frame calls `asin` once per entity, which is a large part of why the small frames are at 1.6x to 1.85x on the Zen+ desktop (a MinGW build) and at 1.2x on the Linux machine. On a MinGW x86-64 host `msvcrt_math.c` now calls the Windows C runtime's functions through the import table instead of libmingwex's. Those are SSE code, as on an MSVC host, and they are what a guest that imports `asin` from `msvcrt.dll` asks for. Each one is tried once with the x87 register stack full; only a function that leaves the eight values, the stack top and the error bits untouched is called the new way, and the others keep the old path. The reference side of the benchmark and of the Lua test is compiled with `tests/harness/crt_math.h` on such a host, so both sides call the same functions. This part could only be compiled here (with the MinGW-w64 cross compiler), not run: CI has no MinGW-built host, so the Zen+ desktop is where it is tested and timed.
+
+**`pop`** is two host instructions instead of three (the load goes straight to the guest register). No measurable change.
+
 ## Plan towards 2x
 
 1. **Hardware float fast paths (no JIT): done** for SSE and x87 on x86-64 hosts (see above). ARM64 hosts keep the software core, as the backlog requires.

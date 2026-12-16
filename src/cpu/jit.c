@@ -1091,7 +1091,8 @@ static void store_fip(jc *j, int i)
 {
     const b32_insn *in = &j->b->insn[i];
     mov_mi(j, 4, CPU(O_FPU(fip)), in->addr);
-    mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
+    /* x87_ptr_fault: inline x87 code runs with every exception masked */
+    if (!j->c->x87_ptr_fault) mov_mi(j, 2, CPU(O_FPU(fop)), in->imm2 & 0xFFFF);
 }
 /* fdp = host register base + disp. Uses rax. */
 static void store_fdp(jc *j, int base, int32_t disp)
@@ -1207,7 +1208,7 @@ static int emit_x87(jc *j, const b32_insn *in)
     if (k & B32_X87J_SWAX) flush_fdp(j);           /* eax may be the register */
     if (in->mem) { mop m = GMEM(RDX); O(j, 4, 0xD8u | x, 1, (int)(mrm >> 3) & 7, -1, &m, 0); }
     else { eb(j, 0xD8u | x); eb(j, mrm); }
-    if (in->mem && !(k & B32_X87J_CTRL)) {
+    if (in->mem && !(k & B32_X87J_CTRL) && !j->c->x87_ptr_fault) {
         /* fdp, after the access: a fault must find the old one */
         uint32_t base = j->c->seg_base[in->seg];
         j->dpend = 0;
@@ -1510,6 +1511,12 @@ static int emit_insn(jc *j, const b32_insn *in)
     case 0x58: case 0x59: case 0x5A: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x5F:
         if (v != 2 || in->fn != T->pop_r[2] || !ss_flat(j)) return 0;
         guard(j, RSI, 4, GR);
+        if (in->reg != B32_ESP) {
+            /* a load that faults leaves its register alone */
+            mov_rm(j, 4, G[in->reg], GMEM(RSI));
+            lea(j, 4, RSI, M(RSI, 4));
+            return 1;
+        }
         mov_rm(j, 4, RAX, GMEM(RSI));
         lea(j, 4, RSI, M(RSI, 4));
         mov_rr(j, 4, G[in->reg], RAX);
@@ -3045,7 +3052,11 @@ int b32_jit_create(b32_cpu *c)
     J->slot = c->mem->gbase ? arena_add(J) : -1;
     J->fast = J->slot >= 0;
     c->jit_mbase = J->fast ? c->mem->gbase : c->mbase;
-    J->shadow = J->fast ? shadow_reserve() : NULL;
+    {
+        /* BRIDGE32_JIT_SHADOW=0: jump tables through the eip table, as other indirect jumps */
+        const char *env = getenv("BRIDGE32_JIT_SHADOW");
+        J->shadow = J->fast && !(env && env[0] == '0') ? shadow_reserve() : NULL;
+    }
 #if defined(_WIN32)
     {
         /* UNWIND_INFO for the prolog in gen_shared: version 1, prolog 16

@@ -6,10 +6,14 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 isnotnullable
  */
+#if !defined(_WIN32)
+#  define _POSIX_C_SOURCE 200112L   /* setenv */
+#endif
 #include "b32test.h"
 #include "env.h"
 #include "progs.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static void put_double(env *e, uint32_t a, double d)
@@ -194,11 +198,61 @@ static void fp_models(void)
     env_free(&e);
 }
 
+/* The x87's last-instruction pointers as fnstenv shows them. By default
+ * every non-control instruction records its address, opcode and operand
+ * address. With BRIDGE32_X87_POINTERS=fault the opcode and the operand
+ * address are recorded only while an x87 exception is unmasked. JIT and
+ * interpreter, both settings. */
+static void pointers_env(const char *v)
+{
+#if defined(_WIN32)
+    _putenv_s("BRIDGE32_X87_POINTERS", v ? v : "");
+#else
+    if (v) setenv("BRIDGE32_X87_POINTERS", v, 1); else unsetenv("BRIDGE32_X87_POINTERS");
+#endif
+}
+static void pointers(void)
+{
+    static const uint8_t prog[] = {
+        0xD9, 0x05, 0x00, 0x00, 0x50, 0x00,     /* fld dword [0x500000] */
+        0xD9, 0x35, 0x40, 0x00, 0x50, 0x00,     /* fnstenv [0x500040]: masks everything */
+        0xD9, 0x2D, 0x20, 0x00, 0x50, 0x00,     /* fldcw [0x500020]: invalid unmasked */
+        0xD8, 0x05, 0x04, 0x00, 0x50, 0x00,     /* fadd dword [0x500004] */
+        0xD9, 0x35, 0x60, 0x00, 0x50, 0x00,     /* fnstenv [0x500060] */
+        0xCC
+    };
+    static const uint16_t cw = 0x037E;
+    int mode, pass;
+    for (mode = 0; mode < 2; mode++) {
+        pointers_env(mode ? "fault" : NULL);
+        for (pass = 0; pass < 2; pass++) {
+            env e; b32_exit_info i; b32_exit r;
+            uint32_t a[3], b[3];
+            if (!env_init(&e)) { CHECK(0); break; }
+            b32_cpu_set_jit(e.c, pass);
+            b32_mem_write(e.m, 0x500020, &cw, 2);
+            r = RUN(&e, prog, &i);
+            CHECK_EQ(r, B32_EXIT_INT);
+            b32_mem_read(e.m, 0x500040 + 12, a, 12);
+            b32_mem_read(e.m, 0x500060 + 12, b, 12);
+            CHECK_EQ(a[0], PROG_ORG);
+            CHECK_EQ(a[1] >> 16, mode ? 0u : 0x105u);
+            CHECK_EQ(a[2], mode ? 0u : 0x500000u);
+            CHECK_EQ(b[0], PROG_ORG + 18);
+            CHECK_EQ(b[1] >> 16, 0x005u);
+            CHECK_EQ(b[2], 0x500004u);
+            env_free(&e);
+        }
+    }
+    pointers_env(NULL);
+}
+
 B32T_SUITE(b32t_fpu) = {
     { "fpu.arith", arith },
     { "fpu.save_restore", save_restore },
     { "fpu.deferred_fault", deferred_fault },
     { "fpu.stack_overflow", stack_overflow },
+    { "fpu.pointers", pointers },
     { "simd.basic", simd_basic },
     { "simd.fault", simd_fault },
     { "simd.fp_models", fp_models },
