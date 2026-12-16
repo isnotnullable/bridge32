@@ -164,8 +164,9 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
  * x87 instructions of its own, so the guest's x87 state may stay in the
  * host's x87 across the call. kind 3: a call bridge function that does
  * not look at the guest's x87 state and at most returns a float, which
- * the bridge pushes; it may use the host's x87 itself. Otherwise kind
- * is 1. */
+ * the bridge pushes; it may use the host's x87 itself. kind 4: one of
+ * those that does not use the host's x87 either, so that the guest's
+ * state can stay there across it. Otherwise kind is 1. */
 void b32_proc_last_import_leaf(b32_process *p, int kind);
 /* Lets translated code call the function behind HLE entry idx itself when
  * that is a call bridge function with only 32-bit stack arguments and

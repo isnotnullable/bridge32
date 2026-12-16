@@ -342,6 +342,65 @@ static void t_direct_call(void)
     CHECK(!memcmp(out[0], out[1], sizeof out[0]));
 }
 
+/* Math functions whose host side does not use the x87 are called with the
+ * guest's x87 state still in the host's (leaf kind 4, call_fn_fd in jit.c).
+ * Each one is called with the register stack empty, partly filled and
+ * full; a host function that did use the x87 would show with the full
+ * stack. The interpreter must agree, register stack overflow included. */
+static void t_x87_fp_direct(void)
+{
+    static const char *const names[] = {
+        "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10",
+        "sqrt", "floor", "ceil", "fabs", "atan2", "pow", "fmod", "_hypot", "ldexp", "frexp", "modf"
+    };
+    static const int depth[] = { 0, 3, 7, 8 };
+    size_t n, d;
+    for (n = 0; n < sizeof names / sizeof names[0]; n++) {
+        for (d = 0; d < sizeof depth / sizeof depth[0]; d++) {
+            uint8_t fx[2][512];
+            uint32_t eax[2];
+            int pass;
+            for (pass = 0; pass < 2; pass++) {
+                ctx x_, *x = &x_;
+                b32_mem *m;
+                b32_exit_info info;
+                const uint32_t code = 0x6F000000u, data = 0x6F001000u;
+                uint32_t fn, ret = 0;
+                uint8_t prog[96], *q = prog;
+                int k;
+                CHECK(setup(x));
+                b32_cpu_set_jit(b32_process_cpu(x->p), pass);
+                m = b32_process_mem(x->p);
+                fn = b32_proc_lookup(x->p, "msvcrt.dll", names[n], 0);
+                CHECK(fn != 0);
+                for (k = 0; k < depth[d]; k++) { *q++ = 0xD9; *q++ = 0xE8; }        /* fld1 */
+                /* the arguments: 0.5, then a double that is also a valid
+                 * pointer (frexp, modf) and an int (ldexp) in its low half */
+                *q++ = 0x68; memcpy(q, "\0\0\0\x40", 4); q += 4;                    /* push 0x40000000 */
+                *q++ = 0x68; memcpy(q, &data, 4); q += 4;                           /* push data */
+                *q++ = 0x68; memcpy(q, "\0\0\xE0\x3F", 4); q += 4;                  /* push 0x3FE00000 */
+                *q++ = 0x6A; *q++ = 0;                                              /* push 0 */
+                *q++ = 0xB8; memcpy(q, &fn, 4); q += 4; *q++ = 0xFF; *q++ = 0xD0;   /* mov eax, fn; call eax */
+                *q++ = 0x83; *q++ = 0xC4; *q++ = 16;                                /* add esp, 16 */
+                *q++ = 0xC3;
+                CHECK_EQ(b32_mem_map(m, code, 0x2000, B32_PROT_RWX), B32_OK);
+                b32_mem_write(m, code, prog, (size_t)(q - prog));
+                memset(&info, 0, sizeof info);
+                CHECK_EQ(b32_process_call(x->p, code, B32_CDECL, NULL, 0, &ret, &info), B32_EXIT_NONE);
+                b32_cpu_get_fxstate(b32_process_cpu(x->p), fx[pass]);
+                eax[pass] = ret;
+                b32_process_destroy(x->p);
+            }
+            /* control, status and tag words, and the registers; not fip/fdp */
+            if (memcmp(fx[0], fx[1], 6) || memcmp(fx[0] + 32, fx[1] + 32, 128))
+                printf("  %s with %d on the stack\n", names[n], depth[d]);
+            CHECK(!memcmp(fx[0], fx[1], 6));
+            CHECK(!memcmp(fx[0] + 32, fx[1] + 32, 128));
+            CHECK_EQ(eax[0], eax[1]);
+        }
+    }
+}
+
 static void t_fpcontrol(void)
 {
     ctx x_, *x = &x_;
@@ -743,6 +802,7 @@ B32T_SUITE(b32t_win32) = {
     { "win32.fpcontrol", t_fpcontrol },
     { "win32.x87_across_fault", t_x87_across_fault },
     { "win32.x87_fp_leaf", t_x87_fp_leaf },
+    { "win32.x87_fp_direct", t_x87_fp_direct },
     { "win32.direct_call", t_direct_call },
     { "win32.setjmp", t_setjmp },
     { "win32.memory_modules", t_memory_modules },

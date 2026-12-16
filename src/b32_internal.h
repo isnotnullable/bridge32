@@ -222,6 +222,7 @@ struct b32_cpu {
     uint16_t jit_host_fcw;    /* the host's x87 control word meanwhile    */
     uint16_t jit_nx_fcw;      /* the x87 control word at call_fn_nx       */
     uint8_t jit_nx;           /* inside a function called by call_fn_nx   */
+    uint8_t jit_fdir;         /* inside one called by call_fn_fd          */
     uint8_t jit_off;          /* the user turned the JIT off              */
     uint8_t flush_req;        /* translated code assumed something that changed */
 
