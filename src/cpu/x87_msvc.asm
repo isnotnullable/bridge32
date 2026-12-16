@@ -73,4 +73,63 @@ done:
     ret
 b32_x87_op ENDP
 
+; void b32_x87_trans(unsigned op, const void *a, const void *b, void *r0, void *r1, uint16_t *sw)
+; a is st0 and b st1. op: 0 fsin, 1 fcos, 2 fsincos (r0 = sin, r1 = cos),
+; 3 fptan (r0 = tan, r1 = 1), 4 fpatan, 5 fyl2x, 6 fyl2xp1, 7 f2xm1.
+; The caller keeps sin, cos and tan to operands in range (no C2).
+b32_x87_trans PROC
+    mov     rax, [rsp+48]           ; sw
+    mov     r10, [rsp+40]           ; r1
+    cmp     ecx, 4
+    jb      unary
+    cmp     ecx, 7
+    je      unary
+    fld     tbyte ptr [r8]          ; st1 = b
+    fld     tbyte ptr [rdx]         ; st0 = a
+    cmp     ecx, 4
+    je      t_patan
+    cmp     ecx, 5
+    je      t_yl2x
+    fyl2xp1
+    jmp     one
+t_patan:
+    fpatan
+    jmp     one
+t_yl2x:
+    fyl2x
+    jmp     one
+unary:
+    fld     tbyte ptr [rdx]
+    cmp     ecx, 0
+    je      t_sin
+    cmp     ecx, 1
+    je      t_cos
+    cmp     ecx, 2
+    je      t_sincos
+    cmp     ecx, 3
+    je      t_ptan
+    f2xm1
+    jmp     one
+t_sin:
+    fsin
+    jmp     one
+t_cos:
+    fcos
+    jmp     one
+t_sincos:
+    fsincos
+    jmp     two
+t_ptan:
+    fptan
+two:
+    fnstsw  word ptr [rax]
+    fstp    tbyte ptr [r10]
+    fstp    tbyte ptr [r9]
+    ret
+one:
+    fnstsw  word ptr [rax]
+    fstp    tbyte ptr [r9]
+    ret
+b32_x87_trans ENDP
+
 END
