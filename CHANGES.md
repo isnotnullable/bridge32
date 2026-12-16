@@ -6,11 +6,20 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #32: JIT: jump tables through a shadow of host code addresses; more leaves (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #32: README (history row), PERFORMANCE part 11 (jump tables, and what the per-block costs in tight loops are worth), ROADMAP; CHANGES, with PR #31's hashes |
+| 7c046e3 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: `jmp [table + index*4]` and `mov reg, [table + index*4]`; `jmp reg` load the host code's address from a shadow of the guest's table (8 GiB reserved, pages made on demand for read-only guest pages, flushed with the translator); 32-bit host `idiv` after `cdq`. Tests `cpu.jump_tables`, jitdiff `idiv` with a 64-bit dividend |
+| b7b45eb | 2026-12-16 | isnotnullable (Fable 5.2) | Win32: character classification and conversion, integer and string conversions, `MultiByteToWideChar`, `WideCharToMultiByte` and other small kernel32 functions are leaves for the JIT. Test `win32.leaf_calls` |
+
 ### PR #31: JIT: math functions with no x87 state saved; Lua parts in the benchmark (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #31; CHANGES for the merge |
+| dbaf8d4 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #31 into main |
+| 8681cbe | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #31; CHANGES for the merge |
 | 189b879 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #31: README (history row, Threadripper figures at #30 and Lua by part there), PERFORMANCE part 10, ROADMAP; CHANGES |
 | 08888a7 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: math functions whose host side never uses the x87 are called with the guest's x87 state in place (leaf kind 4, `call_fn_fd`); `sqrt` computed with `sqrtsd`; unit test `win32.x87_fp_direct` |
 | cee8c79 | 2026-12-16 | isnotnullable (Fable 5.2) | Benchmark: `--lua-script FILE` on `b32_bench` and the two native-32 programs; the Lua script's parts in `tests/bench/lua_parts` |

@@ -119,7 +119,8 @@ Three figures are tracked: integer code, a Lua script, and a floating-point game
 | Math functions of the C runtime without the x87 state save and restore (#26, `17ba346`) | 1.2x (9.9 ms) | 1.9x (70 ms) | 1.6x (4.0 µs) | 1.7x (3.6 µs) | 1.1x / 2.6x / 4.9x / 4.4x |
 | Built-in C runtime functions called straight from translated code; the x87 state kept across heap calls and string instructions; single `movs` and `stos` inline ([#30](https://github.com/isnotnullable/bridge32/pull/30), `bda1519`) | 1.2x (9.9 ms) | 1.6x (59 ms) | 1.6x (4.0 µs) | 1.7x (3.6 µs) | 1.1x / 2.2x / 4.9x / 4.4x |
 | Math functions of the C runtime called with no x87 state saved at all, where the host's math library works in SSE registers (#31, `08888a7`) | 1.2x (9.9 ms) | 1.6x (61 ms) | 1.2x (3.0 µs) | 1.2x (2.6 µs) | 1.2x / 2.2x / 3.6x / 3.1x |
-| **Latest measured** (#31, `08888a7`) | **1.2x** | **1.6x** | **1.2x** | **1.2x** | |
+| Jump tables (a `switch`, an interpreter's dispatch) through a shadow table of host code addresses; more character and number conversion functions of the C runtime called as leaves; 32-bit `idiv` after `cdq` (#32, `7c046e3`) | 1.2x (9.9 ms) | 1.5x (56 ms) | 1.2x (3.0 µs) | 1.2x (2.6 µs) | 1.2x / 2.1x / 3.6x / 3.1x |
+| **Latest measured** (#32, `7c046e3`) | **1.2x** | **1.5x** | **1.2x** | **1.2x** | |
 | Target | 2x | 2x | 2x | 2x | |
 
 <!-- Later performance pull requests each add a row above "Latest measured", measured with tools/perf_history.py (with --native32 and --cpu) on the machine described below, and update the "Latest measured" row. Include the previous row's commit in the run: if it does not reproduce its figures, the machine has changed, and every row is measured again. -->
