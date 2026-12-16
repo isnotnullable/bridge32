@@ -75,6 +75,11 @@
  *     poll every other time round (put_off). A
  *     handler that asks for a stop (a write to translated code) gets it
  *     right after its own instruction.
+ *   - A run of pushes and pops moves esp once (sp_flush), and in the
+ *     default pointer mode the x87's pending fip is carried across the
+ *     blocks of a unit (fip_goes_on). A call bridge function the embedder
+ *     registered is called with the guest's x87 state parked in the
+ *     host's (call_fn_fp, b32_jit_unpark).
  *   - Instructions that may run a nested guest call (HLE traps) or end the
  *     run (int, hlt, faults decoded as instructions) are left to the run
  *     loop, which executes them with the interpreter after the host code.
