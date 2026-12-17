@@ -4,12 +4,16 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 isnotnullable
  */
+#if defined(_WIN32)
+#  define _CRT_RAND_S             /* rand_s, for b32_hrandom */
+#endif
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #  define _POSIX_C_SOURCE 200809L
 #endif
 #include "host.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct { void (*fn)(void *); void *arg; } start_info;
 
@@ -79,10 +83,24 @@ uint64_t b32_hclock_us(void)
            (uint64_t)(n.QuadPart % f.QuadPart) * 1000000u / (uint64_t)f.QuadPart;
 }
 
+void b32_hrandom(void *buf, size_t n)
+{
+    uint8_t *b = (uint8_t *)buf;
+    while (n) {
+        unsigned v = 0;
+        size_t k = n < sizeof v ? n : sizeof v;
+        if (rand_s(&v) != 0) v = (unsigned)b32_hclock_us() * 2654435761u;
+        memcpy(b, &v, k);
+        b += k;
+        n -= k;
+    }
+}
+
 #else
 
 #include <errno.h>
 #include <sched.h>
+#include <stdio.h>
 #include <time.h>
 
 void b32_hlock_init(b32_hlock *l) { pthread_mutex_init(&l->m, NULL); }
@@ -149,6 +167,22 @@ uint64_t b32_hclock_us(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+void b32_hrandom(void *buf, size_t n)
+{
+    FILE *f = fopen("/dev/urandom", "rb");
+    size_t got = f ? fread(buf, 1, n, f) : 0;
+    if (f) fclose(f);
+    if (got < n) {
+        /* no /dev/urandom: the clock, stirred; not for real secrets */
+        uint64_t x = b32_hclock_us() ^ (uint64_t)(uintptr_t)buf;
+        uint8_t *b = (uint8_t *)buf;
+        for (; got < n; got++) {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            b[got] = (uint8_t)(x >> 24);
+        }
+    }
 }
 
 #endif

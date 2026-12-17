@@ -1,12 +1,14 @@
 /*
- * The odd functions old DLLs import from user32, winmm and advapi32:
- * message boxes (logged), wsprintf, the multimedia timer, the user name
- * and a registry that has nothing in it.
+ * The odd functions old DLLs import from user32, winmm, advapi32 and
+ * bcrypt: message boxes (logged), wsprintf, the multimedia timer, the user
+ * name, a registry that has nothing in it, and random bytes from the
+ * host's generator (CryptGenRandom, BCryptGenRandom).
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 isnotnullable
  */
 #include "win32.h"
+#include "../host.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -76,6 +78,43 @@ FN(a_GetUserNameA)
 FN(a_not_found) { USE; r->i = W32_ERROR_FILE_NOT_FOUND; }
 FN(a_denied) { USE; r->i = W32_ERROR_ACCESS_DENIED; }
 
+/* The random generator's providers: one pseudo handle, 1. Hashes, keys
+ * and the rest of CryptoAPI are not there. */
+FN(a_CryptAcquireContext) { USE; if (a[0].p) w32_wr32(w, a[0].p, 1); r->i = 1; }
+FN(a_true) { USE; r->i = 1; }
+/* CryptGenRandom(provider, length, buffer) */
+FN(a_CryptGenRandom)
+{
+    uint8_t *q;
+    USE;
+    q = a[1].u ? w32_wr(w, a[2].p, a[1].u) : NULL;
+    if (a[1].u && !q) return;
+    b32_hrandom(q, a[1].u);
+    r->i = 1;
+}
+/* RtlGenRandom (advapi32's SystemFunction036)(buffer, length) */
+FN(a_RtlGenRandom)
+{
+    uint8_t *q;
+    USE;
+    q = a[1].u ? w32_wr(w, a[0].p, a[1].u) : NULL;
+    if (a[1].u && !q) return;
+    b32_hrandom(q, a[1].u);
+    r->i = 1;
+}
+/* BCryptGenRandom(algorithm, buffer, length, flags): an NTSTATUS, 0 on success */
+FN(b_BCryptGenRandom)
+{
+    uint8_t *q;
+    USE;
+    q = a[2].u ? w32_wr(w, a[1].p, a[2].u) : NULL;
+    if (a[2].u && !q) { r->u = 0xC000000Du; return; }   /* STATUS_INVALID_PARAMETER */
+    b32_hrandom(q, a[2].u);
+    r->u = 0;
+}
+/* BCryptOpenAlgorithmProvider(&handle, name, implementation, flags) */
+FN(b_BCryptOpenAlgorithmProvider) { USE; if (a[0].p) w32_wr32(w, a[0].p, 1); r->u = 0; }
+
 #define S B32_STDCALL
 static const w32_export user32[] = {
     { "MessageBoxA", "i(pppu)", S, u_MessageBoxA },
@@ -97,6 +136,16 @@ static const w32_export advapi32[] = {
     { "RegQueryValueExA", "i(uppppp)", S, a_not_found },
     { "RegSetValueExA", "i(upuupu)", S, a_denied },
     { "RegCloseKey", "i(u)", S, m_zero },
+    { "CryptAcquireContextA", "i(pppuu)", S, a_CryptAcquireContext },
+    { "CryptAcquireContextW", "i(pppuu)", S, a_CryptAcquireContext },
+    { "CryptReleaseContext", "i(uu)", S, a_true },
+    { "CryptGenRandom", "i(uup)", S, a_CryptGenRandom },
+    { "SystemFunction036", "i(pu)", S, a_RtlGenRandom },
+};
+static const w32_export bcrypt[] = {
+    { "BCryptGenRandom", "u(ppuu)", S, b_BCryptGenRandom },
+    { "BCryptOpenAlgorithmProvider", "u(pppu)", S, b_BCryptOpenAlgorithmProvider },
+    { "BCryptCloseAlgorithmProvider", "u(uu)", S, m_zero },
 };
 #undef S
 
@@ -105,4 +154,5 @@ void w32_misc_init(b32_win32 *w)
     w32_register(w, "user32", user32, sizeof user32 / sizeof user32[0]);
     w32_register(w, "winmm", winmm, sizeof winmm / sizeof winmm[0]);
     w32_register(w, "advapi32", advapi32, sizeof advapi32 / sizeof advapi32[0]);
+    w32_register(w, "bcrypt", bcrypt, sizeof bcrypt / sizeof bcrypt[0]);
 }

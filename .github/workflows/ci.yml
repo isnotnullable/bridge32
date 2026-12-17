@@ -237,3 +237,127 @@ jobs:
           cmake --build build-native32 --config Release
           $zlib = (Get-ChildItem build-zlib32/Release -Filter *.dll | Select-Object -First 1).FullName
           ./build-native32/Release/b32_bench_native32_dll.exe build-bench/Release/bench.dll --zlib $zlib --lua build-lua32/Release/lua54.dll
+
+  # The 1.0 test suite (tests/realworld/rc): SQLite,
+  # libjpeg-turbo, libpng, libvorbis, LAME, ODE, Box2D, FreeType and
+  # OpenSSL's libcrypto, each built by 32-bit MSVC from its own sources
+  # with a small driver. The same DLL files run natively in a 32-bit
+  # process and through bridge32, and their transcripts must match.
+  rc-windows:
+    name: 1.0 suite DLLs (MSVC, against native 32-bit)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NASM (OpenSSL's and libjpeg-turbo's assembly)
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Fetch the sources
+        shell: bash
+        run: tests/realworld/rc/fetch.sh rc-src
+      - name: Cache OpenSSL
+        id: openssl-cache
+        uses: actions/cache@v4
+        with:
+          path: openssl-x86
+          key: openssl-3.5.10-vc-win32-static-nasm-1
+      - name: Build OpenSSL's libcrypto (32-bit, static, with its assembly)
+        if: steps.openssl-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $prefix = "${{ github.workspace }}\openssl-x86"
+          $env:Path = "C:\Strawberry\perl\bin;" + $env:Path
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" x86 && cd rc-src\openssl && perl Configure VC-WIN32 no-shared no-tests no-docs no-apps --prefix=$prefix --openssldir=$prefix\ssl --libdir=lib && nmake /S build_libs && nmake /S install_dev"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Build the DLLs (MSVC Win32, static CRT)
+        shell: pwsh
+        run: |
+          $s = "${{ github.workspace }}/rc-src"
+          cmake -S tests/realworld/rc -B build-rc -A Win32 "-DRC_SQLITE=$s/sqlite" "-DRC_ZLIB=$s/zlib" "-DRC_PNG=$s/png" `
+            "-DRC_JPEG=$s/jpeg" "-DRC_OGG=$s/ogg" "-DRC_VORBIS=$s/vorbis" "-DRC_LAME=$s/lame" "-DRC_ODE=$s/ode" `
+            "-DRC_BOX2D=$s/box2d" "-DRC_FREETYPE=$s/freetype" "-DRC_OPENSSL=${{ github.workspace }}/openssl-x86"
+          cmake --build build-rc --config Release
+          Get-ChildItem build-rc/out
+      - name: Run them natively in a 32-bit process
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          cmake -S tests/realworld/rc_native32 -B build-rc-native32 -A Win32
+          cmake --build build-rc-native32 --config Release
+          New-Item -ItemType Directory -Force rc-native | Out-Null
+          $o = "build-rc/out"
+          ./build-rc-native32/Release/b32_rc_native32.exe --save rc-native --bench `
+            $o/rc_sqlite.dll $o/rc_jpeg.dll $o/rc_png.dll $o/rc_vorbis.dll $o/rc_lame.dll $o/rc_ode.dll $o/rc_box2d.dll `
+            "$o/rc_freetype.dll@rc-src/DejaVuSans.ttf" $o/rc_crypto.dll
+      - name: Keep the DLLs and the native transcripts for the Linux run (and for a look at a failure)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-dlls
+          path: |
+            build-rc/out/*.dll
+            rc-native/
+            rc-src/DejaVuSans.ttf
+          retention-days: 7
+      - name: Build bridge32
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64 "-DBRIDGE32_RC_DIR=${{ github.workspace }}/build-rc/out" `
+            "-DBRIDGE32_RC_EXPECT=${{ github.workspace }}/rc-native" "-DBRIDGE32_RC_FONT=${{ github.workspace }}/rc-src/DejaVuSans.ttf"
+          cmake --build build --config Release --target b32_rctest
+      - name: Through bridge32, against the native transcripts
+        timeout-minutes: 20
+        run: ctest --test-dir build -C Release -R "^rc_" --output-on-failure --timeout 600
+      - name: The same through the interpreter only
+        timeout-minutes: 30
+        env:
+          BRIDGE32_JIT: 0
+        run: ctest --test-dir build -C Release -R "^rc_" --output-on-failure --timeout 900
+      - name: Benchmark against the native 32-bit run (rough on shared runners)
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $o = "build-rc/out"
+          ./build/tests/Release/b32_rctest.exe --bench --native rc-native --root build/tests `
+            $o/rc_sqlite.dll $o/rc_jpeg.dll $o/rc_png.dll $o/rc_vorbis.dll $o/rc_lame.dll $o/rc_ode.dll $o/rc_box2d.dll `
+            "$o/rc_freetype.dll@rc-src/DejaVuSans.ttf" $o/rc_crypto.dll
+
+  # The very same MSVC-built DLL files through bridge32 on Linux, against
+  # the transcripts the Windows job recorded natively.
+  rc-linux:
+    name: 1.0 suite DLLs (Linux host, against native 32-bit)
+    needs: rc-windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc-dlls
+          path: rc
+      - name: Build bridge32
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_WERROR=ON \
+            -DBRIDGE32_RC_DIR=$PWD/rc/build-rc/out -DBRIDGE32_RC_EXPECT=$PWD/rc/rc-native \
+            -DBRIDGE32_RC_FONT=$PWD/rc/rc-src/DejaVuSans.ttf
+          cmake --build build --target b32_rctest
+      - name: Through bridge32
+        timeout-minutes: 20
+        run: ctest --test-dir build -R "^rc_" --output-on-failure
+      - name: With page-flag checks in translated code
+        timeout-minutes: 20
+        env:
+          BRIDGE32_FASTMEM: 0
+        run: ctest --test-dir build -R "^rc_" --output-on-failure
+      - name: Through the interpreter only
+        timeout-minutes: 30
+        env:
+          BRIDGE32_JIT: 0
+        run: ctest --test-dir build -R "^rc_" --output-on-failure --timeout 900
+      - name: Benchmark (rough on shared runners; native times are the Windows runner's)
+        timeout-minutes: 30
+        run: |
+          o=rc/build-rc/out
+          ./build/tests/b32_rctest --bench --root build/tests $o/rc_sqlite.dll $o/rc_jpeg.dll $o/rc_png.dll \
+            $o/rc_vorbis.dll $o/rc_lame.dll $o/rc_ode.dll $o/rc_box2d.dll "$o/rc_freetype.dll@rc/rc-src/DejaVuSans.ttf" $o/rc_crypto.dll

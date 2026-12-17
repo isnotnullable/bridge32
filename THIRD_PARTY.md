@@ -17,6 +17,10 @@ Nothing. The library depends only on the C standard library (including libm, for
 | MSVC | building the test DLLs on Windows; no Microsoft runtime is linked into them | Microsoft licence |
 | zlib 1.3.1 | the real-world DLL check (`tests/realworld/zlibtest.c`). CI clones it at the `v1.3.1` tag and builds it as a 32-bit DLL and natively; none of it is committed | zlib licence |
 | Lua 5.4.7 | the real-world DLL check (`tests/realworld/luatest.c`). CI clones it at the `v5.4.7` tag and builds it as a 32-bit DLL and natively; none of it is committed | MIT |
+| The 1.0 test suite's libraries | the suite in `tests/realworld/rc`. `tests/realworld/rc/fetch.sh` fetches each at a pinned release, CI builds it into a 32-bit DLL with a driver of this project's own, and none of it is committed: SQLite 3.55.0 (public domain), libjpeg-turbo 3.2.1 (IJG and BSD-3-Clause), libpng 1.6.59 (libpng licence), libogg 1.3.6 and libvorbis 1.3.7 (BSD-3-Clause), LAME 3.100 (LGPL-2.0), ODE 0.16.6 (BSD-3-Clause, or LGPL-2.1), Box2D 3.2.0 (MIT), FreeType 2.14.3 (FreeType licence, or GPL-2.0), OpenSSL 3.5.10 (Apache-2.0) | as listed |
+| DejaVu Sans 2.37 | the font the FreeType driver renders; fetched, never committed | Bitstream Vera and DejaVu licence |
+| Strawberry Perl, NASM | building OpenSSL and libjpeg-turbo's assembly in CI | Perl: Artistic or GPL; NASM: BSD-2-Clause |
+| Quake 2 game DLLs | `b32_q2smoke` reads them from an installed copy of the game, by hand; never committed or fetched | id Software's licence |
 | MSVC C++ compiler | building the exception test DLL `tests/realworld/eh` (guest test input; the library is C) | Microsoft licence |
 | GitHub Actions `actions/checkout` | CI | MIT |
 
