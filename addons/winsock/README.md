@@ -25,11 +25,11 @@ b32_process_load(p, "gamex86.dll", data, size, 0, &m);
 b32_process_destroy(p);            /* also closes the guest's sockets    */
 ```
 
-A host that would rather send the guest's networking through its own code can leave the add-on out, or keep it and replace any single function with `b32_process_add_import_sig`.
+A host that would rather send the guest's networking through its own code can leave the add-on out, or keep it and replace single functions with `b32_process_add_import_sig`. Replace them by ordinal too (`b32_process_add_import_ordinal_sig`): MSVC's `ws2_32.lib` and `wsock32.lib` import most of these by ordinal.
 
 ## What it provides
 
-Under both DLL names, by name and by ordinal (the ordinals are the same in `wsock32.dll` and `ws2_32.dll`):
+Under both DLL names, by name and by ordinal. The ordinals are Windows' own, which differ in three places: `inet_addr`, `inet_ntoa` and `ioctlsocket` are 10, 11 and 12 in `wsock32.dll` and 11, 12 and 10 in `ws2_32.dll`.
 
 | Area | Functions |
 |---|---|

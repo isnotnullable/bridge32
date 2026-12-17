@@ -48,7 +48,9 @@ static int setup_with(ctx *x, int override)
     if (!x->p) return 0;
     if (b32_process_add_win32(x->p, NULL) != B32_OK) return 0;
     if (b32_winsock_add(x->p) != B32_OK) { printf("    b32_winsock_add failed\n"); return 0; }
-    if (override && b32_process_add_import_sig(x->p, "ws2_32", "htons", B32_CC_STDCALL, "u(u)", my_htons, NULL) != B32_OK)
+    /* by name and by ordinal: MSVC's ws2_32.lib imports by ordinal */
+    if (override && (b32_process_add_import_sig(x->p, "ws2_32", "htons", B32_CC_STDCALL, "u(u)", my_htons, NULL) != B32_OK ||
+                     b32_process_add_import_ordinal_sig(x->p, "ws2_32", 9, B32_CC_STDCALL, "u(u)", my_htons, NULL) != B32_OK))
         return 0;
     snprintf(path, sizeof path, "%s/netdll.dll", dll_dir);
     f = fopen(path, "rb");
