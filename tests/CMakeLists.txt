@@ -14,6 +14,7 @@ add_executable(b32_unit
   unit/test_fpu.c
   unit/test_bridge.c
   unit/test_win32.c
+  unit/test_api.c
 )
 target_include_directories(b32_unit PRIVATE harness ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(b32_unit PRIVATE bridge32)

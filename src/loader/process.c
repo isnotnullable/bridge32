@@ -38,7 +38,7 @@ void b32_proc_error(b32_process *p, const char *fmt, ...)
     if (p->cfg.log) p->cfg.log(p->cfg.user, B32_LOG_ERROR, p->last_error);
 }
 
-const char *b32_process_last_error(const b32_process *p) { return p->last_error; }
+const char *b32_process_error_text(const b32_process *p) { return p->last_error; }
 
 void b32_norm_dll(const char *in, char *out)
 {
@@ -203,6 +203,7 @@ void b32_process_destroy(b32_process *p)
         p->teb = p->main_thread.teb;
         p->cpu = p->main_thread.cpu;
     }
+    b32_proc_run_destroy_hooks(p);
     b32_heap_destroy(p);
     b32_bridge_destroy(p);
     if (p->main_thread.cpu) b32_cpu_destroy(p->main_thread.cpu);
@@ -217,7 +218,7 @@ b32_mem *b32_process_mem(b32_process *p) { return p->mem; }
 /* ---- import registry ----------------------------------------------------- */
 
 b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
-                             b32_hle_fn fn, void *user, uint16_t pop_bytes)
+                             b32_raw_fn fn, void *user, uint16_t pop_bytes)
 {
     b32_import_entry *e;
     char key[256];
@@ -244,14 +245,14 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
 }
 
 b32_status b32_process_add_import(b32_process *p, const char *dll, const char *name,
-                                  b32_hle_fn fn, void *user, uint16_t pop_bytes)
+                                  b32_raw_fn fn, void *user, uint16_t pop_bytes)
 {
     if (!name || !fn) return B32_ERR_INVAL;
     return b32_proc_add_import(p, dll, name, 0, fn, user, pop_bytes);
 }
 
 b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, uint16_t ordinal,
-                                          b32_hle_fn fn, void *user, uint16_t pop_bytes)
+                                          b32_raw_fn fn, void *user, uint16_t pop_bytes)
 {
     if (!fn) return B32_ERR_INVAL;
     return b32_proc_add_import(p, dll, NULL, ordinal, fn, user, pop_bytes);

@@ -225,7 +225,7 @@ void b32_process_blocking_end(b32_process *p)
     if (t->unlocked > 0 && --t->unlocked == 0 && p->mt) take(p, t);
 }
 
-int b32_process_threaded(const b32_process *p) { return p ? p->mt : 0; }
+int b32_process_is_threaded(const b32_process *p) { return p ? p->mt : 0; }
 
 /* ---- a thread's memory and CPU ---------------------------------------------------- */
 
@@ -330,7 +330,7 @@ static void thread_main(void *arg)
         b32_exit r;
         t->state = B32_THREAD_RUNNING;
         b32_pe_thread_notify(p, 2);
-        r = b32_process_call(p, t->start, t->cdecl_start ? B32_CDECL : B32_STDCALL, &t->arg, 1, &ret, &info);
+        r = b32_process_call(p, t->start, t->cdecl_start ? B32_CC_CDECL : B32_CC_STDCALL, &t->arg, 1, &ret, &info);
         if (r == B32_EXIT_NONE) {
             t->exit_code = ret;
         } else if (!t->exiting && !p->dying) {

@@ -27,38 +27,9 @@
 
 /* ---- checked guest memory ----------------------------------------------------- */
 
-void w32_fault(b32_win32 *w, uint32_t a, int write)
-{
-    b32_cpu *c = w->p->cpu;
-    if (c->exit.reason != B32_EXIT_NONE) return;   /* keep the first one */
-    c->exit.reason = B32_EXIT_PAGE_FAULT;
-    c->exit.fault_addr = a;
-    c->exit.write = write;
-    c->exit.exec = 0;
-    c->exit.eip = c->eip;
-    c->exit.hle_index = c->hle_cur;
-    b32_proc_error(w->p, "%s of %08x in %s", write ? "write" : "read", (unsigned)a,
-                   c->hle_cur >= 0 ? "a built-in import" : "a host call");
-}
+void w32_fault(b32_win32 *w, uint32_t a, int write) { b32_process_raise_fault(w->p, a, write); }
 
-static uint8_t *check(b32_win32 *w, uint32_t a, uint32_t n, int write)
-{
-    b32_mem *m = w->p->mem;
-    uint32_t pg, last;
-    uint8_t need = write ? B32_PF_W : B32_PF_R;
-    if (!n) return m->base + a;
-    if ((uint64_t)a + n > 0x100000000ull) { w32_fault(w, a, write); return NULL; }
-    last = (a + n - 1) >> 12;
-    for (pg = a >> 12; pg <= last; pg++) {
-        uint8_t f = m->pflags[pg];
-        if (!(f & B32_PF_MAPPED) || !(f & need)) {
-            w32_fault(w, pg == a >> 12 ? a : pg << 12, write);
-            return NULL;
-        }
-        if (write && (f & B32_PF_CODE)) b32_mem_code_written(m, pg);
-    }
-    return m->base + a;
-}
+static uint8_t *check(b32_win32 *w, uint32_t a, uint32_t n, int write) { return b32_proc_check(w->p, a, n, write); }
 
 uint8_t *w32_rd(b32_win32 *w, uint32_t a, uint32_t n) { return check(w, a, n, 0); }
 uint8_t *w32_wr(b32_win32 *w, uint32_t a, uint32_t n) { return check(w, a, n, 1); }
@@ -512,11 +483,78 @@ void w32_handle_close(b32_win32 *w, uint32_t h)
     w32_handle *e = w32_handle_get(w, h, H_FREE);
     if (!e) return;
     if (e->type == H_THREAD) b32_proc_thread_unref(w->p, e->u.thread);
+    if (e->type == H_CUSTOM) {
+        /* cleared first: the close function may make or close handles */
+        const b32_win32_handle_type *t = e->u.custom.type;
+        void *obj = e->u.custom.obj;
+        memset(e, 0, sizeof *e);
+        if (t->close) t->close(w->p, obj);
+        return;
+    }
     if (e->type == H_FILE) w32_file_release(e->u.file);
     else if (e->type == H_FIND) w32_find_free(e->u.find);
     else if (e->type == H_HEAP) b32_heap_free_all(w->p, e->u.heap);
     memset(e, 0, sizeof *e);
 }
+
+/* ---- handles for add-on modules (include/bridge32/win32.h) ----------------------------------- */
+
+uint32_t b32_win32_handle_new(b32_process *p, const b32_win32_handle_type *type, void *obj)
+{
+    uint32_t h;
+    w32_handle *e;
+    if (!p || !p->win32 || !type) return 0;
+    h = w32_handle_new(p->win32, H_CUSTOM);
+    e = w32_handle_get(p->win32, h, H_CUSTOM);
+    if (!e) return 0;
+    e->u.custom.type = type;
+    e->u.custom.obj = obj;
+    return h;
+}
+
+void *b32_win32_handle_get(b32_process *p, uint32_t h, const b32_win32_handle_type *type)
+{
+    w32_handle *e;
+    if (!p || !p->win32 || !type) return NULL;
+    e = w32_handle_get(p->win32, h, H_CUSTOM);
+    return e && e->u.custom.type == type ? e->u.custom.obj : NULL;
+}
+
+b32_status b32_win32_handle_close(b32_process *p, uint32_t h)
+{
+    if (!p) return B32_ERR_INVAL;
+    if (!p->win32) return B32_ERR_UNSUPPORTED;
+    if (!w32_handle_get(p->win32, h, H_FREE)) return B32_ERR_NOTFOUND;
+    w32_handle_close(p->win32, h);
+    return B32_OK;
+}
+
+uint32_t b32_win32_event_new(b32_process *p, int manual_reset, int initially_set)
+{
+    uint32_t h;
+    w32_handle *e;
+    if (!p || !p->win32) return 0;
+    h = w32_handle_new(p->win32, H_EVENT);
+    e = w32_handle_get(p->win32, h, H_EVENT);
+    if (!e) return 0;
+    e->u.event.manual = manual_reset != 0;
+    e->u.event.set = initially_set != 0;
+    return h;
+}
+
+static b32_status event_put(b32_process *p, uint32_t h, int set)
+{
+    w32_handle *e;
+    if (!p) return B32_ERR_INVAL;
+    if (!p->win32) return B32_ERR_UNSUPPORTED;
+    e = w32_handle_get(p->win32, h, H_EVENT);
+    if (!e) return B32_ERR_NOTFOUND;
+    e->u.event.set = set;
+    if (set) b32_proc_notify(p);
+    return B32_OK;
+}
+b32_status b32_win32_event_set(b32_process *p, uint32_t h) { return event_put(p, h, 1); }
+b32_status b32_win32_event_reset(b32_process *p, uint32_t h) { return event_put(p, h, 0); }
 
 /* ---- modules ------------------------------------------------------------------------------- */
 

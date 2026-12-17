@@ -313,7 +313,7 @@ void b32_cpu_get_stats(const b32_cpu *c, b32_cpu_stats *out) { *out = c->stats; 
 
 /* ---- HLE ----------------------------------------------------------------- */
 
-int b32_cpu_add_hle(b32_cpu *c, b32_hle_fn fn, void *user)
+int b32_cpu_add_hle(b32_cpu *c, b32_raw_fn fn, void *user)
 {
     if (!c || !fn) return -1;
     if (c->hle_count == c->hle_cap) {
