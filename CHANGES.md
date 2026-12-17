@@ -167,7 +167,7 @@ A commit can't contain its own hash, so the commit that updates this file appear
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
 | 99e987b | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #34 into main |
-| 3d90353 | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_JIT_SHADOW=0`; on a MinGW x86-64 host the math functions call the Windows C runtime's (each tried once with the x87 register stack full before it is called with no x87 state saved), with `tests/harness/crt_math.h` for the reference side of the tests; `pop` in two host instructions; README (Threadripper figures at #33), PERFORMANCE part 12, ROADMAP; CHANGES, with PR #33's hashes |
+| 3d90353 | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_JIT_SHADOW=0`; on a MinGW x86-64 host the math functions call the Windows C runtime's (each tried once with the x87 register stack full before it is called with no x87 state saved), with `tests/harness/crt_math.h` for the reference side of the tests; `pop` in two host instructions; README (Zen+ desktop figures at #33), PERFORMANCE part 12, ROADMAP; CHANGES, with PR #33's hashes |
 | 42451d5 | 2026-12-16 | isnotnullable (Fable 5.2) | `BRIDGE32_X87_POINTERS=fault`: `fop` and `fdp` recorded only while an x87 exception is unmasked, as current CPUs do; off by default. Test `fpu.pointers` |
 
 ### PR #33: JIT: jump tables through a shadow of host code addresses; more leaves (branch `claude/project-thread-h9xkl4`)
@@ -196,7 +196,7 @@ A commit can't contain its own hash, so the commit that updates this file appear
 |---|---|---|---|
 | dbaf8d4 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #31 into main |
 | 8681cbe | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #31; CHANGES for the merge |
-| 189b879 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #31: README (history row, Threadripper figures at #30 and Lua by part there), PERFORMANCE part 10, ROADMAP; CHANGES |
+| 189b879 | 2026-12-16 | isnotnullable (Fable 5.2) | Docs for PR #31: README (history row, Zen+ desktop figures at #30 and Lua by part there), PERFORMANCE part 10, ROADMAP; CHANGES |
 | 08888a7 | 2026-12-16 | isnotnullable (Fable 5.2) | JIT: math functions whose host side never uses the x87 are called with the guest's x87 state in place (leaf kind 4, `call_fn_fd`); `sqrt` computed with `sqrtsd`; unit test `win32.x87_fp_direct` |
 | cee8c79 | 2026-12-16 | isnotnullable (Fable 5.2) | Benchmark: `--lua-script FILE` on `b32_bench` and the two native-32 programs; the Lua script's parts in `tests/bench/lua_parts` |
 | 0eaf09e | 2026-12-16 | isnotnullable (Fable 5.2) | README: the Windows CI figures of #30; CHANGES: PR #30's hashes |
@@ -208,7 +208,7 @@ A commit can't contain its own hash, so the commit that updates this file appear
 | 124858e | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #30 into main |
 | f4a9a1e | 2026-12-16 01:26 | isnotnullable (Fable 5.2) | CHANGES wording |
 | 9821c79 | 2026-12-16 01:23 | isnotnullable (Fable 5.2) | JIT: the x87 control word is kept across a handler that leaves with `longjmp` (Windows restores the one `setjmp` saw; 19 of 20,000 jitdiff programs differed there) |
-| 21b3dd5 | 2026-12-16 01:17 | isnotnullable (Fable 5.2) | Docs for PR #30: README (history row, Lua by part, the fixes of #28 confirmed on the Threadripper), PERFORMANCE part 9 and the call/return experiment's result on Zen+, ROADMAP; CHANGES |
+| 21b3dd5 | 2026-12-16 01:17 | isnotnullable (Fable 5.2) | Docs for PR #30: README (history row, Lua by part, the fixes of #28 confirmed on the Zen+ desktop), PERFORMANCE part 9 and the call/return experiment's result on Zen+, ROADMAP; CHANGES |
 | bda1519 | 2026-12-16 01:13 | isnotnullable (Fable 5.2) | JIT: built-in leaves with plain 32-bit stack arguments are called by translated code itself (`call_fn_dir`); the heap functions and `FlsGetValue`/`FlsSetValue` are leaves; string instructions keep the guest's x87 state in the host's, single `movs` and `stos` inline; `strcmp` tests the page flags itself; unit test `win32.direct_call`, jitdiff covers the string instructions |
 
 PR #29 (the call/return pairing experiment behind `BRIDGE32_PAIR=1`) was closed without merging after it was timed on the Zen+ desktop; see PERFORMANCE.md, part 8.
@@ -219,7 +219,7 @@ PR #29 (the call/return pairing experiment behind `BRIDGE32_PAIR=1`) was closed 
 |---|---|---|---|
 | f0f2d60 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #28 into main |
 | 0b24871 | 2026-12-16 | isnotnullable (Fable 5.2) | Update CHANGES |
-| e3e1b14 | 2026-12-16 00:37 | isnotnullable (Fable 5.2) | README: the Windows desktop figures (Threadripper 2990WX) measured again at `8da48c6`, and the two checks that failed there with their causes; ROADMAP and PERFORMANCE follow |
+| e3e1b14 | 2026-12-16 00:37 | isnotnullable (Fable 5.2) | README: the Windows desktop figures (Zen+) measured again at `8da48c6`, and the two checks that failed there with their causes; ROADMAP and PERFORMANCE follow |
 | c8aeacb | 2026-12-16 00:37 | isnotnullable (Fable 5.2) | Interpreter: the host's x87 control word is loaded again before the math library is called (`fyl2x` and the other transcendentals on MinGW hosts); jitdiff: the whole two-page area is put back and compared between runs (program 154199) |
 
 ### PR #27: Guest threads that take turns (branch `claude/project-thread-amankd`)
@@ -275,7 +275,7 @@ PR #29 (the call/return pairing experiment behind `BRIDGE32_PAIR=1`) was closed 
 | b71a221 | 2026-12-15 19:04 | isnotnullable | Merge PR #25 into main |
 | 56687f2 | 2026-12-15 19:04 | isnotnullable (Fable 5.2) | Update CHANGES for the merge |
 | 2082e95 | 2026-12-15 19:01 | isnotnullable (Fable 5.2) | Update CHANGES |
-| 3410560 | 2026-12-15 19:01 | isnotnullable | `tests/bench/native32_dll.c`: the guest DLLs loaded natively by a 32-bit Windows process; README: Windows figures from a Threadripper 2990WX; GCC 16 `-Werror` fixes in `cpu.c` and `tests/insn/spec.c` |
+| 3410560 | 2026-12-15 19:01 | isnotnullable | `tests/bench/native32_dll.c`: the guest DLLs loaded natively by a 32-bit Windows process; README: Windows figures from a Zen+ desktop; GCC 16 `-Werror` fixes in `cpu.c` and `tests/insn/spec.c` |
 
 ### PR #22: Docs: corrections from the survey of existing translators (branch `claude/project-thread-0kk9wt`)
 

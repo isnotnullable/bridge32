@@ -142,7 +142,7 @@ The question bridge32 has to answer is: how much slower does this 32-bit binary 
 |---|---|---:|---:|---:|---:|---:|---:|
 | Linux, Intel Xeon | Interpreter, before any performance work | 33x | 45x | 42x | 68x | | |
 | | **Now** (#42) | **1.1x** | **1.4x** | **1.0x** | **1.0x** | | |
-| Windows 11, AMD Threadripper 2990WX (Zen+) | Earliest measured there (before #21) | 3.5x | 5.3x | 2.6x | 4.1x | 3.3x | 3.5x |
+| Windows 11, Zen+ desktop | Earliest measured there (before #21) | 3.5x | 5.3x | 2.6x | 4.1x | 3.3x | 3.5x |
 | | **Now** (#42) | **1.15x** | **1.5x** | **1.05x** | **1.2x** | **1.1x** | **1.05x** |
 | Windows CI, AMD EPYC, MSVC-built DLLs | At #35, a single run | 1.2x | 1.5x | 1.3x | 1.3x | 1.1x | 1.1x |
 
