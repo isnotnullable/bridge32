@@ -46,7 +46,7 @@ typedef struct sig {
 typedef struct b32_bridge {
     b32_process *p;
     sig s;
-    b32_bridge_fn fn;
+    b32_host_fn fn;
     void *user;
     struct b32_bridge *next;
 } bridge;
@@ -97,7 +97,7 @@ static int parse_sig(const char *text, b32_callconv cc, sig *g)
     uint32_t sz, cur, words;
     unsigned i, nreg = 0;
     memset(g, 0, sizeof *g);
-    if (!text || (unsigned)cc > B32_FASTCALL) return 0;
+    if (!text || (unsigned)cc > B32_CC_FASTCALL) return 0;
     g->cc = (uint8_t)cc;
     if (!parse_type(&s, &g->ret, &g->ret_size)) return 0;
     if (*s++ != '(') return 0;
@@ -118,15 +118,15 @@ static int parse_sig(const char *text, b32_callconv cc, sig *g)
         g->nargs++;
     }
     if (s[1]) return 0;
-    if (g->variadic && cc != B32_CDECL) return 0;
+    if (g->variadic && cc != B32_CC_CDECL) return 0;
     g->sret = g->ret == T_STRUCT && !small_struct(g->ret_size);
 
     /* registers */
     for (i = 0; i < g->nargs; i++) g->reg[i] = -1;
-    if (cc == B32_THISCALL) {
+    if (cc == B32_CC_THISCALL) {
         if (!g->nargs || !reg_ok(g->type[0])) return 0;
         g->reg[0] = B32_ECX;
-    } else if (cc == B32_FASTCALL) {
+    } else if (cc == B32_CC_FASTCALL) {
         for (i = 0; i < g->nargs && nreg < 2; i++)
             if (reg_ok(g->type[i])) g->reg[i] = (int8_t)(nreg++ ? B32_EDX : B32_ECX);
     }
@@ -147,7 +147,7 @@ static int parse_sig(const char *text, b32_callconv cc, sig *g)
     return 1;
 }
 
-static uint16_t callee_pops(const sig *g) { return g->cc == B32_CDECL ? 0 : g->stack_bytes; }
+static uint16_t callee_pops(const sig *g) { return g->cc == B32_CC_CDECL ? 0 : g->stack_bytes; }
 
 int b32_sig_check(const char *text, b32_callconv cc)
 {
@@ -307,7 +307,7 @@ void b32_bridge_direct(b32_process *p, int idx)
     e->dfn = (void (*)(void *, void *, const void *, void *))b->fn;
 }
 
-static bridge *new_bridge(b32_process *p, b32_callconv cc, const char *text, b32_bridge_fn fn, void *user)
+static bridge *new_bridge(b32_process *p, b32_callconv cc, const char *text, b32_host_fn fn, void *user)
 {
     bridge *b;
     if (!fn) return NULL;
@@ -336,7 +336,7 @@ void b32_bridge_destroy(b32_process *p)
 }
 
 b32_status b32_process_add_import_sig(b32_process *p, const char *dll, const char *name, b32_callconv cc,
-                                      const char *signature, b32_bridge_fn fn, void *user)
+                                      const char *signature, b32_host_fn fn, void *user)
 {
     bridge *b;
     b32_status st;
@@ -349,7 +349,7 @@ b32_status b32_process_add_import_sig(b32_process *p, const char *dll, const cha
 }
 
 b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, uint16_t ordinal, b32_callconv cc,
-                                              const char *signature, b32_bridge_fn fn, void *user)
+                                              const char *signature, b32_host_fn fn, void *user)
 {
     bridge *b;
     b32_status st;
@@ -361,8 +361,8 @@ b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, u
     return st;
 }
 
-uint32_t b32_process_host_callback(b32_process *p, b32_callconv cc, const char *signature,
-                                   b32_bridge_fn fn, void *user)
+uint32_t b32_process_make_callback(b32_process *p, b32_callconv cc, const char *signature,
+                                   b32_host_fn fn, void *user)
 {
     bridge *b;
     int idx;
