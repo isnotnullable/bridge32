@@ -6,11 +6,18 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #49: Docs: performance accepted for 1.0 (branch `claude/project-thread-h9xkl4`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | ROADMAP, README and PERFORMANCE: the owner accepts the performance figures for 1.0; what is left of the 1.1x goal for Lua and integer code moves to the work on guest threads in parallel, after 1.0; CHANGES, with PR #48's hashes |
+
 ### PR #48: Translator: MMX instructions on the host's MMX unit (branch `claude/project-thread-iadqss`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | Docs for MMX in the translator: README (banner, timeline, MMX row, the 1.0 suite's timings from this PR's CI run, the gains list, what is left), ROADMAP, PERFORMANCE, TESTING; CHANGES, with PR #44's hashes |
+| 2a73786 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge PR #48 into main |
+| 050b747 | 2026-12-17 | isnotnullable (Opus 5.5) | Docs for MMX in the translator: README (banner, timeline, MMX row, the 1.0 suite's timings from this PR's CI run, the gains list, what is left), ROADMAP, PERFORMANCE, TESTING; CHANGES, with PR #44's hashes |
 | 21dc7c3 | 2026-12-17 | isnotnullable (Opus 5.5) | Translator: MMX instructions run as the host's own on the guest's x87 state (the mm/xmm moves and conversions too; `maskmovq` stays with its handler); an MMX store where TOP is not known to be 0 tests it first, since a faulting store on an Intel host has set it to 0; `b32_jitdiff` covers MMX |
 
 ### PR #44: 1.0 beta: the 1.0 test suite (nine libraries against native) and a Quake 2 game DLL smoke test (branch `claude/project-thread-c8zxhx`)
