@@ -66,8 +66,12 @@ target_link_libraries(helperdll PRIVATE testdll)
 test_dll(threaddll threaddll.c threaddll.def)
 target_link_libraries(threaddll PRIVATE kernel32)
 
+# The Winsock add-on (tests/dlltest/winsocktest.c).
+test_dll(netdll netdll.c netdll.def)
+target_link_libraries(netdll PRIVATE ws2_32 kernel32)
+
 # Put the DLLs in one directory for the tests.
-set_target_properties(testdll helperdll threaddll PROPERTIES
+set_target_properties(testdll helperdll threaddll netdll PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/out
   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/out
   RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/out

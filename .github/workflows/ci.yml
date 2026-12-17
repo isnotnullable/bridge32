@@ -30,7 +30,7 @@ jobs:
           CC: ${{ matrix.cc }}
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBRIDGE32_WERROR=ON \
-            -DBRIDGE32_TEST_DLL_DIR=$PWD/build-dll/out
+            -DBRIDGE32_WINSOCK=ON -DBRIDGE32_TEST_DLL_DIR=$PWD/build-dll/out
           cmake --build build
       - name: Unit tests and golden vectors
         run: ctest --test-dir build --output-on-failure
@@ -68,7 +68,7 @@ jobs:
           cmake --build build-dll
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBRIDGE32_TEST_DLL_DIR=$PWD/build-dll/out \
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBRIDGE32_WINSOCK=ON -DBRIDGE32_TEST_DLL_DIR=$PWD/build-dll/out \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
           cmake --build build -j
       - name: Test
@@ -85,7 +85,7 @@ jobs:
           cmake --build build-dll --config Release
       - name: Build
         run: |
-          cmake -S . -B build -A x64 "-DBRIDGE32_TEST_DLL_DIR=${{ github.workspace }}/build-dll/out"
+          cmake -S . -B build -A x64 -DBRIDGE32_WINSOCK=ON "-DBRIDGE32_TEST_DLL_DIR=${{ github.workspace }}/build-dll/out"
           cmake --build build --config Release
       - name: Unit tests
         timeout-minutes: 5

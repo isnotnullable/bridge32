@@ -138,6 +138,25 @@ if(BUILD_SHARED_LIBS)
   set_target_properties(bridge32 PROPERTIES C_VISIBILITY_PRESET hidden)
 endif()
 
+# Optional add-on modules: off by default, outside the core, built only on
+# the public API (include/bridge32/bridge32.h). A host links the ones it
+# wants and opts in at run time.
+option(BRIDGE32_WINSOCK "Build the Winsock add-on (addons/winsock)" OFF)
+if(BRIDGE32_WINSOCK)
+  add_library(bridge32_winsock addons/winsock/winsock.c)
+  target_include_directories(bridge32_winsock
+    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/addons/winsock/include>)
+  target_link_libraries(bridge32_winsock PUBLIC bridge32)
+  target_compile_options(bridge32_winsock PRIVATE ${B32_WARN})
+  if(WIN32)
+    target_link_libraries(bridge32_winsock PRIVATE ws2_32)
+  endif()
+  if(BUILD_SHARED_LIBS)
+    target_compile_definitions(bridge32_winsock PRIVATE BRIDGE32_WINSOCK_BUILDING)
+    set_target_properties(bridge32_winsock PROPERTIES C_VISIBILITY_PRESET hidden)
+  endif()
+endif()
+
 if(BRIDGE32_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
   enable_testing()
   add_subdirectory(tests)
