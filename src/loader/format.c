@@ -375,7 +375,7 @@ size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size
     return w.len;
 }
 
-int b32_format(b32_process *p, char *out, size_t size, uint32_t fmt, uint32_t va)
+int b32_process_format(b32_process *p, char *out, size_t size, uint32_t fmt, uint32_t va)
 {
     size_t n;
     if (!p || !fmt || b32_mem_query(p->mem, fmt) < 0) {

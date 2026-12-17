@@ -6,6 +6,20 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #46: Public API for 1.0: what add-on modules need, room in the structs, clearer names (branch `claude/project-thread-pfp0d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | README, ROADMAP and CHANGES for the API changes, with PR #45's hashes |
+| caf0b4a | 2026-12-17 | isnotnullable (Opus 5.5) | `bridge32/win32.h` with shared handles and events; last-error, guest faults, checked access, exits, error text, log and destroy hooks for host functions; `reserved[]` in the public structs; renames with the old names as aliases; test suite `api.*` |
+
+### PR #45: Header: document four behaviours found in the API review (branch `claude/project-thread-pfp0d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 10fbc9f | 2026-12-17 | isnotnullable (Opus 5.5) | Merge PR #45 into main |
+| 14d69dc | 2026-12-17 | isnotnullable (Opus 5.5) | Header comments: `B32_ERR_UNSUPPORTED`, `b32_process_str(0)`, the callback area, a NULL log |
+
 ### PR #43: Docs: the Zen+ desktop at PR #42 (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
