@@ -80,7 +80,8 @@ What is not a fit:
 
 | Path | What is there |
 |---|---|
-| `include/bridge32/bridge32.h` | The whole public API |
+| `include/bridge32/bridge32.h` | The public API: memory, the CPU, the process, imports, typed calls and the calls host functions and modules use |
+| `include/bridge32/win32.h` | The built-in Windows layer and the handles and events add-on modules share with it (included by `bridge32.h`) |
 | `src/cpu` | The decoder, the interpreter, the translator (`jit.c`) and the software float core |
 | `src/loader` | The PE loader, the process layer, the typed call bridge, the guest heap and threads |
 | `src/win32` | The built-in kernel32, C runtime, exceptions and thread objects |
@@ -122,7 +123,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | msvcrt / kernel32 imports | partial | M5 | `b32_process_add_win32`: kernel32, msvcrt (also as msvcrtd, msvcr70, msvcr71 and crtdll), ntdll, user32, winmm and advapi32 basics. Heaps, virtual memory, files confined to a host directory (with msvcrt's text mode), `printf`/`scanf` families, strings, time with host-supplied clocks, math with `_CI*` and `_ftol`, `_controlfp`, `setjmp`/`longjmp`, TLS, threads and the objects they wait for (see the threads row), `LoadLibraryA`/`GetProcAddress`. Not yet: `FreeLibrary` unloading, msvcrt's own C++ frame handler (`__CxxFrameHandler`; DLLs built with the static CRT bring theirs). Anything else becomes a stub that names itself. |
 | Structured and C++ exceptions | ready | M5 | Guest faults (access violations, divide errors, illegal instructions, x87 and SSE errors) and `RaiseException` go to the handlers on the guest's `fs:[0]` chain with Windows' `EXCEPTION_RECORD` and `CONTEXT`. `RtlUnwind`, msvcrt's `_except_handler3` and unwind helpers, and `_CxxThrowException` are built in. Only frames inside the current host-to-guest call are searched: with no handler there, a fault ends the run as before, and an exception never unwinds through host code. Checked with an MSVC-built DLL (static CRT) using `__try`/`__except`, `__finally` and C++ `try`/`catch`. |
 | Real-world DLL check | partial | M5 | Built from source by MinGW (msvcrt) and by MSVC (static CRT), run unmodified and compared with native builds of the same sources: zlib 1.3.1 (913 transcript lines) and Lua 5.4.7 (scripts covering arithmetic, strings, tables, coroutines and errors). More libraries can follow the same pattern. |
-| Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
+| Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_make_callback` give the guest typed host functions. Varargs: `b32_process_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
 | Threads in the guest | partial | | Threads work, one at a time. `CreateThread`, `_beginthread(ex)`, `ExitThread`, events, mutexes, semaphores, critical sections, `WaitForSingleObject`/`WaitForMultipleObjects`, `Sleep`, per-thread TLS (static and `TlsAlloc`), last error and `errno`, and `DLL_THREAD_ATTACH`/`DETACH`. A host can also call one process from several of its own threads (`b32_process_thread_attach`). Each thread has its own CPU state, stack and translated code, and the threads take turns, so they never run in parallel and code that needs two cores at once gains nothing. A process that never gets a second thread runs exactly as before, at the same speed. Not yet: suspending a running thread, named objects shared by name, APCs. True parallel threads are on the [roadmap](ROADMAP.md). |
 | Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against the same 32-bit code run natively, integer code runs about 1.1x slower, x87 and SSE game-style frames 1.0x to 1.1x and Lua 1.4x, on a Linux machine with a recent Intel CPU; the interpreter, before any performance work, ran these 33x to 68x slower. On an older AMD desktop CPU (Zen+, Windows) the same DLL files give 1.15x for integer code, 1.05x and 1.2x for the frames, 1.1x for zlib and 1.5x for Lua. CI times the DLL files natively and through bridge32 on Windows (MSVC builds, AMD EPYC) in every run: 1.1x to 1.5x there. Other hosts interpret, with a software float core. The first target, at most 2x, is reached; the goal now is 1.1x. See [Performance](#performance) and [PERFORMANCE.md](PERFORMANCE.md). |
@@ -178,9 +179,10 @@ In rough order. [ROADMAP.md](ROADMAP.md) has the full list.
 * **Flags** are evaluated lazily in the interpreter: arithmetic records its operands and the six status flags are worked out only when something reads them. In translated code the guest's status flags are the host's flags, and they are written to the lazy state only when a handler or the host may look.
 * **Faults** (page faults, divide errors, invalid opcodes) stop the run with the guest state as it was before the faulting instruction, so the host can fix the cause and resume.
 * **Host functions** are reached through a trap: `0F 3F` and a 32-bit index, an opcode no x86 CPU defines, followed by `ret` or `ret n`. The loader points each import the host provides at such a thunk. A host function can call back into the guest, to any depth.
-* **Typed calls** cross between host and guest through signature strings such as `"d(dfi)"` (returns a double, takes a double, a float and an int). The bridge lays arguments out the way 32-bit MSVC code expects them and returns results in eax, edx:eax or st(0). A host function can be handed to the guest as a plain function pointer, and variadic functions get the guest address of their arguments, which `b32_format` turns into text with msvcrt's `printf` rules.
+* **Typed calls** cross between host and guest through signature strings such as `"d(dfi)"` (returns a double, takes a double, a float and an int). The bridge lays arguments out the way 32-bit MSVC code expects them and returns results in eax, edx:eax or st(0). A host function can be handed to the guest as a plain function pointer, and variadic functions get the guest address of their arguments, which `b32_process_format` turns into text with msvcrt's `printf` rules.
 * **The Windows layer** (`b32_process_add_win32`) implements the kernel32 and C runtime functions DLLs of the msvcrt.dll era import, on top of the typed bridge and a guest heap whose bookkeeping lives on the host. Files are confined to one host directory, the guest sees it as `C:\bridge32`, and clocks and console output can come from the host for reproducible runs.
 * **Threads** start when they are needed. A process has one thread until the guest calls `CreateThread` (or `_beginthread`), or a second host thread attaches. Until then nothing about threads runs: no locks, no checks in translated code. From then on every guest thread is a host thread with its own `b32_cpu` (registers and translated code), guest stack, TEB and TLS blocks, and one thread at a time holds the process. It gives the process up when it waits (`Sleep`, `WaitForSingleObject`, a critical section another thread holds), when its time slice of about two million guest instructions ends and another thread wants to run, and when its call returns to the host. Because only the holder runs guest code or the library's own code, guest memory, the heap and the Windows layer need no locks of their own, and every guest instruction is atomic whether or not it has a `lock` prefix. The price is that guest threads never run in parallel.
+* **Host functions act like Windows functions.** A host function the guest called can set the guest thread's last-error value (`b32_process_set_last_error`, what `GetLastError` and `WSAGetLastError` return), read and write guest memory with the access check the real function makes (`b32_process_read`, `b32_process_read_u32`, ...; a bad pointer raises a guest page fault the guest's `__try` sees), end the run with a reason (`b32_process_request_exit`, `b32_process_set_error_text`) and write to the host's log (`b32_process_log`). An add-on module (Winsock, say) can put its objects in the Windows layer's handle table and make events the guest waits on (`b32_win32_handle_new`, `b32_win32_event_new`), and free its state when the process ends (`b32_process_on_destroy`). So a module can be written against the public headers alone.
 * **The loader** maps a PE32 DLL from memory: sections and protections, base relocations, imports and delay-load imports (bound at load time), forwarded exports, static TLS and `DllMain`. Dependencies the host doesn't provide are asked for through a callback. An import nobody provides becomes a stub that stops the run with its name, so a missing API shows up as a clear error instead of a crash.
 
 The interpreter stays as the reference every instruction is defined by and checked against real CPUs with, as the fallback on hosts without a translator, and as the slow path for instructions the translator does not handle inline. Why the main path became a translator is in [PERFORMANCE.md](PERFORMANCE.md#why-a-translator-and-not-an-interpreter).
@@ -226,11 +228,11 @@ b32_process_add_import(p, "kernel32.dll", "GetTickCount", my_get_tick_count, NUL
 
 b32_module *mod;
 if (b32_process_load(p, "mod.dll", dll_bytes, dll_size, 0, &mod) != B32_OK)
-    puts(b32_process_last_error(p));
+    puts(b32_process_error_text(p));
 
 uint32_t args[2] = { 2, 3 }, ret;
-if (b32_process_call(p, b32_module_export(mod, "add"), B32_CDECL, args, 2, &ret, NULL) != B32_EXIT_NONE)
-    puts(b32_process_last_error(p));
+if (b32_process_call(p, b32_module_export(mod, "add"), B32_CC_CDECL, args, 2, &ret, NULL) != B32_EXIT_NONE)
+    puts(b32_process_error_text(p));
 b32_process_destroy(p);
 ```
 
@@ -241,16 +243,16 @@ Typed calls in both directions, with a host function the guest can call through 
 static void host_print(b32_process *p, void *user, const b32_val *args, b32_val *ret)
 {
     char text[1024];
-    b32_format(p, text, sizeof text, args[0].p, args[1].p);  /* fmt, first variadic argument */
+    b32_process_format(p, text, sizeof text, args[0].p, args[1].p);  /* fmt, first variadic argument */
     fputs(text, stdout);
 }
 
-uint32_t print_fn = b32_process_host_callback(p, B32_CDECL, "v(p.)", host_print, NULL);
+uint32_t print_fn = b32_process_make_callback(p, B32_CC_CDECL, "v(p.)", host_print, NULL);
 
 /* double scale(double x, float k, int n), exported by the DLL */
 b32_val a[3], r;
 a[0].d = 1.5; a[1].f = 2.0f; a[2].i = 3;
-if (b32_process_call_sig(p, b32_module_export(mod, "scale"), B32_CDECL, "d(dfi)", a, &r, NULL) == B32_EXIT_NONE)
+if (b32_process_call_sig(p, b32_module_export(mod, "scale"), B32_CC_CDECL, "d(dfi)", a, &r, NULL) == B32_EXIT_NONE)
     printf("%g\n", r.d);
 ```
 
@@ -263,6 +265,25 @@ cfg.command_line = "game.exe";
 b32_process_add_win32(p, &cfg);
 b32_process_load(p, "mod.dll", dll_bytes, dll_size, 0, &mod);
 ```
+
+A host function that behaves like a Windows one: it reads a guest structure, faulting like the real function on a bad pointer, and reports failure through the guest's last-error value:
+
+```c
+/* int connect(SOCKET s, const struct sockaddr *name, int namelen) */
+static void my_connect(b32_process *p, void *user, const b32_val *args, b32_val *ret)
+{
+    uint8_t sa[16];
+    if (b32_process_read(p, args[1].p, sa, sizeof sa) != B32_OK)
+        return;                               /* the guest faults, as on Windows */
+    /* ... */
+    b32_process_set_last_error(p, 10061);     /* WSAECONNREFUSED */
+    ret->i = -1;                              /* SOCKET_ERROR */
+}
+
+b32_process_add_import_sig(p, "ws2_32.dll", "connect", B32_CC_STDCALL, "i(upi)", my_connect, NULL);
+```
+
+Names from before 1.0 (`B32_CDECL`, `b32_hle_fn`, `b32_bridge_fn`, `b32_format`, `b32_process_last_error`, `b32_process_host_callback`, `b32_process_threaded`) still work as aliases; define `BRIDGE32_NO_DEPRECATED` to leave them out.
 
 Running raw code on the CPU without the loader:
 

@@ -35,7 +35,7 @@ typedef struct b32_import_entry {
     char    *dll;          /* normalised: lower case, no path, no ".dll" */
     char    *name;         /* NULL for ordinal-only */
     uint16_t ordinal;
-    b32_hle_fn fn;
+    b32_raw_fn fn;
     void    *user;
     uint16_t pop_bytes;
     uint32_t thunk;        /* guest address once built, else 0 */
@@ -147,7 +147,16 @@ struct b32_process {
     int (*fault_hook)(b32_process *p, const b32_exit_info *info);
 
     char last_error[256];
+
+    struct b32_destroy_hook *destroy_hooks;  /* b32_process_on_destroy, newest first */
 };
+
+/* Host pointer for [a, a+n) when every page allows the access (marking
+ * code pages written to), else NULL after raising the guest fault
+ * (b32_process_raise_fault). n may be 0: then a is not checked (api.c). */
+uint8_t *b32_proc_check(b32_process *p, uint32_t a, uint32_t n, int write);
+/* Runs and frees the b32_process_on_destroy hooks (api.c). */
+void b32_proc_run_destroy_hooks(b32_process *p);
 
 void b32_proc_log(b32_process *p, b32_log_level lv, const char *fmt, ...);
 void b32_proc_error(b32_process *p, const char *fmt, ...);
@@ -157,7 +166,7 @@ void b32_norm_dll(const char *in, char *out);
 
 /* Registers an import (process.c); the latest registration of a name wins. */
 b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
-                               b32_hle_fn fn, void *user, uint16_t pop_bytes);
+                               b32_raw_fn fn, void *user, uint16_t pop_bytes);
 /* Marks the import registered last as a leaf function: it never runs
  * guest code, never ends the run and never changes guest memory mappings,
  * so translated code may call it without leaving host code. kind 2: it
