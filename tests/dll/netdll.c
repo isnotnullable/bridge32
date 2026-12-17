@@ -241,7 +241,7 @@ int net_udp(void)
     for (i = 0; i < 100; i++) buf[i] = (char)i;
     T(sendto(a, buf, 100, 0, &to, sizeof to) == 100);
     T(wait_read(b, 2000));
-    for (i = 0; i < 100; i++) buf[i] = 0;
+    zero(buf, 100);                  /* a loop here becomes memset, and there is no CRT */
     fromlen = sizeof from;
     T(recvfrom(b, buf, 10, 0, &from, &fromlen) == SOCKET_ERROR);
     T(WSAGetLastError() == WSAEMSGSIZE);
