@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with this PR's hashes |
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | The add-on's Winsock error constants renamed (`G_WSAE*`): `winsock2.h` defines the same names as macros, which broke the MSVC build; CHANGES |
+| 3620c7f | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with this PR's hashes |
 | 3066704 | 2026-12-17 | isnotnullable (Opus 5.5) | `netdll`: no loop MSVC turns into `memset` (the DLL has no CRT) |
 | 24c0882 | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES for PR #47, with PR #46's hashes |
 | 88b36e8 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of the port onto PR #46's API |
