@@ -101,7 +101,7 @@ What is not a fit:
 | 15 December | The benchmark, and the change from an interpreter to a translator. Integer code goes from 33x to 1.2x of native |
 | 15 December | Quake 2's first bring-up, in [quake2-modern](https://github.com/isnotnullable/quake2-modern) ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)): the 64-bit build runs an unmodified 32-bit `gamex86.dll` and matches the native game frame for frame on three maps, at 2.6x to 3.1x the game code's cost (bridge32 at PR #17) |
 | 15 to 16 December | Guest threads that take turns. The translator's later steps: every tracked figure under 2x on three machines |
-| 16 December | An optimization pass toward 1.1x on every figure |
+| 16 December | An optimization pass toward 1.1x on every figure; the owner accepted where it ended for 1.0 |
 | 16 December | **1.0 beta** (PR #44): the 1.0 test suite. Nine more libraries built as 32-bit DLLs (SQLite, libjpeg-turbo, libpng, Vorbis, LAME, ODE, Box2D, FreeType, OpenSSL's libcrypto) match native runs of the same files, and Quake 2's `baseq2`, `ctf`, `xatrix` and `rogue` game DLLs pass a smoke test |
 | 17 December | The public API reviewed for 1.0, with what add-on modules need and clearer names (PRs #45 and #46); Winsock as the first optional add-on (PR #47) |
 | 17 December | MMX in the translator (PR #48): libjpeg-turbo's compression and OpenSSL's AES-GCM and RSA go from 14x to 128x down to 1.2x to 1.4x, in line with the rest of the 1.0 test suite |
@@ -182,16 +182,16 @@ Where the gains came from, in the order they were made:
 6. **The x87 state stays put across the embedder's functions,** as it already did across the C runtime's: the game frames, which call the host every few entities, went from 1.1x to 1.2x down to 1.0x to 1.1x.
 7. **MMX in the translator,** on the host's own MMX unit: the 1.0 test suite's MMX code went from 14x to 128x down to 1.2x to 1.4x.
 
-The first target was at most 2x, and every tracked figure is under it on all three machines. The owner's goal now is 1.1x on every figure. The game frames are there on the Linux machine, and the x87 frames on the older AMD CPU. Lua is the furthest from it on both machines, and the SSE frames trail on the older AMD CPU. [PERFORMANCE.md](PERFORMANCE.md) has the history step by step with every row measured on one machine, the method, the Windows measurements in full, what was tried and dropped, and the plan.
+The first target was at most 2x, and every tracked figure is under it on all three machines. The owner's goal after that was 1.1x on every figure. The game frames reached it on the Linux machine, and the x87 frames on the older AMD CPU. For 1.0 the owner accepted the figures as they stand; what is left for Lua (1.4x to 1.5x) and integer code (1.15x) moves to the work on guest threads in parallel, after 1.0. [PERFORMANCE.md](PERFORMANCE.md) has the history step by step with every row measured on one machine, the method, the Windows measurements in full, what was tried and dropped, and the plan.
 
 ## What is left to do
 
 In rough order. [ROADMAP.md](ROADMAP.md) has the full list.
 
-* **The 1.0 release candidate.** Everything it waited for is in: the module API, the renames, the Winsock add-on and MMX in the translator (PR #48), which fixed the one major performance problem the 1.0 test suite showed. Then **version 1.0**. Toward the 1.1x goal, Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x), integer code and zlib's compression (1.15x), are above it.
+* **The 1.0 release candidate.** Everything it waited for is in: the module API, the renames, the Winsock add-on and MMX in the translator (PR #48), which fixed the one major performance problem the 1.0 test suite showed. Then **version 1.0**, with performance as it stands: the owner accepted it.
 * **After 1.0, a cleanup pass:** remove what nothing needs, make the code style consistent and write it down.
 * **The real consumer.** Quake 2 bring-up happens in the game's own repository; its first version works ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)), on bridge32 as of PR #17. Next there: moving to the current bridge32 and measuring the real server frame again. The library gets whatever that turns up, then a smoke suite of real mods.
-* **Guest threads in parallel.** Today they take turns, which is correct for every DLL but uses one core. Running them at once needs real `lock` semantics in the interpreter and the translator, and locking throughout the memory map, the heap and the Windows layer.
+* **Guest threads in parallel.** Today they take turns, which is correct for every DLL but uses one core. Running them at once needs real `lock` semantics in the interpreter and the translator, and locking throughout the memory map, the heap and the Windows layer. The rest of the 1.1x goal for Lua and integer code goes with this work.
 * **Thread features not covered yet:** suspending a thread that is running, named events, mutexes and semaphores, APCs and alertable waits, fibers, thread priorities.
 * **Gaps in the Windows layer:** unloading (`FreeLibrary`, `DLL_PROCESS_DETACH`), dynamic TLS for modules loaded later, and msvcrt's own C++ frame handler (DLLs built with the static CRT bring theirs).
 * **After 1.0:** an ARM64 translator, ARM64 hosts in CI, and opt-in profiles of older CPUs (3DNow!, vendor-specific x87 behaviour).
