@@ -14,6 +14,7 @@ add_executable(b32_unit
   unit/test_fpu.c
   unit/test_bridge.c
   unit/test_win32.c
+  unit/test_api.c
 )
 target_include_directories(b32_unit PRIVATE harness ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(b32_unit PRIVATE bridge32)
@@ -51,6 +52,19 @@ add_executable(b32_threadtest dlltest/threadtest.c)
 target_include_directories(b32_threadtest PRIVATE harness)
 target_link_libraries(b32_threadtest PRIVATE bridge32)
 target_compile_options(b32_threadtest PRIVATE ${B32_WARN})
+# The Winsock add-on, on tests/dll/netdll.c (loopback sockets).
+if(BRIDGE32_WINSOCK)
+  add_executable(b32_winsocktest dlltest/winsocktest.c)
+  target_include_directories(b32_winsocktest PRIVATE harness)
+  target_link_libraries(b32_winsocktest PRIVATE bridge32_winsock)
+  target_compile_options(b32_winsocktest PRIVATE ${B32_WARN})
+  if(BRIDGE32_TEST_DLL_DIR)
+    add_test(NAME dll_winsock COMMAND b32_winsocktest ${BRIDGE32_TEST_DLL_DIR})
+    add_test(NAME dll_winsock_interpreted COMMAND b32_winsocktest ${BRIDGE32_TEST_DLL_DIR})
+    set_tests_properties(dll_winsock dll_winsock_interpreted PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(dll_winsock_interpreted PROPERTIES ENVIRONMENT "BRIDGE32_JIT=0")
+  endif()
+endif()
 if(BRIDGE32_TEST_DLL_DIR)
   add_test(NAME dll_loader COMMAND b32_dlltest ${BRIDGE32_TEST_DLL_DIR})
   set_tests_properties(dll_loader PROPERTIES SKIP_RETURN_CODE 77)

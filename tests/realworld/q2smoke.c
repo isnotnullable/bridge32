@@ -136,7 +136,7 @@ static void report(const char *kind, const char *text)
 
 static void fmt(const b32_val *args, int nargs, char *out, size_t cap)
 {
-    if (b32_format(P, out, cap, args[nargs - 1].p, args[nargs].p) < 0) snprintf(out, cap, "(unreadable format)");
+    if (b32_process_format(P, out, cap, args[nargs - 1].p, args[nargs].p) < 0) snprintf(out, cap, "(unreadable format)");
 }
 
 static void gi_bprintf(b32_process *p, void *u, const b32_val *a, b32_val *r)
@@ -464,9 +464,9 @@ static int gcall(int slot, const char *sig, const b32_val *a, b32_val *r, const 
     b32_val dummy;
     uint32_t fn = rd32(ge + (uint32_t)slot);
     if (failed) return 0;
-    if (b32_process_call_sig(P, fn, B32_CDECL, sig, a, r ? r : &dummy, &info) != B32_EXIT_NONE) {
+    if (b32_process_call_sig(P, fn, B32_CC_CDECL, sig, a, r ? r : &dummy, &info) != B32_EXIT_NONE) {
         if (!game_error)
-            printf("  %s stopped: exit %d at %08x: %s\n", what, (int)info.reason, (unsigned)info.eip, b32_process_last_error(P));
+            printf("  %s stopped: exit %d at %08x: %s\n", what, (int)info.reason, (unsigned)info.eip, b32_process_error_text(P));
         failed = 1;
         return 0;
     }
@@ -600,7 +600,7 @@ int main(int argc, char **argv)
     if (!P || b32_process_add_win32(P, &wc) != B32_OK) { printf("cannot create a process\n"); return 1; }
     M = b32_process_mem(P);
     if (b32_process_load(P, "gamex86.dll", img, (size_t)len, 0, &m) != B32_OK) {
-        printf("load failed: %s\n", b32_process_last_error(P));
+        printf("load failed: %s\n", b32_process_error_text(P));
         return 1;
     }
     free(img);
@@ -609,7 +609,7 @@ int main(int argc, char **argv)
 
     /* game_import_t, in its order */
     {
-        static const struct { const char *sig; b32_bridge_fn fn; } imp[] = {
+        static const struct { const char *sig; b32_host_fn fn; } imp[] = {
             { "v(ip.)", gi_bprintf }, { "v(p.)", gi_dprintf }, { "v(pip.)", gi_cprintf }, { "v(pp.)", gi_centerprintf },
             { "v(piifff)", gi_ignore },        /* sound */
             { "v(ppiifff)", gi_ignore },       /* positioned_sound */
@@ -639,7 +639,7 @@ int main(int argc, char **argv)
         int n = (int)(sizeof imp / sizeof imp[0]);
         gi = b32_process_calloc(P, 4u * (uint32_t)n);
         for (i = 0; i < n; i++) {
-            uint32_t cb = b32_process_host_callback(P, B32_CDECL, imp[i].sig, imp[i].fn, NULL);
+            uint32_t cb = b32_process_make_callback(P, B32_CC_CDECL, imp[i].sig, imp[i].fn, NULL);
             if (!cb) { printf("cannot make callback %d\n", i); return 1; }
             wr32(gi + 4u * (uint32_t)i, cb);
         }
@@ -662,8 +662,8 @@ int main(int argc, char **argv)
     a[0] = V(gi);
     {
         b32_exit_info info;
-        if (b32_process_call_sig(P, gfn, B32_CDECL, "p(p)", a, &r, &info) != B32_EXIT_NONE || !r.p) {
-            printf("  GetGameAPI failed: %s\n", b32_process_last_error(P));
+        if (b32_process_call_sig(P, gfn, B32_CC_CDECL, "p(p)", a, &r, &info) != B32_EXIT_NONE || !r.p) {
+            printf("  GetGameAPI failed: %s\n", b32_process_error_text(P));
             return 1;
         }
     }
