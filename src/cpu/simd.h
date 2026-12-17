@@ -62,11 +62,14 @@ enum {
     C_DQ2PS, C_PS2DQ, C_DQ2PD, C_PD2DQ   /* in->imm 1: truncate                    */
 };
 
-/* b32_simd_jit_class: an xmm instruction the host can run as it is, with
- * the same prefix, opcode and immediate, once its operands are the host's:
- * the same xmm registers, guest general registers in their host registers
- * and the memory operand at its host address. Bits 8..15: the size of the
- * memory operand in bytes. */
+/* b32_simd_jit_class: an MMX, SSE or SSE2 instruction the host can run as
+ * it is, with the same prefix, opcode and immediate, once its operands are
+ * the host's: the same xmm registers (B32_SIMDJ_X: the host's xmm0..7 and
+ * MXCSR must hold the guest's), the same mm registers (B32_SIMDJ_MM: the
+ * host's x87 must hold the guest's, whose registers the mm registers are),
+ * guest general registers in their host registers and the memory operand
+ * at its host address. Bits 8..15: the size of the memory operand in
+ * bytes. */
 enum {
     B32_SIMDJ_OK = 1,
     B32_SIMDJ_WR = 2,      /* writes its memory operand (else reads it)      */
@@ -74,7 +77,9 @@ enum {
     B32_SIMDJ_GREG = 8,    /* ModRM.reg is a general register                */
     B32_SIMDJ_GRM = 16,    /* ModRM.rm, when a register, is a general one    */
     B32_SIMDJ_FLAGS = 32,  /* sets the status flags                          */
-    B32_SIMDJ_AL = 64      /* a 16-byte memory operand must be aligned       */
+    B32_SIMDJ_AL = 64,     /* a 16-byte memory operand must be aligned       */
+    B32_SIMDJ_MM = 128,    /* mm registers, or the switch to MMX (emms too)  */
+    B32_SIMDJ_X = 0x10000  /* xmm registers or MXCSR                         */
 };
 unsigned b32_simd_jit_class(const b32_insn *in);
 
