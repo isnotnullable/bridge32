@@ -6,12 +6,20 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #50: Short type names in the library's code (branch `claude/project-thread-zywbfs`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with PR #48's hashes |
+| 6689cd7 | 2026-12-17 | isnotnullable (Opus 5.5) | `src/b32_types.h`: `u8`..`u64`, `s8`..`s64`, `f32`, `f64` and `b32` (a 32-bit truth value) as the `<stdint.h>` types; `src/` and the Winsock add-on use them, and int flags and predicates are `b32`; the public headers keep the `<stdint.h>` names; the ABI is unchanged |
+
 ### PR #48: Translator: MMX instructions on the host's MMX unit (branch `claude/project-thread-iadqss`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | Docs for MMX in the translator: README (banner, timeline, MMX row, the 1.0 suite's timings from this PR's CI run, the gains list, what is left), ROADMAP, PERFORMANCE, TESTING; CHANGES, with PR #44's hashes |
-| 21dc7c3 | 2026-12-17 | isnotnullable (Opus 5.5) | Translator: MMX instructions run as the host's own on the guest's x87 state (the mm/xmm moves and conversions too; `maskmovq` stays with its handler); an MMX store where TOP is not known to be 0 tests it first, since a faulting store on an Intel host has set it to 0; `b32_jitdiff` covers MMX |
+| 2a73786 | 2026-12-17 01:28 | isnotnullable (Opus 5.5) | Merge PR #48 into main |
+| 050b747 | 2026-12-17 01:21 | isnotnullable (Opus 5.5) | Docs for MMX in the translator: README (banner, timeline, MMX row, the 1.0 suite's timings from this PR's CI run, the gains list, what is left), ROADMAP, PERFORMANCE, TESTING; CHANGES, with PR #44's hashes |
+| 21dc7c3 | 2026-12-17 01:08 | isnotnullable (Opus 5.5) | Translator: MMX instructions run as the host's own on the guest's x87 state (the mm/xmm moves and conversions too; `maskmovq` stays with its handler); an MMX store where TOP is not known to be 0 tests it first, since a faulting store on an Intel host has set it to 0; `b32_jitdiff` covers MMX |
 
 ### PR #44: 1.0 beta: the 1.0 test suite (nine libraries against native) and a Quake 2 game DLL smoke test (branch `claude/project-thread-c8zxhx`)
 
