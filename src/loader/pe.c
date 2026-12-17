@@ -35,30 +35,30 @@
 #define REL_HIGHADJ  4
 #define DLL_PROCESS_ATTACH 1
 
-static uint16_t ld16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
-static uint32_t ld32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-static void st16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
-static void st32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+static u16 ld16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
+static u32 ld32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+static void st16(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
+static void st32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
 
 typedef struct {
     b32_process *p;
-    uint8_t *img;            /* host copy, size bytes */
-    uint32_t size;
-    uint32_t base;           /* where it goes in the guest */
-    uint32_t pref_base;
-    uint32_t dirs_rva[16], dirs_size[16];
-    uint32_t ndirs;
+    u8 *img;                 /* host copy, size bytes */
+    u32 size;
+    u32 base;                /* where it goes in the guest */
+    u32 pref_base;
+    u32 dirs_rva[16], dirs_size[16];
+    u32 ndirs;
 } image_t;
 
-static int rva_ok(const image_t *im, uint32_t rva, uint32_t len)
+static b32 rva_ok(const image_t *im, u32 rva, u32 len)
 {
     return rva <= im->size && len <= im->size - rva;
 }
 
 /* NUL-terminated string at rva, or NULL if it runs off the image. */
-static const char *rva_str(const image_t *im, uint32_t rva)
+static const char *rva_str(const image_t *im, u32 rva)
 {
-    uint32_t i;
+    u32 i;
     if (rva >= im->size) return NULL;
     for (i = rva; i < im->size; i++) if (im->img[i] == 0) return (const char *)im->img + rva;
     return NULL;
@@ -68,22 +68,22 @@ static const char *rva_str(const image_t *im, uint32_t rva)
 
 static b32_status relocate(image_t *im)
 {
-    uint32_t delta = im->base - im->pref_base, rva, end;
+    u32 delta = im->base - im->pref_base, rva, end;
     if (delta == 0) return B32_OK;
     if (im->ndirs <= DIR_BASERELOC || im->dirs_size[DIR_BASERELOC] == 0) {
-        b32_proc_error(im->p, "image must move to %08x but has no relocations", (unsigned)im->base);
+        b32_proc_error(im->p, "image must move to %08x but has no relocations", (u32)im->base);
         return B32_ERR_BADIMAGE;
     }
     rva = im->dirs_rva[DIR_BASERELOC];
     end = rva + im->dirs_size[DIR_BASERELOC];
     if (!rva_ok(im, rva, im->dirs_size[DIR_BASERELOC])) return B32_ERR_BADIMAGE;
     while (rva + 8 <= end) {
-        uint32_t page = ld32(im->img + rva), bsize = ld32(im->img + rva + 4), i, n;
+        u32 page = ld32(im->img + rva), bsize = ld32(im->img + rva + 4), i, n;
         if (bsize < 8 || bsize > end - rva) break;
         n = (bsize - 8) / 2;
         for (i = 0; i < n; i++) {
-            uint16_t e = ld16(im->img + rva + 8 + 2 * i);
-            uint32_t type = e >> 12, at = page + (e & 0xFFF);
+            u16 e = ld16(im->img + rva + 8 + 2 * i);
+            u32 type = e >> 12, at = page + (e & 0xFFF);
             switch (type) {
             case REL_ABSOLUTE:
                 break;
@@ -100,17 +100,17 @@ static b32_status relocate(image_t *im)
                 st16(im->img + at, ld16(im->img + at) + (delta & 0xFFFF));
                 break;
             case REL_HIGHADJ: {
-                uint32_t v;
+                u32 v;
                 if (i + 1 >= n || !rva_ok(im, at, 2)) return B32_ERR_BADIMAGE;
-                v = ((uint32_t)ld16(im->img + at) << 16) +
-                    (uint32_t)(int32_t)(int16_t)ld16(im->img + rva + 8 + 2 * (i + 1));
+                v = ((u32)ld16(im->img + at) << 16) +
+                    (u32)(s32)(s16)ld16(im->img + rva + 8 + 2 * (i + 1));
                 v += delta + 0x8000u;
                 st16(im->img + at, v >> 16);
                 i++;
                 break;
             }
             default:
-                b32_proc_error(im->p, "unsupported relocation type %u", (unsigned)type);
+                b32_proc_error(im->p, "unsupported relocation type %u", (u32)type);
                 return B32_ERR_BADIMAGE;
             }
         }
@@ -124,18 +124,18 @@ static b32_status relocate(image_t *im)
 /* Fills one import address table. lookup is the name table (INT) RVA; iat
  * the address table RVA. va_based: entries and names are VAs (old-style
  * delay-load descriptors), already relocated to im->base. */
-static b32_status bind_table(image_t *im, const char *dll, uint32_t lookup, uint32_t iat, int va_based)
+static b32_status bind_table(image_t *im, const char *dll, u32 lookup, u32 iat, int va_based)
 {
-    uint32_t k;
+    u32 k;
     for (k = 0;; k++) {
-        uint32_t ent, addr;
+        u32 ent, addr;
         if (!rva_ok(im, lookup + 4 * k, 4) || !rva_ok(im, iat + 4 * k, 4)) return B32_ERR_BADIMAGE;
         ent = ld32(im->img + lookup + 4 * k);
         if (ent == 0) break;
         if (ent & 0x80000000u) {
-            addr = b32_proc_resolve(im->p, dll, NULL, (uint16_t)(ent & 0xFFFF), 0);
+            addr = b32_proc_resolve(im->p, dll, NULL, (u16)(ent & 0xFFFF), 0);
         } else {
-            uint32_t hn = va_based ? ent - im->base : ent;
+            u32 hn = va_based ? ent - im->base : ent;
             const char *fname = rva_str(im, hn + 2);
             if (!fname) return B32_ERR_BADIMAGE;
             addr = b32_proc_resolve(im->p, dll, fname, 0, 0);
@@ -148,11 +148,11 @@ static b32_status bind_table(image_t *im, const char *dll, uint32_t lookup, uint
 
 static b32_status bind_imports(image_t *im)
 {
-    uint32_t d, dsz;
+    u32 d, dsz;
     b32_status st;
     if (im->ndirs > DIR_IMPORT && im->dirs_size[DIR_IMPORT]) {
         for (d = im->dirs_rva[DIR_IMPORT];; d += 20) {
-            uint32_t oft, name, ft;
+            u32 oft, name, ft;
             const char *dll;
             if (!rva_ok(im, d, 20)) return B32_ERR_BADIMAGE;
             oft = ld32(im->img + d);
@@ -169,7 +169,7 @@ static b32_status bind_imports(image_t *im)
      * linker's delay helper never runs. */
     if (im->ndirs > DIR_DELAYIMPORT && (dsz = im->dirs_size[DIR_DELAYIMPORT]) != 0) {
         for (d = im->dirs_rva[DIR_DELAYIMPORT];; d += 32) {
-            uint32_t attrs, name, hmod, iat, intt, sub;
+            u32 attrs, name, hmod, iat, intt, sub;
             const char *dll;
             if (!rva_ok(im, d, 32)) return B32_ERR_BADIMAGE;
             attrs = ld32(im->img + d);
@@ -194,22 +194,22 @@ static b32_status bind_imports(image_t *im)
 
 /* ---- exports ------------------------------------------------------------- */
 
-static const uint8_t *mod_img(const b32_module *m)
+static const u8 *mod_img(const b32_module *m)
 {
-    return (const uint8_t *)b32_mem_host_ptr(m->proc->mem, m->base, m->size);
+    return (const u8 *)b32_mem_host_ptr(m->proc->mem, m->base, m->size);
 }
 
-static const char *mod_str(const b32_module *m, uint32_t rva)
+static const char *mod_str(const b32_module *m, u32 rva)
 {
-    const uint8_t *img = mod_img(m);
-    uint32_t i;
+    const u8 *img = mod_img(m);
+    u32 i;
     if (!img || rva >= m->size) return NULL;
     for (i = rva; i < m->size; i++) if (img[i] == 0) return (const char *)img + rva;
     return NULL;
 }
 
 /* Turns a function RVA into an address, following a forwarder string. */
-static uint32_t export_target(b32_module *m, uint32_t frva, int depth)
+static u32 export_target(b32_module *m, u32 frva, int depth)
 {
     const char *fwd, *dot;
     char dll[256];
@@ -222,14 +222,14 @@ static uint32_t export_target(b32_module *m, uint32_t frva, int depth)
     if (n >= sizeof dll) return 0;
     memcpy(dll, fwd, n);
     dll[n] = 0;
-    if (dot[1] == '#') return b32_proc_resolve(m->proc, dll, NULL, (uint16_t)strtoul(dot + 2, NULL, 10), depth);
+    if (dot[1] == '#') return b32_proc_resolve(m->proc, dll, NULL, (u16)strtoul(dot + 2, NULL, 10), depth);
     return b32_proc_resolve(m->proc, dll, dot + 1, 0, depth);
 }
 
-uint32_t b32_module_export_ordinal_depth(b32_module *m, uint16_t ordinal, int depth)
+u32 b32_module_export_ordinal_depth(b32_module *m, u16 ordinal, int depth)
 {
-    const uint8_t *img = mod_img(m);
-    uint32_t e = m->export_rva, obase, nfunc, afunc, idx;
+    const u8 *img = mod_img(m);
+    u32 e = m->export_rva, obase, nfunc, afunc, idx;
     if (!img || !e || e + 40 > m->size) return 0;
     obase = ld32(img + e + 16);
     nfunc = ld32(img + e + 20);
@@ -240,23 +240,23 @@ uint32_t b32_module_export_ordinal_depth(b32_module *m, uint16_t ordinal, int de
     return export_target(m, ld32(img + afunc + 4 * idx), depth);
 }
 
-uint32_t b32_module_export_depth(b32_module *m, const char *name, int depth)
+u32 b32_module_export_depth(b32_module *m, const char *name, int depth)
 {
-    const uint8_t *img = mod_img(m);
-    uint32_t e = m->export_rva, nfunc, nnames, afunc, anames, aords, lo, hi, i;
+    const u8 *img = mod_img(m);
+    u32 e = m->export_rva, nfunc, nnames, afunc, anames, aords, lo, hi, i;
     if (!img || !e || !name || e + 40 > m->size) return 0;
     nfunc = ld32(img + e + 20);
     nnames = ld32(img + e + 24);
     afunc = ld32(img + e + 28);
     anames = ld32(img + e + 32);
     aords = ld32(img + e + 36);
-    if ((uint64_t)anames + 4ull * nnames > m->size || (uint64_t)aords + 2ull * nnames > m->size ||
-        (uint64_t)afunc + 4ull * nfunc > m->size)
+    if ((u64)anames + 4ull * nnames > m->size || (u64)aords + 2ull * nnames > m->size ||
+        (u64)afunc + 4ull * nfunc > m->size)
         return 0;
     /* names are sorted: binary search, then a linear pass for odd linkers */
     lo = 0; hi = nnames;
     while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
+        u32 mid = lo + (hi - lo) / 2;
         const char *s = mod_str(m, ld32(img + anames + 4 * mid));
         int c;
         if (!s) break;
@@ -271,31 +271,31 @@ uint32_t b32_module_export_depth(b32_module *m, const char *name, int depth)
     return 0;
 found:
     {
-        uint32_t idx = ld16(img + aords + 2 * i);
+        u32 idx = ld16(img + aords + 2 * i);
         if (idx >= nfunc) return 0;
         return export_target(m, ld32(img + afunc + 4 * idx), depth);
     }
 }
 
-uint32_t b32_module_export(b32_module *m, const char *name) { return m ? b32_module_export_depth(m, name, 0) : 0; }
-uint32_t b32_module_export_ordinal(b32_module *m, uint16_t o) { return m ? b32_module_export_ordinal_depth(m, o, 0) : 0; }
+u32 b32_module_export(b32_module *m, const char *name) { return m ? b32_module_export_depth(m, name, 0) : 0; }
+u32 b32_module_export_ordinal(b32_module *m, u16 o) { return m ? b32_module_export_ordinal_depth(m, o, 0) : 0; }
 const char *b32_module_name(const b32_module *m) { return m->name; }
-uint32_t b32_module_base(const b32_module *m) { return m->base; }
-uint32_t b32_module_size(const b32_module *m) { return m->size; }
-uint32_t b32_module_entry(const b32_module *m) { return m->entry; }
+u32 b32_module_base(const b32_module *m) { return m->base; }
+u32 b32_module_size(const b32_module *m) { return m->size; }
+u32 b32_module_entry(const b32_module *m) { return m->entry; }
 
 /* ---- TLS and initialisation ---------------------------------------------- */
 
-static uint32_t grd32(b32_process *p, uint32_t a)
+static u32 grd32(b32_process *p, u32 a)
 {
-    uint32_t v = 0;
+    u32 v = 0;
     b32_mem_read(p->mem, a, &v, 4);
     return v;
 }
 
-static b32_status call_init(b32_module *m, uint32_t fn, const char *what, uint32_t reason)
+static b32_status call_init(b32_module *m, u32 fn, const char *what, u32 reason)
 {
-    uint32_t args[3], ret = 0;
+    u32 args[3], ret = 0;
     b32_exit_info info;
     b32_exit r;
     args[0] = m->base; args[1] = reason; args[2] = 0;
@@ -304,7 +304,7 @@ static b32_status call_init(b32_module *m, uint32_t fn, const char *what, uint32
         if (m->proc->cur->exiting || m->proc->dying) return B32_ERR_INIT;   /* the thread is ending */
         if (r != B32_EXIT_UNIMPLEMENTED)
             b32_proc_error(m->proc, "%s of %s stopped with exit %d at eip %08x",
-                           what, m->name, (int)r, (unsigned)info.eip);
+                           what, m->name, (int)r, (u32)info.eip);
         return B32_ERR_INIT;
     }
     if (reason == DLL_PROCESS_ATTACH && !strcmp(what, "DllMain") && ret == 0) {
@@ -317,7 +317,7 @@ static b32_status call_init(b32_module *m, uint32_t fn, const char *what, uint32
 static b32_status setup_tls(b32_module *m)
 {
     b32_process *p = m->proc;
-    uint32_t dir = m->base + m->tls_rva, start, end, idx_addr, zero, len, block;
+    u32 dir = m->base + m->tls_rva, start, end, idx_addr, zero, len, block;
     if (!m->tls_rva) return B32_OK;
     start = grd32(p, dir);
     end = grd32(p, dir + 4);
@@ -341,7 +341,7 @@ static b32_status setup_tls(b32_module *m)
     }
     m->tls_index = p->tls_count++;
     {
-        uint32_t ix = (uint32_t)m->tls_index;
+        u32 ix = (u32)m->tls_index;
         b32_thread *t;
         b32_mem_write(p->mem, p->main_thread.tls_array + 4 * ix, &block, 4);
         if (idx_addr && b32_mem_write(p->mem, idx_addr, &ix, 4) != B32_OK) {
@@ -359,7 +359,7 @@ static b32_status setup_tls(b32_module *m)
  * template is read from the image again: its initial values. */
 static b32_status thread_tls_one(b32_process *p, b32_thread *t, b32_module *m)
 {
-    uint32_t dir = m->base + m->tls_rva, start, len, zero, block;
+    u32 dir = m->base + m->tls_rva, start, len, zero, block;
     if (m->tls_index < 0) return B32_OK;
     start = grd32(p, dir);
     len = grd32(p, dir + 4) - start;
@@ -370,7 +370,7 @@ static b32_status thread_tls_one(b32_process *p, b32_thread *t, b32_module *m)
         const void *src = b32_mem_host_ptr(p->mem, start, len);
         if (src) b32_mem_write(p->mem, block, src, len);
     }
-    b32_mem_write(p->mem, t->tls_array + 4 * (uint32_t)m->tls_index, &block, 4);
+    b32_mem_write(p->mem, t->tls_array + 4 * (u32)m->tls_index, &block, 4);
     return B32_OK;
 }
 
@@ -384,19 +384,19 @@ b32_status b32_pe_thread_tls(b32_process *p, b32_thread *t, b32_module *m)
     return B32_OK;
 }
 
-static void tls_callbacks(b32_module *m, uint32_t reason)
+static void tls_callbacks(b32_module *m, u32 reason)
 {
-    uint32_t cbs, k;
+    u32 cbs, k;
     if (!m->tls_rva) return;
     cbs = grd32(m->proc, m->base + m->tls_rva + 12);
     for (k = 0; cbs && k < 64; k++) {
-        uint32_t fn = grd32(m->proc, cbs + 4 * k);
+        u32 fn = grd32(m->proc, cbs + 4 * k);
         if (!fn) break;
         if (call_init(m, fn, "TLS callback", reason) != B32_OK) break;
     }
 }
 
-void b32_pe_thread_notify(b32_process *p, uint32_t reason)
+void b32_pe_thread_notify(b32_process *p, u32 reason)
 {
     /* p->modules has the latest first: a thread's start goes to the
      * modules in load order, its end in the reverse */
@@ -427,7 +427,7 @@ b32_status b32_module_init(b32_module *m)
 static b32_status module_init(b32_module *m)
 {
     b32_status st;
-    uint32_t cbs, k;
+    u32 cbs, k;
     if (m->initialised) return B32_OK;
     m->initialised = 1;
     st = setup_tls(m);
@@ -435,7 +435,7 @@ static b32_status module_init(b32_module *m)
     if (m->tls_rva) {
         cbs = grd32(m->proc, m->base + m->tls_rva + 12);
         for (k = 0; cbs && k < 64; k++) {
-            uint32_t fn = grd32(m->proc, cbs + 4 * k);
+            u32 fn = grd32(m->proc, cbs + 4 * k);
             if (!fn) break;
             st = call_init(m, fn, "TLS callback", DLL_PROCESS_ATTACH);
             if (st != B32_OK) return st;
@@ -449,10 +449,10 @@ static b32_status module_init(b32_module *m)
 
 /* ---- the loader ---------------------------------------------------------- */
 
-static uint32_t choose_base(b32_process *p, uint32_t pref, uint32_t size)
+static u32 choose_base(b32_process *p, u32 pref, u32 size)
 {
-    uint32_t a, hint = 0x10000000u;
-    uint64_t end = (uint64_t)pref + size;
+    u32 a, hint = 0x10000000u;
+    u64 end = (u64)pref + size;
     if (pref >= 0x10000 && (pref & 0xFFFF) == 0 && end <= 0x7FFE0000u &&
         b32_mem_find_free(p->mem, pref, size) == pref)
         return pref;
@@ -466,7 +466,7 @@ static uint32_t choose_base(b32_process *p, uint32_t pref, uint32_t size)
     }
 }
 
-static int section_prot(uint32_t ch)
+static int section_prot(u32 ch)
 {
     int prot = 0;
     if (ch & (SCN_MEM_READ | SCN_MEM_EXECUTE | SCN_CNT_CODE)) prot |= B32_PROT_READ;
@@ -477,10 +477,10 @@ static int section_prot(uint32_t ch)
 }
 
 b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_t dsize,
-                       unsigned flags, b32_module **out)
+                       u32 flags, b32_module **out)
 {
-    const uint8_t *f = (const uint8_t *)data;
-    uint32_t pe, nsec, opt_size, opt, sec, sect_align, file_align, hdr_size, i;
+    const u8 *f = (const u8 *)data;
+    u32 pe, nsec, opt_size, opt, sec, sect_align, file_align, hdr_size, i;
     image_t im;
     b32_module *m = NULL;
     b32_status st;
@@ -494,12 +494,12 @@ b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_
     /* headers */
     if (dsize < 64 || f[0] != 'M' || f[1] != 'Z') { b32_proc_error(p, "not an MZ image"); return B32_ERR_BADIMAGE; }
     pe = ld32(f + 60);
-    if ((uint64_t)pe + 24 > dsize || memcmp(f + pe, "PE\0\0", 4) != 0) { b32_proc_error(p, "no PE signature"); return B32_ERR_BADIMAGE; }
+    if ((u64)pe + 24 > dsize || memcmp(f + pe, "PE\0\0", 4) != 0) { b32_proc_error(p, "no PE signature"); return B32_ERR_BADIMAGE; }
     if (ld16(f + pe + 4) != IMAGE_FILE_MACHINE_I386) { b32_proc_error(p, "not an x86 image"); return B32_ERR_BADIMAGE; }
     nsec = ld16(f + pe + 6);
     opt_size = ld16(f + pe + 20);
     opt = pe + 24;
-    if (opt_size < 96 || (uint64_t)opt + opt_size > dsize || ld16(f + opt) != IMAGE_NT_OPTIONAL_HDR32) {
+    if (opt_size < 96 || (u64)opt + opt_size > dsize || ld16(f + opt) != IMAGE_NT_OPTIONAL_HDR32) {
         b32_proc_error(p, "not a PE32 optional header");
         return B32_ERR_BADIMAGE;
     }
@@ -522,20 +522,20 @@ b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_
     }
     im.size = (im.size + 0xFFF) & ~0xFFFu;
     sec = opt + opt_size;
-    if ((uint64_t)sec + 40ull * nsec > dsize) { b32_proc_error(p, "section table truncated"); return B32_ERR_BADIMAGE; }
+    if ((u64)sec + 40ull * nsec > dsize) { b32_proc_error(p, "section table truncated"); return B32_ERR_BADIMAGE; }
 
     /* assemble the image in host memory */
-    im.img = (uint8_t *)calloc(1, im.size);
+    im.img = (u8 *)calloc(1, im.size);
     if (!im.img) return B32_ERR_NOMEM;
     memcpy(im.img, f, hdr_size);
     for (i = 0; i < nsec; i++) {
-        const uint8_t *s = f + sec + 40 * i;
-        uint32_t vsize = ld32(s + 8), va = ld32(s + 12), rsize = ld32(s + 16), rptr = ld32(s + 20);
-        uint32_t n = rsize;
+        const u8 *s = f + sec + 40 * i;
+        u32 vsize = ld32(s + 8), va = ld32(s + 12), rsize = ld32(s + 16), rptr = ld32(s + 20);
+        u32 n = rsize;
         if (vsize && n > vsize) n = vsize;
         if (n == 0) continue;
-        if ((uint64_t)rptr + n > dsize || !rva_ok(&im, va, n)) {
-            b32_proc_error(p, "section %u outside the file or image", (unsigned)i);
+        if ((u64)rptr + n > dsize || !rva_ok(&im, va, n)) {
+            b32_proc_error(p, "section %u outside the file or image", (u32)i);
             st = B32_ERR_BADIMAGE;
             goto fail;
         }
@@ -543,10 +543,10 @@ b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_
     }
 
     im.base = choose_base(p, im.pref_base, im.size);
-    if (!im.base) { b32_proc_error(p, "no room for a %u-byte image", (unsigned)im.size); st = B32_ERR_NOMEM; goto fail; }
+    if (!im.base) { b32_proc_error(p, "no room for a %u-byte image", (u32)im.size); st = B32_ERR_NOMEM; goto fail; }
     if (im.base != im.pref_base)
         b32_proc_log(p, B32_LOG_INFO, "relocating %s from %08x to %08x", name ? name : "image",
-                     (unsigned)im.pref_base, (unsigned)im.base);
+                     (u32)im.pref_base, (u32)im.base);
     st = relocate(&im);
     if (st != B32_OK) goto fail;
 
@@ -591,12 +591,12 @@ b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_
 
     /* protections: headers read-only, then each section */
     if (sect_align >= B32_PAGE_SIZE) {
-        uint32_t hl = (hdr_size + 0xFFF) & ~0xFFFu;
+        u32 hl = (hdr_size + 0xFFF) & ~0xFFFu;
         b32_mem_protect(p->mem, im.base, hl ? hl : 0x1000, B32_PROT_READ);
         for (i = 0; i < nsec; i++) {
-            const uint8_t *s = f + sec + 40 * i;
-            uint32_t vsize = ld32(s + 8), va = ld32(s + 12), rsize = ld32(s + 16), ch = ld32(s + 36);
-            uint32_t len = vsize ? vsize : rsize;
+            const u8 *s = f + sec + 40 * i;
+            u32 vsize = ld32(s + 8), va = ld32(s + 12), rsize = ld32(s + 16), ch = ld32(s + 36);
+            u32 len = vsize ? vsize : rsize;
             len = (len + sect_align - 1) & ~(sect_align - 1);
             len = (len + 0xFFF) & ~0xFFFu;
             if (!len || (va & 0xFFF) || !rva_ok(&im, va, len)) continue;
@@ -610,10 +610,10 @@ b32_status b32_pe_load(b32_process *p, const char *name, const void *data, size_
     free(im.img);
     im.img = NULL;
 
-    b32_proc_log(p, B32_LOG_INFO, "loaded %s at %08x (%u bytes)", m->name, (unsigned)m->base, (unsigned)m->size);
+    b32_proc_log(p, B32_LOG_INFO, "loaded %s at %08x (%u bytes)", m->name, (u32)m->base, (u32)m->size);
     {
         /* The first module stands in for the main image in the PEB. */
-        uint32_t peb_base = 0;
+        u32 peb_base = 0;
         b32_mem_read(p->mem, B32_PEB_ADDR + PEB_IMAGE_BASE, &peb_base, 4);
         if (!peb_base) b32_mem_write(p->mem, B32_PEB_ADDR + PEB_IMAGE_BASE, &m->base, 4);
     }
@@ -636,7 +636,7 @@ fail:
 }
 
 b32_status b32_process_load(b32_process *p, const char *name, const void *data, size_t size,
-                            unsigned flags, b32_module **out)
+                            u32 flags, b32_module **out)
 {
     b32_status st;
     if (!p) return B32_ERR_INVAL;

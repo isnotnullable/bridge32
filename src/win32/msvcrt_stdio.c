@@ -31,16 +31,16 @@
 #  define x_mkdir(p) mkdir((p), 0777)
 #  define x_rmdir(p) rmdir(p)
 #  define x_seek(f, o, w) fseeko((f), (off_t)(o), (w))
-#  define x_tell(f) ((int64_t)ftello(f))
+#  define x_tell(f) ((s64)ftello(f))
 #endif
 
 #define FN(name) static void name(b32_process *p, void *u, const b32_val *a, b32_val *r)
 #define USE b32_win32 *w = (b32_win32 *)u; (void)p; (void)a; (void)r; (void)w
 
-double w32_strtod(const char *s, const char **end);
+f64 w32_strtod(const char *s, const char **end);
 typedef struct w32_find w32_find;
 w32_find *w32_find_open(b32_win32 *w, const char *pattern);
-int w32_find_next(w32_find *f, const char **name, uint32_t *attr, uint64_t *size, int64_t *mtime);
+int w32_find_next(w32_find *f, const char **name, u32 *attr, u64 *size, s64 *mtime);
 void w32_find_free(w32_find *f);
 
 enum { E_NOENT = 2, E_BADF = 9, E_ACCES = 13, E_EXIST = 17, E_INVAL = 22, E_MFILE = 24 };
@@ -83,7 +83,7 @@ static void fd_close(b32_win32 *w, int fd)
 
 static int raw_getc(w32_fd *d)
 {
-    unsigned char c;
+    u8 c;
     if (d->ungot >= 0) { int v = d->ungot; d->ungot = -1; return v; }
     if (w32_file_read(d->file, &c, 1) != 1) return -1;
     return c;
@@ -106,7 +106,7 @@ static int fd_getc(w32_fd *d)
     return c;
 }
 
-static size_t fd_read(w32_fd *d, uint8_t *buf, size_t n)
+static size_t fd_read(w32_fd *d, u8 *buf, size_t n)
 {
     size_t got = 0;
     if (!d->text && d->ungot < 0) {
@@ -117,12 +117,12 @@ static size_t fd_read(w32_fd *d, uint8_t *buf, size_t n)
     while (got < n) {
         int c = fd_getc(d);
         if (c < 0) break;
-        buf[got++] = (uint8_t)c;
+        buf[got++] = (u8)c;
     }
     return got;
 }
 
-static size_t fd_write(b32_win32 *w, w32_fd *d, const uint8_t *buf, size_t n)
+static size_t fd_write(b32_win32 *w, w32_fd *d, const u8 *buf, size_t n)
 {
     size_t i, start = 0;
     if (d->ungot >= 0 && d->file->f) { x_seek(d->file->f, -1, SEEK_CUR); d->ungot = -1; }
@@ -138,7 +138,7 @@ static size_t fd_write(b32_win32 *w, w32_fd *d, const uint8_t *buf, size_t n)
     return n;
 }
 
-static int64_t fd_seek(w32_fd *d, int64_t off, int whence)
+static s64 fd_seek(w32_fd *d, s64 off, int whence)
 {
     FILE *f = d->file->f;
     if (!f) return -1;
@@ -149,9 +149,9 @@ static int64_t fd_seek(w32_fd *d, int64_t off, int whence)
     return x_tell(f);
 }
 
-static int64_t fd_tell(w32_fd *d)
+static s64 fd_tell(w32_fd *d)
 {
-    int64_t t;
+    s64 t;
     if (!d->file->f) return -1;
     t = x_tell(d->file->f);
     return d->ungot >= 0 ? t - 1 : t;
@@ -197,36 +197,36 @@ FN(s_close)
 FN(s_read)
 {
     w32_fd *d;
-    uint8_t *q;
+    u8 *q;
     USE;
     d = fd_get(w, a[0].i);
     if (!d) { w32_set_errno(w, E_BADF); r->i = -1; return; }
     q = w32_wr(w, a[1].p, a[2].u);
     if (!q) return;
-    r->i = (int32_t)fd_read(d, q, a[2].u);
+    r->i = (s32)fd_read(d, q, a[2].u);
 }
 FN(s_write)
 {
     w32_fd *d;
-    uint8_t *q;
+    u8 *q;
     USE;
     d = fd_get(w, a[0].i);
     if (!d) { w32_set_errno(w, E_BADF); r->i = -1; return; }
     q = w32_rd(w, a[1].p, a[2].u);
     if (!q) return;
-    r->i = (int32_t)fd_write(w, d, q, a[2].u);
+    r->i = (s32)fd_write(w, d, q, a[2].u);
 }
 FN(s_lseek)
 {
     w32_fd *d;
-    int64_t pos;
+    s64 pos;
     USE;
     r->i = -1;
     d = fd_get(w, a[0].i);
     if (!d) { w32_set_errno(w, E_BADF); return; }
     pos = fd_seek(d, a[1].i, a[2].i);
     if (pos < 0 || pos > 0x7FFFFFFF) { w32_set_errno(w, E_INVAL); return; }
-    r->i = (int32_t)pos;
+    r->i = (s32)pos;
 }
 FN(s_lseeki64)
 {
@@ -238,11 +238,11 @@ FN(s_lseeki64)
     r->l = fd_seek(d, a[1].l, a[2].i);
     if (r->l < 0) { w32_set_errno(w, E_INVAL); r->l = -1; }
 }
-FN(s_tell) { w32_fd *d; USE; d = fd_get(w, a[0].i); r->i = d ? (int32_t)fd_tell(d) : -1; }
+FN(s_tell) { w32_fd *d; USE; d = fd_get(w, a[0].i); r->i = d ? (s32)fd_tell(d) : -1; }
 FN(s_filelength)
 {
     w32_fd *d;
-    int64_t cur, end;
+    s64 cur, end;
     USE;
     r->i = -1;
     d = fd_get(w, a[0].i);
@@ -251,7 +251,7 @@ FN(s_filelength)
     x_seek(d->file->f, 0, SEEK_END);
     end = x_tell(d->file->f);
     x_seek(d->file->f, cur, SEEK_SET);
-    r->i = (int32_t)end;
+    r->i = (s32)end;
 }
 FN(s_eof)
 {
@@ -279,14 +279,14 @@ FN(s_commit) { w32_fd *d; USE; d = fd_get(w, a[0].i); if (d && d->file->f) fflus
 
 /* ---- streams ----------------------------------------------------------------------------- */
 
-static void set_flag(b32_win32 *w, uint32_t fp, uint32_t set, uint32_t clr)
+static void set_flag(b32_win32 *w, u32 fp, u32 set, u32 clr)
 {
-    uint32_t f = w32_rd32(w, fp + 12);
+    u32 f = w32_rd32(w, fp + 12);
     w32_wr32(w, fp + 12, (f & ~clr) | set);
 }
 
 /* The descriptor behind a guest FILE*, or NULL (errno EBADF) */
-static w32_fd *stream_fd(b32_win32 *w, uint32_t fp, int *fdout)
+static w32_fd *stream_fd(b32_win32 *w, u32 fp, int *fdout)
 {
     w32_stream *s;
     int fd = -1;
@@ -297,14 +297,14 @@ static w32_fd *stream_fd(b32_win32 *w, uint32_t fp, int *fdout)
     return &w->fds[fd];
 }
 
-static void sync_flags(b32_win32 *w, uint32_t fp, w32_fd *d)
+static void sync_flags(b32_win32 *w, u32 fp, w32_fd *d)
 {
     set_flag(w, fp, (d->eof ? IOEOF : 0) | (d->err ? IOERR : 0), IOEOF | IOERR);
 }
 
-static uint32_t stream_new(b32_win32 *w, int fd, uint32_t flag)
+static u32 stream_new(b32_win32 *w, int fd, u32 flag)
 {
-    uint32_t fp = b32_heap_alloc(w->p, W32_FILE_SIZE, 0, 1);
+    u32 fp = b32_heap_alloc(w->p, W32_FILE_SIZE, 0, 1);
     w32_stream *s;
     if (!fp) return 0;
     s = (w32_stream *)calloc(1, sizeof *s);
@@ -314,12 +314,12 @@ static uint32_t stream_new(b32_win32 *w, int fd, uint32_t flag)
     s->next = w->streams;
     w->streams = s;
     w32_wr32(w, fp + 12, flag);
-    w32_wr32(w, fp + 16, (uint32_t)fd);
+    w32_wr32(w, fp + 16, (u32)fd);
     return fp;
 }
 
 /* Parses an fopen mode into _open flags. 0 for a bad mode. */
-static int mode_flags(const char *m, uint32_t *flag)
+static int mode_flags(const char *m, u32 *flag)
 {
     int o;
     switch (*m++) {
@@ -336,9 +336,9 @@ static int mode_flags(const char *m, uint32_t *flag)
     return o;
 }
 
-static uint32_t fopen_(b32_win32 *w, const char *path, const char *mode)
+static u32 fopen_(b32_win32 *w, const char *path, const char *mode)
 {
-    uint32_t flag, fp;
+    u32 flag, fp;
     int o = mode_flags(mode, &flag), fd;
     if (o < 0) { w32_set_errno(w, E_INVAL); return 0; }
     fd = open_path(w, path, o);
@@ -369,7 +369,7 @@ FN(s_wfopen)
 FN(s_fdopen)
 {
     const char *mode;
-    uint32_t flag;
+    u32 flag;
     USE;
     mode = w32_str(w, a[1].p);
     if (!mode || !fd_get(w, a[0].i) || mode_flags(mode, &flag) < 0) { w32_set_errno(w, E_INVAL); return; }
@@ -400,40 +400,40 @@ FN(s_fclose)
 FN(s_fread)
 {
     w32_fd *d;
-    uint64_t total;
-    uint8_t *q;
+    u64 total;
+    u8 *q;
     size_t got;
     USE;
     d = stream_fd(w, a[3].p, NULL);
-    total = (uint64_t)a[1].u * a[2].u;
+    total = (u64)a[1].u * a[2].u;
     if (!d || !total) return;
     if (total > 0x7FFFFFFF) total = 0x7FFFFFFF;
-    q = w32_wr(w, a[0].p, (uint32_t)total);
+    q = w32_wr(w, a[0].p, (u32)total);
     if (!q) return;
     got = fd_read(d, q, (size_t)total);
     sync_flags(w, a[3].p, d);
-    r->u = (uint32_t)(got / a[1].u);
+    r->u = (u32)(got / a[1].u);
 }
 
 FN(s_fwrite)
 {
     w32_fd *d;
-    uint64_t total;
-    uint8_t *q;
+    u64 total;
+    u8 *q;
     size_t put;
     USE;
     d = stream_fd(w, a[3].p, NULL);
-    total = (uint64_t)a[1].u * a[2].u;
+    total = (u64)a[1].u * a[2].u;
     if (!d || !total) return;
     if (total > 0x7FFFFFFF) total = 0x7FFFFFFF;
-    q = w32_rd(w, a[0].p, (uint32_t)total);
+    q = w32_rd(w, a[0].p, (u32)total);
     if (!q) return;
     put = fd_write(w, d, q, (size_t)total);
     if (put < total) { d->err = 1; sync_flags(w, a[3].p, d); }
-    r->u = (uint32_t)(put / a[1].u);
+    r->u = (u32)(put / a[1].u);
 }
 
-static int stream_getc(b32_win32 *w, uint32_t fp)
+static int stream_getc(b32_win32 *w, u32 fp)
 {
     w32_fd *d = stream_fd(w, fp, NULL);
     int c;
@@ -443,10 +443,10 @@ static int stream_getc(b32_win32 *w, uint32_t fp)
     return c;
 }
 
-static int stream_putc(b32_win32 *w, uint32_t fp, int c)
+static int stream_putc(b32_win32 *w, u32 fp, int c)
 {
     w32_fd *d = stream_fd(w, fp, NULL);
-    uint8_t b = (uint8_t)c;
+    u8 b = (u8)c;
     if (!d) return -1;
     if (fd_write(w, d, &b, 1) != 1) { d->err = 1; sync_flags(w, fp, d); return -1; }
     return b;
@@ -477,30 +477,30 @@ FN(s_ungetc)
 FN(s_fgets)
 {
     w32_fd *d;
-    uint8_t *q;
+    u8 *q;
     int i = 0;
     USE;
     d = stream_fd(w, a[2].p, NULL);
     if (!d || a[1].i <= 0) return;
-    q = w32_wr(w, a[0].p, (uint32_t)a[1].i);
+    q = w32_wr(w, a[0].p, (u32)a[1].i);
     if (!q) return;
     while (i < a[1].i - 1) {
         int c = fd_getc(d);
         if (c < 0) break;
-        q[i++] = (uint8_t)c;
+        q[i++] = (u8)c;
         if (c == '\n') break;
     }
     q[i] = 0;
     sync_flags(w, a[2].p, d);
     r->u = i ? a[0].p : 0;
 }
-static int puts_(b32_win32 *w, uint32_t fp, uint32_t s, int nl)
+static int puts_(b32_win32 *w, u32 fp, u32 s, int nl)
 {
     long n = w32_strlen(w, s, 0);
     w32_fd *d = stream_fd(w, fp, NULL);
     if (n < 0 || !d) return -1;
     if (fd_write(w, d, w->p->mem->base + s, (size_t)n) != (size_t)n) return -1;
-    if (nl && fd_write(w, d, (const uint8_t *)"\n", 1) != 1) return -1;
+    if (nl && fd_write(w, d, (const u8 *)"\n", 1) != 1) return -1;
     return 0;
 }
 FN(s_fputs) { USE; r->i = puts_(w, a[1].p, a[0].p, 0); }
@@ -524,14 +524,14 @@ FN(s_fseeki64)
     sync_flags(w, a[0].p, d);
     r->i = 0;
 }
-FN(s_ftell) { w32_fd *d; USE; d = stream_fd(w, a[0].p, NULL); r->i = d ? (int32_t)fd_tell(d) : -1; }
+FN(s_ftell) { w32_fd *d; USE; d = stream_fd(w, a[0].p, NULL); r->i = d ? (s32)fd_tell(d) : -1; }
 FN(s_ftelli64) { w32_fd *d; USE; d = stream_fd(w, a[0].p, NULL); r->l = d ? fd_tell(d) : -1; }
 FN(s_rewind) { w32_fd *d; USE; d = stream_fd(w, a[0].p, NULL); if (d) { fd_seek(d, 0, SEEK_SET); d->err = 0; sync_flags(w, a[0].p, d); } }
 FN(s_fgetpos)
 {
     w32_fd *d;
-    int64_t t;
-    uint8_t *q;
+    s64 t;
+    u8 *q;
     USE;
     d = stream_fd(w, a[0].p, NULL);
     if (!d) { r->i = -1; return; }
@@ -542,8 +542,8 @@ FN(s_fgetpos)
 FN(s_fsetpos)
 {
     w32_fd *d;
-    int64_t t = 0;
-    uint8_t *q;
+    s64 t = 0;
+    u8 *q;
     USE;
     d = stream_fd(w, a[0].p, NULL);
     q = w32_rd(w, a[1].p, 8);
@@ -586,10 +586,10 @@ FN(s_tmpfile)
 /* ---- printf ---------------------------------------------------------------------------------- */
 
 /* Formats into a host buffer (malloc'd, caller frees). */
-static char *format(b32_win32 *w, uint32_t fmt, uint32_t va, size_t *len)
+static char *format(b32_win32 *w, u32 fmt, u32 va, size_t *len)
 {
     char small[1024], *buf;
-    uint32_t v = va;
+    u32 v = va;
     size_t n;
     if (w32_strlen(w, fmt, 0) < 0) return NULL;
     n = b32_vformat(w->p, small, sizeof small, NULL, 0, fmt, &v);
@@ -601,7 +601,7 @@ static char *format(b32_win32 *w, uint32_t fmt, uint32_t va, size_t *len)
     return buf;
 }
 
-static int print_to(b32_win32 *w, uint32_t fp, uint32_t fmt, uint32_t va)
+static int print_to(b32_win32 *w, u32 fp, u32 fmt, u32 va)
 {
     size_t n;
     char *s = format(w, fmt, va, &n);
@@ -609,7 +609,7 @@ static int print_to(b32_win32 *w, uint32_t fp, uint32_t fmt, uint32_t va)
     int res = -1;
     if (!s) return -1;
     d = stream_fd(w, fp, NULL);
-    if (d && fd_write(w, d, (const uint8_t *)s, n) == n) res = (int)n;
+    if (d && fd_write(w, d, (const u8 *)s, n) == n) res = (int)n;
     free(s);
     return res;
 }
@@ -619,48 +619,48 @@ FN(s_vprintf) { USE; r->i = print_to(w, w->iob + W32_FILE_SIZE, a[0].p, a[1].p);
 FN(s_fprintf) { USE; r->i = print_to(w, a[0].p, a[1].p, a[2].p); }
 
 /* sprintf(buf, fmt, ...) and vsprintf(buf, fmt, va): no limit */
-static void sprint(b32_win32 *w, uint32_t dst, uint32_t fmt, uint32_t va, b32_val *r)
+static void sprint(b32_win32 *w, u32 dst, u32 fmt, u32 va, b32_val *r)
 {
     size_t n;
     char *s = format(w, fmt, va, &n);
-    uint8_t *q;
+    u8 *q;
     r->i = -1;
     if (!s) return;
-    q = w32_wr(w, dst, (uint32_t)n + 1);
-    if (q) { memcpy(q, s, n + 1); r->i = (int32_t)n; }
+    q = w32_wr(w, dst, (u32)n + 1);
+    if (q) { memcpy(q, s, n + 1); r->i = (s32)n; }
     free(s);
 }
 FN(s_sprintf) { USE; sprint(w, a[0].p, a[1].p, a[2].p, r); }
 
 /* _snprintf(buf, count, fmt, ...): msvcrt's rules: no terminator when the
  * output fills the buffer exactly, -1 when it does not fit. */
-static void snprint(b32_win32 *w, uint32_t dst, uint32_t cnt, uint32_t fmt, uint32_t va, b32_val *r, int c99)
+static void snprint(b32_win32 *w, u32 dst, u32 cnt, u32 fmt, u32 va, b32_val *r, int c99)
 {
     size_t n, k;
     char *s = format(w, fmt, va, &n);
-    uint8_t *q;
+    u8 *q;
     r->i = -1;
     if (!s) return;
     k = n < cnt ? n + 1 : cnt;
     if (c99 && cnt && n >= cnt) k = cnt;
-    q = k ? w32_wr(w, dst, (uint32_t)k) : NULL;
+    q = k ? w32_wr(w, dst, (u32)k) : NULL;
     if (k && !q) { free(s); return; }
     if (k) memcpy(q, s, n < cnt ? n + 1 : k);
-    if (c99) { if (cnt) q[k - 1] = n < cnt ? q[k - 1] : 0; r->i = (int32_t)n; }
-    else r->i = n < cnt ? (int32_t)n : n == cnt ? (int32_t)n : -1;
+    if (c99) { if (cnt) q[k - 1] = n < cnt ? q[k - 1] : 0; r->i = (s32)n; }
+    else r->i = n < cnt ? (s32)n : n == cnt ? (s32)n : -1;
     free(s);
 }
 FN(s_snprintf) { USE; snprint(w, a[0].p, a[1].u, a[2].p, a[3].p, r, 0); }
 FN(s_snprintf_c99) { USE; snprint(w, a[0].p, a[1].u, a[2].p, a[3].p, r, 1); }
-FN(s_scprintf) { size_t n; char *s; USE; s = format(w, a[0].p, a[1].p, &n); r->i = s ? (int32_t)n : -1; free(s); }
+FN(s_scprintf) { size_t n; char *s; USE; s = format(w, a[0].p, a[1].p, &n); r->i = s ? (s32)n : -1; free(s); }
 
 /* ---- scanf --------------------------------------------------------------------------------------- */
 
 typedef struct {
     b32_win32 *w;
-    uint32_t str;      /* string source, or 0 */
+    u32 str;           /* string source, or 0 */
     w32_fd *fd;        /* stream source */
-    uint32_t pos;      /* characters consumed */
+    u32 pos;           /* characters consumed */
     int peeked;        /* -2 none */
 } scan_src;
 
@@ -668,7 +668,7 @@ static int sc_peek(scan_src *s)
 {
     if (s->peeked != -2) return s->peeked;
     if (s->str) {
-        uint8_t *q = w32_rd(s->w, s->str + s->pos, 1);
+        u8 *q = w32_rd(s->w, s->str + s->pos, 1);
         s->peeked = q && *q ? *q : -1;
     } else {
         s->peeked = fd_getc(s->fd);
@@ -689,15 +689,15 @@ static void sc_done(scan_src *s)
     if (!s->str && s->peeked >= 0) s->fd->ungot = s->peeked, s->fd->eof = 0;
 }
 
-static int store_int(b32_win32 *w, uint32_t at, uint64_t v, int size)
+static int store_int(b32_win32 *w, u32 at, u64 v, int size)
 {
-    uint8_t *q = w32_wr(w, at, (uint32_t)size);
+    u8 *q = w32_wr(w, at, (u32)size);
     if (!q) return 0;
     memcpy(q, &v, (size_t)size);
     return 1;
 }
 
-static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
+static int scan(b32_win32 *w, scan_src *s, u32 fmt, u32 va)
 {
     const char *f = w32_str(w, fmt);
     int assigned = 0, any_input = 0;
@@ -705,8 +705,8 @@ static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
     while (*f) {
         int suppress = 0, width = 0, size = 4, c;
         char conv;
-        if (isspace((unsigned char)*f)) {
-            while (isspace((unsigned char)*f)) f++;
+        if (isspace((u8)*f)) {
+            while (isspace((u8)*f)) f++;
             while ((c = sc_peek(s)) >= 0 && isspace(c)) sc_get(s);
             continue;
         }
@@ -714,14 +714,14 @@ static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
             if (*f == '%') f++;
             c = sc_peek(s);
             if (c < 0) return any_input || assigned ? assigned : -1;
-            if (c != (unsigned char)*f) break;
+            if (c != (u8)*f) break;
             sc_get(s);
             f++;
             continue;
         }
         f++;
         if (*f == '*') { suppress = 1; f++; }
-        while (isdigit((unsigned char)*f)) width = width * 10 + (*f++ - '0');
+        while (isdigit((u8)*f)) width = width * 10 + (*f++ - '0');
         for (;;) {
             if (*f == 'h') { size = 2; f++; }
             else if (*f == 'l') { size = f[1] == 'l' ? (f++, 8) : (size == 8 ? 8 : 5); f++; }  /* 5: long / double */
@@ -739,7 +739,7 @@ static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
             char buf[80];
             int n = 0, base = conv == 'o' ? 8 : (conv == 'x' || conv == 'X' || conv == 'p') ? 16 : conv == 'i' ? 0 : 10;
             int lim = width ? width : 79, neg = 0;
-            uint64_t v = 0;
+            u64 v = 0;
             if (lim > 79) lim = 79;
             c = sc_peek(s);
             if (c < 0) return any_input || assigned ? assigned : -1;
@@ -761,16 +761,16 @@ static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
                     if (c < 0) break;
                     d = isdigit(c) ? c - '0' : isalpha(c) ? tolower(c) - 'a' + 10 : 99;
                     if (d >= base) break;
-                    v = v * (uint64_t)base + (uint64_t)d;
+                    v = v * (u64)base + (u64)d;
                     buf[n++] = (char)sc_get(s);
                     digits = 1;
                 }
                 if (!digits) goto done;
             }
             any_input = 1;
-            if (neg) v = (uint64_t)0 - v;
+            if (neg) v = (u64)0 - v;
             if (!suppress) {
-                uint32_t at = w32_rd32(w, va);
+                u32 at = w32_rd32(w, va);
                 va += 4;
                 if (!store_int(w, at, v, size == 5 ? 4 : size)) return assigned;
                 assigned++;
@@ -781,7 +781,7 @@ static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
             char buf[128];
             int n = 0, lim = width ? width : 127, seen_digit = 0;
             const char *end;
-            double d;
+            f64 d;
             if (lim > 127) lim = 127;
             c = sc_peek(s);
             if (c < 0) return any_input || assigned ? assigned : -1;
@@ -801,27 +801,27 @@ static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
             d = w32_strtod(buf, &end);
             any_input = 1;
             if (!suppress) {
-                uint32_t at = w32_rd32(w, va);
+                u32 at = w32_rd32(w, va);
                 va += 4;
-                if (size == 5 || size == 8) { uint8_t *q = w32_wr(w, at, 8); if (!q) return assigned; memcpy(q, &d, 8); }
-                else { float fl = (float)d; uint8_t *q = w32_wr(w, at, 4); if (!q) return assigned; memcpy(q, &fl, 4); }
+                if (size == 5 || size == 8) { u8 *q = w32_wr(w, at, 8); if (!q) return assigned; memcpy(q, &d, 8); }
+                else { f32 fl = (f32)d; u8 *q = w32_wr(w, at, 4); if (!q) return assigned; memcpy(q, &fl, 4); }
                 assigned++;
             }
             break;
         }
         case 's': case 'c': case '[': {
-            uint8_t set[256];
-            uint32_t at = 0, n = 0, lim = width ? (uint32_t)width : conv == 'c' ? 1u : 0xFFFFFFFFu;
+            u8 set[256];
+            u32 at = 0, n = 0, lim = width ? (u32)width : conv == 'c' ? 1u : 0xFFFFFFFFu;
             memset(set, 0, sizeof set);
             if (conv == '[') {
                 int neg = 0, i;
                 if (*f == '^') { neg = 1; f++; }
-                if (*f == ']') { set[(unsigned char)']'] = 1; f++; }
+                if (*f == ']') { set[(u8)']'] = 1; f++; }
                 while (*f && *f != ']') {
                     if (f[1] == '-' && f[2] && f[2] != ']') {
-                        for (i = (unsigned char)f[0]; i <= (unsigned char)f[2]; i++) set[i] = 1;
+                        for (i = (u8)f[0]; i <= (u8)f[2]; i++) set[i] = 1;
                         f += 3;
-                    } else set[(unsigned char)*f++] = 1;
+                    } else set[(u8)*f++] = 1;
                 }
                 if (*f == ']') f++;
                 if (neg) for (i = 0; i < 256; i++) set[i] = !set[i];
@@ -834,19 +834,19 @@ static int scan(b32_win32 *w, scan_src *s, uint32_t fmt, uint32_t va)
                 if (conv == 's' && isspace(c)) break;
                 if (conv == '[' && !set[c]) break;
                 sc_get(s);
-                if (!suppress) { uint8_t *q = w32_wr(w, at + n, 1); if (!q) return assigned; *q = (uint8_t)c; }
+                if (!suppress) { u8 *q = w32_wr(w, at + n, 1); if (!q) return assigned; *q = (u8)c; }
                 n++;
             }
             if (!n || (conv == 'c' && n < lim)) { if (!n) goto done; }
             if (!suppress) {
-                if (conv != 'c') { uint8_t *q = w32_wr(w, at + n, 1); if (!q) return assigned; *q = 0; }
+                if (conv != 'c') { u8 *q = w32_wr(w, at + n, 1); if (!q) return assigned; *q = 0; }
                 assigned++;
             }
             any_input = 1;
             break;
         }
         case 'n':
-            if (!suppress) { uint32_t at = w32_rd32(w, va); va += 4; store_int(w, at, s->pos, size == 2 ? 2 : 4); }
+            if (!suppress) { u32 at = w32_rd32(w, va); va += 4; store_int(w, at, s->pos, size == 2 ? 2 : 4); }
             break;
         default:
             goto done;
@@ -864,7 +864,7 @@ FN(s_sscanf)
     if (!w32_str(w, a[0].p)) return;
     r->i = scan(w, &s, a[1].p, a[2].p);
 }
-static int fscan(b32_win32 *w, uint32_t fp, uint32_t fmt, uint32_t va)
+static int fscan(b32_win32 *w, u32 fp, u32 fmt, u32 va)
 {
     scan_src s;
     int n;
@@ -881,7 +881,7 @@ FN(s_scanf) { USE; r->i = fscan(w, w->iob, a[0].p, a[1].p); }
 
 /* ---- the file system ------------------------------------------------------------------------------- */
 
-static int host_path(b32_win32 *w, uint32_t guest, char *out, size_t n, int write)
+static int host_path(b32_win32 *w, u32 guest, char *out, size_t n, b32 write)
 {
     const char *s = w32_str(w, guest);
     if (!s) return 0;
@@ -940,33 +940,33 @@ FN(s_access)
 FN(s_chdir) { USE; w32_set_errno(w, E_ACCES); r->i = -1; }
 FN(s_getcwd)
 {
-    uint32_t n;
-    uint8_t *q;
+    u32 n;
+    u8 *q;
     USE;
-    n = (uint32_t)strlen(w->guest_dir) + 1;
+    n = (u32)strlen(w->guest_dir) + 1;
     if (!a[0].p) { r->u = b32_heap_alloc(p, n, 0, 0); if (r->u) b32_mem_write(p->mem, r->u, w->guest_dir, n); return; }
-    if ((uint32_t)a[1].i < n) { w32_set_errno(w, 34); return; }
+    if ((u32)a[1].i < n) { w32_set_errno(w, 34); return; }
     q = w32_wr(w, a[0].p, n);
     if (q) { memcpy(q, w->guest_dir, n); r->u = a[0].p; }
 }
 
 /* struct _stat (msvcrt, 32-bit): dev ino mode nlink uid gid rdev size atime mtime ctime */
-static int put_stat(b32_win32 *w, uint32_t at, const struct stat *st)
+static int put_stat(b32_win32 *w, u32 at, const struct stat *st)
 {
-    uint8_t b[36];
-    uint32_t v;
-    uint16_t m = (uint16_t)((W32_ISDIR(st->st_mode) ? 0x4000 | 0x40 : 0x8000) | 0x100 | 0x80 | 0x24);
-    uint8_t *q = w32_wr(w, at, 36);
+    u8 b[36];
+    u32 v;
+    u16 m = (u16)((W32_ISDIR(st->st_mode) ? 0x4000 | 0x40 : 0x8000) | 0x100 | 0x80 | 0x24);
+    u8 *q = w32_wr(w, at, 36);
     if (!q) return 0;
     memset(b, 0, sizeof b);
     v = 2;  memcpy(b, &v, 4);              /* st_dev: drive C */
     memcpy(b + 6, &m, 2);
     b[8] = 1;                               /* st_nlink */
     memcpy(b + 16, &v, 4);                  /* st_rdev */
-    v = (uint32_t)st->st_size; memcpy(b + 20, &v, 4);
-    v = (uint32_t)st->st_atime; memcpy(b + 24, &v, 4);
-    v = (uint32_t)st->st_mtime; memcpy(b + 28, &v, 4);
-    v = (uint32_t)st->st_ctime; memcpy(b + 32, &v, 4);
+    v = (u32)st->st_size; memcpy(b + 20, &v, 4);
+    v = (u32)st->st_atime; memcpy(b + 24, &v, 4);
+    v = (u32)st->st_mtime; memcpy(b + 28, &v, 4);
+    v = (u32)st->st_ctime; memcpy(b + 32, &v, 4);
     memcpy(q, b, 36);
     return 1;
 }
@@ -1005,21 +1005,21 @@ FN(s_fstat)
 }
 
 /* _findfirst(pattern, struct _finddata_t *): attrib, 3 times, size, name[260] */
-static int fill_finddata(b32_win32 *w, w32_find *f, uint32_t at)
+static int fill_finddata(b32_win32 *w, w32_find *f, u32 at)
 {
     const char *name;
-    uint32_t attr, v;
-    uint64_t size;
-    int64_t mt;
-    uint8_t *q;
+    u32 attr, v;
+    u64 size;
+    s64 mt;
+    u8 *q;
     if (!w32_find_next(f, &name, &attr, &size, &mt)) return 0;
     q = w32_wr(w, at, 280);
     if (!q) return 0;
     memset(q, 0, 280);
     memcpy(q, &attr, 4);
-    v = (uint32_t)mt;
+    v = (u32)mt;
     memcpy(q + 4, &v, 4); memcpy(q + 8, &v, 4); memcpy(q + 12, &v, 4);
-    v = (uint32_t)size; memcpy(q + 16, &v, 4);
+    v = (u32)size; memcpy(q + 16, &v, 4);
     snprintf((char *)q + 20, 260, "%s", name);
     return 1;
 }
@@ -1027,7 +1027,7 @@ FN(s_findfirst)
 {
     const char *pat;
     w32_find *f;
-    uint32_t h;
+    u32 h;
     USE;
     r->i = -1;
     pat = w32_str(w, a[0].p);
@@ -1038,7 +1038,7 @@ FN(s_findfirst)
     if (!h) { w32_find_free(f); w32_set_errno(w, E_MFILE); return; }
     w32_handle_get(w, h, H_FIND)->u.find = f;
     if (!fill_finddata(w, f, a[1].p)) { w32_handle_close(w, h); return; }
-    r->i = (int32_t)h;
+    r->i = (s32)h;
 }
 FN(s_findnext)
 {
@@ -1120,8 +1120,8 @@ void w32_stdio_register(b32_win32 *w, const char *dll)
             w->fds[i].file = &w->std_files[i];
             w->fds[i].text = 1;
             w->fds[i].ungot = -1;
-            w32_wr32(w, w->iob + (uint32_t)i * W32_FILE_SIZE + 12, i == 0 ? IOREAD : i == 1 ? IOWRT : IOWRT | IONBF);
-            w32_wr32(w, w->iob + (uint32_t)i * W32_FILE_SIZE + 16, (uint32_t)i);
+            w32_wr32(w, w->iob + (u32)i * W32_FILE_SIZE + 12, i == 0 ? IOREAD : i == 1 ? IOWRT : IOWRT | IONBF);
+            w32_wr32(w, w->iob + (u32)i * W32_FILE_SIZE + 16, (u32)i);
         }
         for (i = 3; i < W32_MAX_FDS; i++) w->fds[i].ungot = -1;
     }

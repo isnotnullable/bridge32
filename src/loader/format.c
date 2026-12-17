@@ -52,19 +52,19 @@ static void put_rep(writer *w, char ch, long n)
 
 /* ---- guest reads ----------------------------------------------------------- */
 
-static int rd8(b32_process *p, uint32_t a, uint8_t *v) { return b32_mem_read(p->mem, a, v, 1) == B32_OK; }
+static int rd8(b32_process *p, u32 a, u8 *v) { return b32_mem_read(p->mem, a, v, 1) == B32_OK; }
 
-static uint32_t va32(b32_process *p, uint32_t *va)
+static u32 va32(b32_process *p, u32 *va)
 {
-    uint32_t v = 0;
+    u32 v = 0;
     b32_mem_read(p->mem, *va, &v, 4);
     *va += 4;
     return v;
 }
 
-static uint64_t va64(b32_process *p, uint32_t *va)
+static u64 va64(b32_process *p, u32 *va)
 {
-    uint64_t v = 0;
+    u64 v = 0;
     b32_mem_read(p->mem, *va, &v, 8);
     *va += 8;
     return v;
@@ -93,13 +93,13 @@ static void emit(writer *w, const char *body, size_t n, int flags, long width, s
 /* ---- floating point -------------------------------------------------------- */
 
 /* msvcrt's spelling of infinities and NaNs. */
-static size_t special(char *buf, size_t cap, double d, char conv, long prec, int flags)
+static size_t special(char *buf, size_t cap, f64 d, char conv, long prec, int flags)
 {
-    uint64_t bits;
+    u64 bits;
     const char *kind;
     char tmp[600];
     size_t n = 0, i;
-    int neg, upper = conv == 'E' || conv == 'G';
+    b32 neg, upper = conv == 'E' || conv == 'G';
     memcpy(&bits, &d, 8);
     neg = (int)(bits >> 63);
     if (isinf(d)) kind = "#INF";
@@ -159,7 +159,7 @@ static size_t widen_exponent(char *s, size_t n, size_t cap)
     return n;
 }
 
-static void fmt_float(writer *w, double d, char conv, int flags, long width, long prec)
+static void fmt_float(writer *w, f64 d, char conv, int flags, long width, long prec)
 {
     char spec[32], buf[1100];
     size_t n = 0, prefix;
@@ -189,12 +189,12 @@ static void fmt_float(writer *w, double d, char conv, int flags, long width, lon
 
 /* ---- strings ----------------------------------------------------------------- */
 
-static void fmt_str(writer *w, b32_process *p, uint32_t s, int wide, int flags, long width, long prec)
+static void fmt_str(writer *w, b32_process *p, u32 s, b32 wide, int flags, long width, long prec)
 {
     char buf[256];
     size_t n = 0, total = 0;
     long pad;
-    uint32_t a;
+    u32 a;
     if (!s || b32_mem_query(p->mem, s) < 0) {
         static const char nul[] = "(null)";
         size_t len = 6;
@@ -204,7 +204,7 @@ static void fmt_str(writer *w, b32_process *p, uint32_t s, int wide, int flags, 
     }
     /* measure first, for the padding */
     for (a = s;; a += wide ? 2 : 1) {
-        uint8_t b0 = 0, b1 = 0;
+        u8 b0 = 0, b1 = 0;
         if (prec >= 0 && total >= (size_t)prec) break;
         if (!rd8(p, a, &b0)) break;
         if (wide && !rd8(p, a + 1, &b1)) break;
@@ -214,7 +214,7 @@ static void fmt_str(writer *w, b32_process *p, uint32_t s, int wide, int flags, 
     pad = width > (long)total ? width - (long)total : 0;
     if (!(flags & F_MINUS)) put_rep(w, ' ', pad);
     for (a = s; total; total--, a += wide ? 2 : 1) {
-        uint8_t b0 = 0, b1 = 0;
+        u8 b0 = 0, b1 = 0;
         rd8(p, a, &b0);
         if (wide) rd8(p, a + 1, &b1);
         buf[n++] = (char)(b1 ? '?' : b0);
@@ -228,16 +228,16 @@ static void fmt_str(writer *w, b32_process *p, uint32_t s, int wide, int flags, 
 
 enum { SZ_DEF, SZ_H, SZ_HH, SZ_L, SZ_LL, SZ_W };
 
-static char next_byte(b32_process *p, const char *fmt, size_t fmt_len, uint32_t fmt_guest, size_t *i)
+static char next_byte(b32_process *p, const char *fmt, size_t fmt_len, u32 fmt_guest, size_t *i)
 {
-    uint8_t b = 0;
+    u8 b = 0;
     size_t k = (*i)++;
     if (fmt) return k < fmt_len ? fmt[k] : 0;
-    return rd8(p, fmt_guest + (uint32_t)k, &b) ? (char)b : 0;
+    return rd8(p, fmt_guest + (u32)k, &b) ? (char)b : 0;
 }
 
 size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size_t fmt_len,
-                   uint32_t fmt_guest, uint32_t *va)
+                   u32 fmt_guest, u32 *va)
 {
     writer w;
     size_t i = 0;
@@ -263,7 +263,7 @@ size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size
             else break;
         }
         if (ch == '*') {
-            int32_t v = (int32_t)va32(p, va);
+            s32 v = (s32)va32(p, va);
             if (v < 0) { flags |= F_MINUS; v = v == INT32_MIN ? INT32_MAX : -v; }
             width = v;
             NEXT(ch);
@@ -278,7 +278,7 @@ size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size
             prec = 0;
             NEXT(ch);
             if (ch == '*') {
-                int32_t v = (int32_t)va32(p, va);
+                s32 v = (s32)va32(p, va);
                 prec = v < 0 ? -1 : v;
                 NEXT(ch);
             } else {
@@ -307,14 +307,14 @@ size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size
         case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
             char spec[32], buf[600];
             size_t n = 0, prefix = 0;
-            uint64_t v;
+            u64 v;
             int k, sgn = ch == 'd' || ch == 'i';
             if (sz == SZ_LL) v = va64(p, va);
             else {
-                uint32_t v32 = va32(p, va);
-                if (sz == SZ_H) v32 = sgn ? (uint32_t)(int32_t)(int16_t)v32 : (uint16_t)v32;
-                if (sz == SZ_HH) v32 = sgn ? (uint32_t)(int32_t)(int8_t)v32 : (uint8_t)v32;
-                v = sgn ? (uint64_t)(int64_t)(int32_t)v32 : v32;
+                u32 v32 = va32(p, va);
+                if (sz == SZ_H) v32 = sgn ? (u32)(s32)(s16)v32 : (u16)v32;
+                if (sz == SZ_HH) v32 = sgn ? (u32)(s32)(s8)v32 : (u8)v32;
+                v = sgn ? (u64)(s64)(s32)v32 : v32;
             }
             spec[n++] = '%';
             if (flags & F_PLUS) spec[n++] = '+';
@@ -323,10 +323,10 @@ size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size
             if (prec >= 0) { spec[n++] = '.'; spec[n++] = '*'; }
             spec[n++] = 'l'; spec[n++] = 'l'; spec[n++] = ch; spec[n] = 0;
             if (prec > 500) prec = 500;
-            if (prec >= 0) k = sgn ? snprintf(buf, sizeof buf, spec, (int)prec, (long long)v)
-                                   : snprintf(buf, sizeof buf, spec, (int)prec, (unsigned long long)v);
-            else k = sgn ? snprintf(buf, sizeof buf, spec, (long long)v)
-                         : snprintf(buf, sizeof buf, spec, (unsigned long long)v);
+            if (prec >= 0) k = sgn ? snprintf(buf, sizeof buf, spec, (int)prec, (s64)v)
+                                   : snprintf(buf, sizeof buf, spec, (int)prec, (u64)v);
+            else k = sgn ? snprintf(buf, sizeof buf, spec, (s64)v)
+                         : snprintf(buf, sizeof buf, spec, (u64)v);
             if (k < 0) break;
             if (buf[0] == '-' || buf[0] == '+' || buf[0] == ' ') prefix = 1;
             if ((flags & F_HASH) && (ch == 'x' || ch == 'X') && v) prefix = 2;
@@ -335,33 +335,33 @@ size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size
         }
         case 'p': {
             char buf[16];
-            int k = snprintf(buf, sizeof buf, "%08X", (unsigned)va32(p, va));
+            int k = snprintf(buf, sizeof buf, "%08X", (u32)va32(p, va));
             emit(&w, buf, (size_t)k, flags & ~F_ZERO, width, 0, 0);
             break;
         }
         case 'c': case 'C': {
-            uint32_t v = va32(p, va);
+            u32 v = va32(p, va);
             char c1 = (char)((ch == 'C' || sz == SZ_L || sz == SZ_W) && (v & 0xFF00u) ? '?' : (char)v);
             emit(&w, &c1, 1, flags, width, 0, 0);
             break;
         }
         case 's': case 'S': {
-            uint32_t s = va32(p, va);
-            int wide = (ch == 'S') ? sz != SZ_H : (sz == SZ_L || sz == SZ_W);
+            u32 s = va32(p, va);
+            b32 wide = (ch == 'S') ? sz != SZ_H : (sz == SZ_L || sz == SZ_W);
             fmt_str(&w, p, s, wide, flags, width, prec);
             break;
         }
         case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': case 'a': case 'A': {
-            uint64_t bits = va64(p, va);
-            double d;
+            u64 bits = va64(p, va);
+            f64 d;
             memcpy(&d, &bits, 8);
             fmt_float(&w, d, ch, flags, width, prec);
             break;
         }
         case 'n': {
-            uint32_t a = va32(p, va);
-            uint32_t cnt = (uint32_t)w.len;
-            if (sz == SZ_H) { uint16_t c16 = (uint16_t)cnt; b32_mem_write(p->mem, a, &c16, 2); }
+            u32 a = va32(p, va);
+            u32 cnt = (u32)w.len;
+            if (sz == SZ_H) { u16 c16 = (u16)cnt; b32_mem_write(p->mem, a, &c16, 2); }
             else b32_mem_write(p->mem, a, &cnt, 4);
             break;
         }
@@ -375,7 +375,7 @@ size_t b32_vformat(b32_process *p, char *out, size_t size, const char *fmt, size
     return w.len;
 }
 
-int b32_process_format(b32_process *p, char *out, size_t size, uint32_t fmt, uint32_t va)
+int b32_process_format(b32_process *p, char *out, size_t size, u32 fmt, u32 va)
 {
     size_t n;
     if (!p || !fmt || b32_mem_query(p->mem, fmt) < 0) {

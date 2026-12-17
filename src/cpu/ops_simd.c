@@ -22,7 +22,7 @@
 
 #define FPU (&c->fpu)
 
-typedef union { uint8_t b[16]; uint16_t w[8]; uint32_t d[4]; uint64_t q[2]; } vec;
+typedef union { u8 b[16]; u16 w[8]; u32 d[4]; u64 q[2]; } vec;
 
 
 /* MXCSR */
@@ -31,9 +31,9 @@ enum { MX_IE = 0x01, MX_DE = 0x02, MX_ZE = 0x04, MX_OE = 0x08, MX_UE = 0x10, MX_
 
 /* ---- registers and operands ------------------------------------------------ */
 
-static void mm_get(const b32_cpu *c, unsigned i, vec *v) { v->q[0] = c->fpu.st[i & 7].m; v->q[1] = 0; }
+static void mm_get(const b32_cpu *c, u32 i, vec *v) { v->q[0] = c->fpu.st[i & 7].m; v->q[1] = 0; }
 
-static void mm_set(b32_cpu *c, unsigned i, uint64_t q)
+static void mm_set(b32_cpu *c, u32 i, u64 q)
 {
     FPU->st[i & 7].m = q;
     FPU->st[i & 7].se = 0xFFFF;
@@ -51,13 +51,13 @@ static void mmx_enter(b32_cpu *c)
     FPU->empty = 0;
 }
 
-static void x_get(const b32_cpu *c, unsigned i, vec *v) { memcpy(v, &c->xmm[i & 7], 16); }
-static void x_set(b32_cpu *c, unsigned i, const vec *v) { memcpy(&c->xmm[i & 7], v, 16); }
+static void x_get(const b32_cpu *c, u32 i, vec *v) { memcpy(v, &c->xmm[i & 7], 16); }
+static void x_set(b32_cpu *c, u32 i, const vec *v) { memcpy(&c->xmm[i & 7], v, 16); }
 
 /* Reads n (4, 8 or 16) bytes of memory operand. */
-static void mem_get(b32_cpu *c, const b32_insn *in, vec *v, unsigned n)
+static void mem_get(b32_cpu *c, const b32_insn *in, vec *v, u32 n)
 {
-    uint32_t a = b32_ea(c, in);
+    u32 a = b32_ea(c, in);
     if (n == 16 && (in->imm2 & V_AL) && (a & 15)) b32_raise(c, B32_EXIT_GP);
     memset(v, 0, sizeof *v);
     if (n == 16) {
@@ -69,13 +69,13 @@ static void mem_get(b32_cpu *c, const b32_insn *in, vec *v, unsigned n)
     } else if (n == 4) {
         v->d[0] = b32_rd32(c, a);
     } else {
-        v->w[0] = (uint16_t)b32_rd16(c, a);
+        v->w[0] = (u16)b32_rd16(c, a);
     }
 }
 
-static void mem_put(b32_cpu *c, const b32_insn *in, const vec *v, unsigned n, int align)
+static void mem_put(b32_cpu *c, const b32_insn *in, const vec *v, u32 n, int align)
 {
-    uint32_t a = b32_ea(c, in);
+    u32 a = b32_ea(c, in);
     if (align && (a & 15)) b32_raise(c, B32_EXIT_GP);
     if (n == 16) {
         b32_probe_write(c, a, 16);
@@ -89,7 +89,7 @@ static void mem_put(b32_cpu *c, const b32_insn *in, const vec *v, unsigned n, in
 }
 
 /* The r/m source: n bytes from memory, or the whole register. */
-static void src_get(b32_cpu *c, const b32_insn *in, vec *v, unsigned n)
+static void src_get(b32_cpu *c, const b32_insn *in, vec *v, u32 n)
 {
     if (in->mem) mem_get(c, in, v, n);
     else if ((in->imm2 & V_X) && !(in->imm2 & V_SRCMM)) x_get(c, in->rm, v);
@@ -99,29 +99,29 @@ static void src_get(b32_cpu *c, const b32_insn *in, vec *v, unsigned n)
 /* ---- packed integer -------------------------------------------------------- */
 
 
-static int8_t sat8(int v) { return (int8_t)(v > 127 ? 127 : v < -128 ? -128 : v); }
-static uint8_t usat8(int v) { return (uint8_t)(v > 255 ? 255 : v < 0 ? 0 : v); }
-static int16_t sat16(int32_t v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
-static uint16_t usat16(int32_t v) { return (uint16_t)(v > 65535 ? 65535 : v < 0 ? 0 : v); }
+static s8 sat8(int v) { return (s8)(v > 127 ? 127 : v < -128 ? -128 : v); }
+static u8 usat8(int v) { return (u8)(v > 255 ? 255 : v < 0 ? 0 : v); }
+static s16 sat16(s32 v) { return (s16)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+static u16 usat16(s32 v) { return (u16)(v > 65535 ? 65535 : v < 0 ? 0 : v); }
 
 /* Shifts each element of d by count (>= the width clears it, or fills it
  * with the sign for arithmetic shifts). */
-static void shift(unsigned op, vec *d, uint64_t count, unsigned n)
+static void shift(u32 op, vec *d, u64 count, u32 n)
 {
-    unsigned i;
+    u32 i;
     switch (op) {
     case P_SRLW: case P_SLLW: case P_SRAW:
         for (i = 0; i < n / 2; i++) {
-            uint16_t x = d->w[i];
-            if (op == P_SRAW) d->w[i] = (uint16_t)((int16_t)x >> (count > 15 ? 15 : count));
+            u16 x = d->w[i];
+            if (op == P_SRAW) d->w[i] = (u16)((s16)x >> (count > 15 ? 15 : count));
             else if (count > 15) d->w[i] = 0;
-            else d->w[i] = (uint16_t)(op == P_SRLW ? x >> count : x << count);
+            else d->w[i] = (u16)(op == P_SRLW ? x >> count : x << count);
         }
         break;
     case P_SRLD: case P_SLLD: case P_SRAD:
         for (i = 0; i < n / 4; i++) {
-            uint32_t x = d->d[i];
-            if (op == P_SRAD) d->d[i] = (uint32_t)((int32_t)x >> (count > 31 ? 31 : count));
+            u32 x = d->d[i];
+            if (op == P_SRAD) d->d[i] = (u32)((s32)x >> (count > 31 ? 31 : count));
             else if (count > 31) d->d[i] = 0;
             else d->d[i] = op == P_SRLD ? x >> count : x << count;
         }
@@ -134,7 +134,7 @@ static void shift(unsigned op, vec *d, uint64_t count, unsigned n)
         break;
     default: {                                  /* byte shifts of the whole register */
         vec r;
-        unsigned k = count > 16 ? 16 : (unsigned)count;
+        u32 k = count > 16 ? 16 : (u32)count;
         memset(&r, 0, sizeof r);
         for (i = 0; i < 16; i++) {
             if (op == P_SRLDQ) { if (i + k < 16) r.b[i] = d->b[i + k]; }
@@ -146,78 +146,78 @@ static void shift(unsigned op, vec *d, uint64_t count, unsigned n)
     }
 }
 
-static void pint(unsigned op, vec *d, const vec *s, unsigned n)
+static void pint(u32 op, vec *d, const vec *s, u32 n)
 {
     vec r = *d;
-    unsigned i, h = n / 2;
+    u32 i, h = n / 2;
     switch (op) {
-    case P_ADDB: for (i = 0; i < n; i++) r.b[i] = (uint8_t)(d->b[i] + s->b[i]); break;
-    case P_ADDW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)(d->w[i] + s->w[i]); break;
+    case P_ADDB: for (i = 0; i < n; i++) r.b[i] = (u8)(d->b[i] + s->b[i]); break;
+    case P_ADDW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)(d->w[i] + s->w[i]); break;
     case P_ADDD: for (i = 0; i < n / 4; i++) r.d[i] = d->d[i] + s->d[i]; break;
     case P_ADDQ: for (i = 0; i < n / 8; i++) r.q[i] = d->q[i] + s->q[i]; break;
-    case P_SUBB: for (i = 0; i < n; i++) r.b[i] = (uint8_t)(d->b[i] - s->b[i]); break;
-    case P_SUBW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)(d->w[i] - s->w[i]); break;
+    case P_SUBB: for (i = 0; i < n; i++) r.b[i] = (u8)(d->b[i] - s->b[i]); break;
+    case P_SUBW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)(d->w[i] - s->w[i]); break;
     case P_SUBD: for (i = 0; i < n / 4; i++) r.d[i] = d->d[i] - s->d[i]; break;
     case P_SUBQ: for (i = 0; i < n / 8; i++) r.q[i] = d->q[i] - s->q[i]; break;
-    case P_ADDSB: for (i = 0; i < n; i++) r.b[i] = (uint8_t)sat8((int8_t)d->b[i] + (int8_t)s->b[i]); break;
-    case P_ADDSW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)sat16((int16_t)d->w[i] + (int16_t)s->w[i]); break;
+    case P_ADDSB: for (i = 0; i < n; i++) r.b[i] = (u8)sat8((s8)d->b[i] + (s8)s->b[i]); break;
+    case P_ADDSW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)sat16((s16)d->w[i] + (s16)s->w[i]); break;
     case P_ADDUSB: for (i = 0; i < n; i++) r.b[i] = usat8(d->b[i] + s->b[i]); break;
-    case P_ADDUSW: for (i = 0; i < n / 2; i++) r.w[i] = usat16((int32_t)d->w[i] + s->w[i]); break;
-    case P_SUBSB: for (i = 0; i < n; i++) r.b[i] = (uint8_t)sat8((int8_t)d->b[i] - (int8_t)s->b[i]); break;
-    case P_SUBSW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)sat16((int16_t)d->w[i] - (int16_t)s->w[i]); break;
+    case P_ADDUSW: for (i = 0; i < n / 2; i++) r.w[i] = usat16((s32)d->w[i] + s->w[i]); break;
+    case P_SUBSB: for (i = 0; i < n; i++) r.b[i] = (u8)sat8((s8)d->b[i] - (s8)s->b[i]); break;
+    case P_SUBSW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)sat16((s16)d->w[i] - (s16)s->w[i]); break;
     case P_SUBUSB: for (i = 0; i < n; i++) r.b[i] = usat8(d->b[i] - s->b[i]); break;
-    case P_SUBUSW: for (i = 0; i < n / 2; i++) r.w[i] = usat16((int32_t)d->w[i] - s->w[i]); break;
-    case P_MULLW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)((int32_t)(int16_t)d->w[i] * (int16_t)s->w[i]); break;
-    case P_MULHW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)((uint32_t)((int32_t)(int16_t)d->w[i] * (int16_t)s->w[i]) >> 16); break;
-    case P_MULHUW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)(((uint32_t)d->w[i] * s->w[i]) >> 16); break;
-    case P_MULUDQ: for (i = 0; i < n / 8; i++) r.q[i] = (uint64_t)d->d[2 * i] * s->d[2 * i]; break;
+    case P_SUBUSW: for (i = 0; i < n / 2; i++) r.w[i] = usat16((s32)d->w[i] - s->w[i]); break;
+    case P_MULLW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)((s32)(s16)d->w[i] * (s16)s->w[i]); break;
+    case P_MULHW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)((u32)((s32)(s16)d->w[i] * (s16)s->w[i]) >> 16); break;
+    case P_MULHUW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)(((u32)d->w[i] * s->w[i]) >> 16); break;
+    case P_MULUDQ: for (i = 0; i < n / 8; i++) r.q[i] = (u64)d->d[2 * i] * s->d[2 * i]; break;
     case P_MADDWD:
         for (i = 0; i < n / 4; i++)
-            r.d[i] = (uint32_t)((int32_t)(int16_t)d->w[2 * i] * (int16_t)s->w[2 * i]) +
-                     (uint32_t)((int32_t)(int16_t)d->w[2 * i + 1] * (int16_t)s->w[2 * i + 1]);
+            r.d[i] = (u32)((s32)(s16)d->w[2 * i] * (s16)s->w[2 * i]) +
+                     (u32)((s32)(s16)d->w[2 * i + 1] * (s16)s->w[2 * i + 1]);
         break;
     case P_SADBW:
         for (i = 0; i < n / 8; i++) {
-            unsigned k, sum = 0;
+            u32 k, sum = 0;
             for (k = 0; k < 8; k++) {
                 int x = d->b[8 * i + k] - s->b[8 * i + k];
-                sum += (unsigned)(x < 0 ? -x : x);
+                sum += (u32)(x < 0 ? -x : x);
             }
             r.q[i] = sum;
         }
         break;
-    case P_AVGB: for (i = 0; i < n; i++) r.b[i] = (uint8_t)((d->b[i] + s->b[i] + 1) >> 1); break;
-    case P_AVGW: for (i = 0; i < n / 2; i++) r.w[i] = (uint16_t)(((uint32_t)d->w[i] + s->w[i] + 1) >> 1); break;
+    case P_AVGB: for (i = 0; i < n; i++) r.b[i] = (u8)((d->b[i] + s->b[i] + 1) >> 1); break;
+    case P_AVGW: for (i = 0; i < n / 2; i++) r.w[i] = (u16)(((u32)d->w[i] + s->w[i] + 1) >> 1); break;
     case P_MINUB: for (i = 0; i < n; i++) r.b[i] = d->b[i] < s->b[i] ? d->b[i] : s->b[i]; break;
     case P_MAXUB: for (i = 0; i < n; i++) r.b[i] = d->b[i] > s->b[i] ? d->b[i] : s->b[i]; break;
-    case P_MINSW: for (i = 0; i < n / 2; i++) r.w[i] = (int16_t)d->w[i] < (int16_t)s->w[i] ? d->w[i] : s->w[i]; break;
-    case P_MAXSW: for (i = 0; i < n / 2; i++) r.w[i] = (int16_t)d->w[i] > (int16_t)s->w[i] ? d->w[i] : s->w[i]; break;
+    case P_MINSW: for (i = 0; i < n / 2; i++) r.w[i] = (s16)d->w[i] < (s16)s->w[i] ? d->w[i] : s->w[i]; break;
+    case P_MAXSW: for (i = 0; i < n / 2; i++) r.w[i] = (s16)d->w[i] > (s16)s->w[i] ? d->w[i] : s->w[i]; break;
     case P_CMPEQB: for (i = 0; i < n; i++) r.b[i] = d->b[i] == s->b[i] ? 0xFF : 0; break;
     case P_CMPEQW: for (i = 0; i < n / 2; i++) r.w[i] = d->w[i] == s->w[i] ? 0xFFFF : 0; break;
     case P_CMPEQD: for (i = 0; i < n / 4; i++) r.d[i] = d->d[i] == s->d[i] ? 0xFFFFFFFFu : 0; break;
-    case P_CMPGTB: for (i = 0; i < n; i++) r.b[i] = (int8_t)d->b[i] > (int8_t)s->b[i] ? 0xFF : 0; break;
-    case P_CMPGTW: for (i = 0; i < n / 2; i++) r.w[i] = (int16_t)d->w[i] > (int16_t)s->w[i] ? 0xFFFF : 0; break;
-    case P_CMPGTD: for (i = 0; i < n / 4; i++) r.d[i] = (int32_t)d->d[i] > (int32_t)s->d[i] ? 0xFFFFFFFFu : 0; break;
+    case P_CMPGTB: for (i = 0; i < n; i++) r.b[i] = (s8)d->b[i] > (s8)s->b[i] ? 0xFF : 0; break;
+    case P_CMPGTW: for (i = 0; i < n / 2; i++) r.w[i] = (s16)d->w[i] > (s16)s->w[i] ? 0xFFFF : 0; break;
+    case P_CMPGTD: for (i = 0; i < n / 4; i++) r.d[i] = (s32)d->d[i] > (s32)s->d[i] ? 0xFFFFFFFFu : 0; break;
     case P_AND: r.q[0] = d->q[0] & s->q[0]; r.q[1] = d->q[1] & s->q[1]; break;
     case P_ANDN: r.q[0] = ~d->q[0] & s->q[0]; r.q[1] = ~d->q[1] & s->q[1]; break;
     case P_OR: r.q[0] = d->q[0] | s->q[0]; r.q[1] = d->q[1] | s->q[1]; break;
     case P_XOR: r.q[0] = d->q[0] ^ s->q[0]; r.q[1] = d->q[1] ^ s->q[1]; break;
     case P_PACKSSWB:
         for (i = 0; i < h; i++) {
-            r.b[i] = (uint8_t)sat8((int16_t)d->w[i]);
-            r.b[h + i] = (uint8_t)sat8((int16_t)s->w[i]);
+            r.b[i] = (u8)sat8((s16)d->w[i]);
+            r.b[h + i] = (u8)sat8((s16)s->w[i]);
         }
         break;
     case P_PACKUSWB:
         for (i = 0; i < h; i++) {
-            r.b[i] = usat8((int16_t)d->w[i]);
-            r.b[h + i] = usat8((int16_t)s->w[i]);
+            r.b[i] = usat8((s16)d->w[i]);
+            r.b[h + i] = usat8((s16)s->w[i]);
         }
         break;
     case P_PACKSSDW:
         for (i = 0; i < h / 2; i++) {
-            r.w[i] = (uint16_t)sat16((int32_t)d->d[i]);
-            r.w[h / 2 + i] = (uint16_t)sat16((int32_t)s->d[i]);
+            r.w[i] = (u16)sat16((s32)d->d[i]);
+            r.w[h / 2 + i] = (u16)sat16((s32)s->d[i]);
         }
         break;
     case P_UNPLBW: for (i = 0; i < h; i++) { r.b[2 * i] = d->b[i]; r.b[2 * i + 1] = s->b[i]; } break;
@@ -238,7 +238,7 @@ static void pint(unsigned op, vec *d, const vec *s, unsigned n)
 
 static void h_pint(b32_cpu *c, const b32_insn *in)
 {
-    unsigned n = (in->imm2 & V_X) ? 16 : 8;
+    u32 n = (in->imm2 & V_X) ? 16 : 8;
     vec d, s;
     if (n == 8) mmx_check(c);
     src_get(c, in, &s, n);
@@ -289,7 +289,7 @@ static void h_mov(b32_cpu *c, const b32_insn *in)
         else x_set(c, in->rm, &v);
         return;
     case M_MOVSS: case M_MOVSD: {
-        unsigned n = in->op == M_MOVSS ? 4 : 8;
+        u32 n = in->op == M_MOVSS ? 4 : 8;
         if (in->mem) { mem_get(c, in, &v, n); x_set(c, in->reg, &v); return; }
         x_get(c, in->rm, &v);
         x_get(c, in->reg, &d);
@@ -298,7 +298,7 @@ static void h_mov(b32_cpu *c, const b32_insn *in)
         return;
     }
     case M_MOVSS_ST: case M_MOVSD_ST: {
-        unsigned n = in->op == M_MOVSS_ST ? 4 : 8;
+        u32 n = in->op == M_MOVSS_ST ? 4 : 8;
         x_get(c, in->reg, &v);
         if (in->mem) { mem_put(c, in, &v, n, 0); return; }
         x_get(c, in->rm, &d);
@@ -383,8 +383,8 @@ static void h_mov(b32_cpu *c, const b32_insn *in)
 static void h_maskmov(b32_cpu *c, const b32_insn *in)
 {
     vec v, m;
-    unsigned i, n = (in->imm2 & V_X) ? 16 : 8;
-    uint32_t a = c->r[B32_EDI] + c->seg_base[in->seg];
+    u32 i, n = (in->imm2 & V_X) ? 16 : 8;
+    u32 a = c->r[B32_EDI] + c->seg_base[in->seg];
     if (n == 16) { x_get(c, in->reg, &v); x_get(c, in->rm, &m); }
     else { mmx_check(c); mm_get(c, in->reg, &v); mm_get(c, in->rm, &m); }
     for (i = 0; i < n; i++)
@@ -398,10 +398,10 @@ static void h_maskmov(b32_cpu *c, const b32_insn *in)
 static void h_movmsk(b32_cpu *c, const b32_insn *in)
 {
     vec v;
-    unsigned i, sz = in->op, n = (in->imm2 & V_X) ? 16 : 8, r = 0;
+    u32 i, sz = in->op, n = (in->imm2 & V_X) ? 16 : 8, r = 0;
     if (n == 8) { mmx_check(c); mm_get(c, in->rm, &v); mmx_enter(c); }
     else x_get(c, in->rm, &v);
-    for (i = 0; i < n / sz; i++) r |= (unsigned)(v.b[i * sz + sz - 1] >> 7) << i;
+    for (i = 0; i < n / sz; i++) r |= (u32)(v.b[i * sz + sz - 1] >> 7) << i;
     c->r[in->reg] = r;
 }
 
@@ -409,9 +409,9 @@ static void h_movmsk(b32_cpu *c, const b32_insn *in)
 static void h_pextrw(b32_cpu *c, const b32_insn *in)
 {
     vec v;
-    unsigned n = (in->imm2 & V_X) ? 16 : 8, k = (in->imm & 0xFF) % (n / 2);
+    u32 n = (in->imm2 & V_X) ? 16 : 8, k = (in->imm & 0xFF) % (n / 2);
     if (in->op) {
-        uint16_t w = in->mem ? (uint16_t)b32_rd16(c, b32_ea(c, in)) : (uint16_t)c->r[in->rm];
+        u16 w = in->mem ? (u16)b32_rd16(c, b32_ea(c, in)) : (u16)c->r[in->rm];
         if (n == 16) { x_get(c, in->reg, &v); v.w[k] = w; x_set(c, in->reg, &v); return; }
         mmx_check(c);
         mmx_enter(c);
@@ -429,7 +429,7 @@ static void h_pextrw(b32_cpu *c, const b32_insn *in)
 static void h_shuf(b32_cpu *c, const b32_insn *in)
 {
     vec s, d, r;
-    unsigned i, im = in->imm & 0xFF;
+    u32 i, im = in->imm & 0xFF;
     if (in->op == 0) {
         mmx_check(c);
         src_get(c, in, &s, 8);
@@ -466,7 +466,7 @@ static void h_emms(b32_cpu *c, const b32_insn *in)
 
 /* ---- SSE floating point ------------------------------------------------------- */
 
-typedef struct { unsigned rc, daz, ftz, masks, exc; } sse_env;
+typedef struct { u32 rc, daz, ftz, masks, exc; } sse_env;
 
 static void sse_begin(const b32_cpu *c, sse_env *s)
 {
@@ -481,7 +481,7 @@ static void sse_begin(const b32_cpu *c, sse_env *s)
  * instruction before it writes anything (#XM). */
 static void sse_end(b32_cpu *c, const sse_env *s)
 {
-    unsigned pre = s->exc & (MX_IE | MX_DE | MX_ZE);
+    u32 pre = s->exc & (MX_IE | MX_DE | MX_ZE);
     if (pre & ~s->masks) {
         c->mxcsr |= pre;
         b32_raise(c, B32_EXIT_SIMD);
@@ -490,28 +490,28 @@ static void sse_end(b32_cpu *c, const sse_env *s)
     if (s->exc & ~s->masks & 0x3F) b32_raise(c, B32_EXIT_SIMD);
 }
 
-static int is_nan(int dbl, uint64_t x)
+static b32 is_nan(b32 dbl, u64 x)
 {
     return dbl ? (x & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull : (x & 0x7FFFFFFFu) > 0x7F800000u;
 }
 
-static int is_snan(int dbl, uint64_t x)
+static b32 is_snan(b32 dbl, u64 x)
 {
     return is_nan(dbl, x) && !(dbl ? (x >> 51) & 1 : (x >> 22) & 1);
 }
 
-static uint64_t quiet(int dbl, uint64_t x) { return x | (dbl ? 1ull << 51 : 1ull << 22); }
+static u64 quiet(b32 dbl, u64 x) { return x | (dbl ? 1ull << 51 : 1ull << 22); }
 
-static int is_denormal(int dbl, uint64_t x)
+static b32 is_denormal(b32 dbl, u64 x)
 {
     return dbl ? (x & 0x7FF0000000000000ull) == 0 && (x & 0xFFFFFFFFFFFFFull) != 0
                : (x & 0x7F800000u) == 0 && (x & 0x7FFFFFu) != 0;
 }
 
-static uint64_t sign_bit(int dbl) { return dbl ? 1ull << 63 : 1ull << 31; }
+static u64 sign_bit(b32 dbl) { return dbl ? 1ull << 63 : 1ull << 31; }
 
 /* A denormal source: zero under DAZ, else the DE flag. */
-static uint64_t operand(sse_env *s, int dbl, uint64_t x)
+static u64 operand(sse_env *s, b32 dbl, u64 x)
 {
     if (!is_denormal(dbl, x)) return x;
     if (s->daz) return x & sign_bit(dbl);
@@ -519,13 +519,13 @@ static uint64_t operand(sse_env *s, int dbl, uint64_t x)
     return x;
 }
 
-static b32_f80 to80(int dbl, uint64_t x)
+static b32_f80 to80(b32 dbl, u64 x)
 {
     f80_env e = { 0, 64, 0, 0 };
-    return dbl ? f80_from_f64(&e, x) : f80_from_f32(&e, (uint32_t)x);
+    return dbl ? f80_from_f64(&e, x) : f80_from_f32(&e, (u32)x);
 }
 
-static void env_for(const sse_env *s, int dbl, f80_env *e)
+static void env_for(const sse_env *s, b32 dbl, f80_env *e)
 {
     e->rc = s->rc;
     e->pc = 64;
@@ -536,23 +536,23 @@ static void env_for(const sse_env *s, int dbl, f80_env *e)
 /* Unmasked underflow or overflow: a tiny result is enough for UE, and PE
  * says whether the result was exact before it was denormalised or
  * overflowed (the handler gets it with the exponent wrapped). */
-static unsigned unmasked_ou(const sse_env *s, unsigned exc)
+static u32 unmasked_ou(const sse_env *s, u32 exc)
 {
     if ((exc & F80_TINY) && !(s->masks & MX_UE))
-        return (exc & ~(unsigned)MX_PE) | MX_UE | ((exc & F80_WIDE_PE) ? MX_PE : 0);
+        return (exc & ~(u32)MX_PE) | MX_UE | ((exc & F80_WIDE_PE) ? MX_PE : 0);
     if ((exc & F80_OE) && !(s->masks & MX_OE))
-        return (exc & ~(unsigned)MX_PE) | ((exc & F80_WIDE_PE) ? MX_PE : 0);
+        return (exc & ~(u32)MX_PE) | ((exc & F80_WIDE_PE) ? MX_PE : 0);
     return exc;
 }
 
 /* Packs a result of the IEEE-format core, applying flush-to-zero. */
-static uint64_t from80(sse_env *s, int dbl, f80_env *e, b32_f80 r)
+static u64 from80(sse_env *s, b32 dbl, f80_env *e, b32_f80 r)
 {
     f80_env x = { 0, 64, 0, 0 };
-    unsigned exc = unmasked_ou(s, e->exc);
+    u32 exc = unmasked_ou(s, e->exc);
     if (exc & F80_TINY && !(s->masks & MX_UE)) exc |= MX_UE;
     else if ((exc & F80_TINY) && s->ftz) {
-        s->exc |= MX_UE | MX_PE | (exc & 0x3F & ~(unsigned)(MX_UE | MX_PE));
+        s->exc |= MX_UE | MX_PE | (exc & 0x3F & ~(u32)(MX_UE | MX_PE));
         return F80_SIGN(r) ? sign_bit(dbl) : 0;
     }
     s->exc |= exc & 0x3F;
@@ -564,7 +564,7 @@ static uint64_t from80(sse_env *s, int dbl, f80_env *e, b32_f80 r)
 }
 
 /* The NaN result of a two-operand instruction: the first NaN source, quiet. */
-static int nan2(sse_env *s, int dbl, uint64_t a, uint64_t b, uint64_t *r)
+static int nan2(sse_env *s, b32 dbl, u64 a, u64 b, u64 *r)
 {
     if (!is_nan(dbl, a) && !is_nan(dbl, b)) return 0;
     if (is_snan(dbl, a) || is_snan(dbl, b)) s->exc |= MX_IE;
@@ -573,12 +573,12 @@ static int nan2(sse_env *s, int dbl, uint64_t a, uint64_t b, uint64_t *r)
 }
 
 
-static uint64_t farith(b32_cpu *c, sse_env *s, int op, int dbl, uint64_t a, uint64_t b)
+static u64 farith(b32_cpu *c, sse_env *s, int op, b32 dbl, u64 a, u64 b)
 {
     f80_env e;
     b32_f80 r;
-    uint64_t n;
-    if (op == F_RCP || op == F_RSQRT) return b32_approx(c->fp_model, op == F_RSQRT, (uint32_t)b);
+    u64 n;
+    if (op == F_RCP || op == F_RSQRT) return b32_approx(c->fp_model, op == F_RSQRT, (u32)b);
     if (op == F_SQRT) {
         if (is_nan(dbl, b)) { if (is_snan(dbl, b)) s->exc |= MX_IE; return quiet(dbl, b); }
         b = operand(s, dbl, b);
@@ -612,14 +612,14 @@ static uint64_t farith(b32_cpu *c, sse_env *s, int op, int dbl, uint64_t a, uint
     return from80(s, dbl, &e, r);
 }
 
-static uint64_t lane(const vec *v, int dbl, unsigned i) { return dbl ? v->q[i] : v->d[i]; }
-static void set_lane(vec *v, int dbl, unsigned i, uint64_t x)
+static u64 lane(const vec *v, b32 dbl, u32 i) { return dbl ? v->q[i] : v->d[i]; }
+static void set_lane(vec *v, b32 dbl, u32 i, u64 x)
 {
-    if (dbl) v->q[i] = x; else v->d[i] = (uint32_t)x;
+    if (dbl) v->q[i] = x; else v->d[i] = (u32)x;
 }
 
-static unsigned lanes(const b32_insn *in) { return (in->imm2 & V_SCAL) ? 1 : (in->imm2 & V_DBL) ? 2 : 4; }
-static unsigned src_bytes(const b32_insn *in)
+static u32 lanes(const b32_insn *in) { return (in->imm2 & V_SCAL) ? 1 : (in->imm2 & V_DBL) ? 2 : 4; }
+static u32 src_bytes(const b32_insn *in)
 {
     return (in->imm2 & V_SCAL) ? ((in->imm2 & V_DBL) ? 8 : 4) : 16;
 }
@@ -637,7 +637,7 @@ static unsigned src_bytes(const b32_insn *in)
  */
 static void host_farith(b32_cpu *c, const b32_insn *in, const vec *dv, const vec *vv, vec *rv)
 {
-    unsigned host = _mm_getcsr(), want = c->mxcsr & 0xFFFFu, scal = (in->imm2 & V_SCAL) != 0, restore = 0;
+    u32 host = _mm_getcsr(), want = c->mxcsr & 0xFFFFu, scal = (in->imm2 & V_SCAL) != 0, restore = 0;
     /* The host's control bits must be the guest's, and the host's sticky
      * flags a subset of the guest's, so the flags after the operation are
      * exactly what to merge. Usually both already hold (default control
@@ -649,7 +649,7 @@ static void host_farith(b32_cpu *c, const b32_insn *in, const vec *dv, const vec
         _mm_setcsr(want);
     }
     if (in->imm2 & V_DBL) {
-        __m128d d = _mm_loadu_pd((const double *)dv->q), v = _mm_loadu_pd((const double *)vv->q), r;
+        __m128d d = _mm_loadu_pd((const f64 *)dv->q), v = _mm_loadu_pd((const f64 *)vv->q), r;
         switch (in->op) {
         case F_ADD: r = scal ? _mm_add_sd(d, v) : _mm_add_pd(d, v); break;
         case F_SUB: r = scal ? _mm_sub_sd(d, v) : _mm_sub_pd(d, v); break;
@@ -659,9 +659,9 @@ static void host_farith(b32_cpu *c, const b32_insn *in, const vec *dv, const vec
         case F_MAX: r = scal ? _mm_max_sd(d, v) : _mm_max_pd(d, v); break;
         default:    r = scal ? _mm_sqrt_sd(d, v) : _mm_sqrt_pd(v); break;
         }
-        _mm_storeu_pd((double *)rv->q, r);
+        _mm_storeu_pd((f64 *)rv->q, r);
     } else {
-        __m128 d = _mm_loadu_ps((const float *)dv->d), v = _mm_loadu_ps((const float *)vv->d), r;
+        __m128 d = _mm_loadu_ps((const f32 *)dv->d), v = _mm_loadu_ps((const f32 *)vv->d), r;
         switch (in->op) {
         case F_ADD: r = scal ? _mm_add_ss(d, v) : _mm_add_ps(d, v); break;
         case F_SUB: r = scal ? _mm_sub_ss(d, v) : _mm_sub_ps(d, v); break;
@@ -671,7 +671,7 @@ static void host_farith(b32_cpu *c, const b32_insn *in, const vec *dv, const vec
         case F_MAX: r = scal ? _mm_max_ss(d, v) : _mm_max_ps(d, v); break;
         default:    r = scal ? _mm_move_ss(d, _mm_sqrt_ss(v)) : _mm_sqrt_ps(v); break;
         }
-        _mm_storeu_ps((float *)rv->d, r);
+        _mm_storeu_ps((f32 *)rv->d, r);
     }
     c->mxcsr |= _mm_getcsr() & 0x3Fu;
     if (restore) _mm_setcsr(host);
@@ -683,8 +683,8 @@ static void h_farith(b32_cpu *c, const b32_insn *in)
 {
     sse_env s;
     vec d, v, r;
-    int dbl = (in->imm2 & V_DBL) != 0;
-    unsigned i, n = lanes(in);
+    b32 dbl = (in->imm2 & V_DBL) != 0;
+    u32 i, n = lanes(in);
     src_get(c, in, &v, src_bytes(in));
     x_get(c, in->reg, &d);
 #if B32_HOST_SSE
@@ -700,7 +700,7 @@ static void h_farith(b32_cpu *c, const b32_insn *in)
         sse_env l = s;
         l.exc = 0;
         set_lane(&r, dbl, i, farith(c, &l, in->op, dbl, lane(&d, dbl, i), lane(&v, dbl, i)));
-        if (l.exc & (MX_IE | MX_ZE)) l.exc &= ~(unsigned)MX_DE;   /* as on the x87 */
+        if (l.exc & (MX_IE | MX_ZE)) l.exc &= ~(u32)MX_DE;        /* as on the x87 */
         s.exc |= l.exc;
     }
     sse_end(c, &s);
@@ -708,7 +708,7 @@ static void h_farith(b32_cpu *c, const b32_insn *in)
 }
 
 /* cmpps / cmppd / cmpss / cmpsd with predicate in->imm (0..7) */
-static int fcompare(sse_env *s, int dbl, uint64_t a, uint64_t b, unsigned pred)
+static int fcompare(sse_env *s, b32 dbl, u64 a, u64 b, u32 pred)
 {
     f80_env x = { 0, 64, 0, 0 };
     int unord = is_nan(dbl, a) || is_nan(dbl, b), rel = 2, res;
@@ -732,8 +732,8 @@ static void h_fcmp(b32_cpu *c, const b32_insn *in)
 {
     sse_env s;
     vec d, v, r;
-    int dbl = (in->imm2 & V_DBL) != 0;
-    unsigned i, n = lanes(in);
+    b32 dbl = (in->imm2 & V_DBL) != 0;
+    u32 i, n = lanes(in);
     src_get(c, in, &v, src_bytes(in));
     x_get(c, in->reg, &d);
     sse_begin(c, &s);
@@ -751,7 +751,7 @@ static void h_comis(b32_cpu *c, const b32_insn *in)
     vec d, v;
     f80_env x = { 0, 64, 0, 0 };
     int dbl = (in->imm2 & V_DBL) != 0, rel = 2;
-    uint64_t a, b;
+    u64 a, b;
     src_get(c, in, &v, dbl ? 8 : 4);
     x_get(c, in->reg, &d);
     sse_begin(c, &s);
@@ -773,23 +773,23 @@ static void h_comis(b32_cpu *c, const b32_insn *in)
 
 
 /* float lane -> int32, as cvt(t)ss2si: out of range or NaN gives 0x80000000 and IE */
-static uint32_t f2i(sse_env *s, int dbl, uint64_t x, int trunc)
+static u32 f2i(sse_env *s, b32 dbl, u64 x, int trunc)
 {
     f80_env e = { 0, 64, 0, 0 };
-    int64_t v;
+    s64 v;
     if (is_nan(dbl, x)) { s->exc |= MX_IE; return 0x80000000u; }
     if (is_denormal(dbl, x) && s->daz) x &= sign_bit(dbl);
     e.rc = s->rc;
     v = f80_to_int(&e, to80(dbl, x), 32, trunc);
     s->exc |= e.exc & (MX_IE | MX_PE);
-    return (uint32_t)v;
+    return (u32)v;
 }
 
 /* int32 -> float lane */
-static uint64_t i2f(sse_env *s, int dbl, int32_t v)
+static u64 i2f(sse_env *s, b32 dbl, s32 v)
 {
     f80_env e = { 0, 64, 0, 0 };
-    uint64_t r;
+    u64 r;
     e.rc = s->rc;
     r = dbl ? f80_to_f64(&e, f80_from_i64(v)) : f80_to_f32(&e, f80_from_i64(v));
     s->exc |= e.exc & MX_PE;
@@ -797,7 +797,7 @@ static uint64_t i2f(sse_env *s, int dbl, int32_t v)
 }
 
 /* float lane -> the other format */
-static uint64_t f2f(sse_env *s, int to_dbl, uint64_t x)
+static u64 f2f(sse_env *s, int to_dbl, u64 x)
 {
     int from_dbl = !to_dbl;
     f80_env e;
@@ -813,7 +813,7 @@ static uint64_t f2f(sse_env *s, int to_dbl, uint64_t x)
         b32_f80 v = to80(from_dbl, x);
         f80_env r = e;
         /* round to the narrower format through the IEEE-format core */
-        uint64_t out = to_dbl ? f80_to_f64(&r, v) : f80_to_f32(&r, v);
+        u64 out = to_dbl ? f80_to_f64(&r, v) : f80_to_f32(&r, v);
         e.exc = r.exc;
         if (to_dbl) { s->exc |= e.exc & 0x3F; return out; }
         r.exc = unmasked_ou(s, r.exc);
@@ -830,7 +830,7 @@ static void h_cvt(b32_cpu *c, const b32_insn *in)
 {
     sse_env s;
     vec v, d, r;
-    unsigned i, op = in->op;
+    u32 i, op = in->op;
     int trunc = in->imm != 0;
     memset(&v, 0, sizeof v);
     switch (op) {
@@ -857,25 +857,25 @@ static void h_cvt(b32_cpu *c, const b32_insn *in)
     x_get(c, in->reg, &d);
     r = d;
     switch (op) {
-    case C_SI2SS: r.d[0] = (uint32_t)i2f(&s, 0, (int32_t)v.d[0]); break;
-    case C_SI2SD: r.q[0] = i2f(&s, 1, (int32_t)v.d[0]); break;
+    case C_SI2SS: r.d[0] = (u32)i2f(&s, 0, (s32)v.d[0]); break;
+    case C_SI2SD: r.q[0] = i2f(&s, 1, (s32)v.d[0]); break;
     case C_SS2SI: case C_SD2SI: {
-        uint32_t res = f2i(&s, op == C_SD2SI, op == C_SD2SI ? v.q[0] : v.d[0], trunc);
+        u32 res = f2i(&s, op == C_SD2SI, op == C_SD2SI ? v.q[0] : v.d[0], trunc);
         sse_end(c, &s);
         c->r[in->reg] = res;
         return;
     }
     case C_PI2PS:
-        r.d[0] = (uint32_t)i2f(&s, 0, (int32_t)v.d[0]);
-        r.d[1] = (uint32_t)i2f(&s, 0, (int32_t)v.d[1]);
+        r.d[0] = (u32)i2f(&s, 0, (s32)v.d[0]);
+        r.d[1] = (u32)i2f(&s, 0, (s32)v.d[1]);
         break;
     case C_PI2PD:
-        r.q[0] = i2f(&s, 1, (int32_t)v.d[0]);
-        r.q[1] = i2f(&s, 1, (int32_t)v.d[1]);
+        r.q[0] = i2f(&s, 1, (s32)v.d[0]);
+        r.q[1] = i2f(&s, 1, (s32)v.d[1]);
         break;
     case C_PS2PI: case C_PD2PI: {
         vec m;
-        int dbl = op == C_PD2PI;
+        b32 dbl = op == C_PD2PI;
         m.q[1] = 0;
         m.d[0] = f2i(&s, dbl, lane(&v, dbl, 0), trunc);
         m.d[1] = f2i(&s, dbl, lane(&v, dbl, 1), trunc);
@@ -885,21 +885,21 @@ static void h_cvt(b32_cpu *c, const b32_insn *in)
         return;
     }
     case C_SS2SD: r.q[0] = f2f(&s, 1, v.d[0]); break;
-    case C_SD2SS: r.d[0] = (uint32_t)f2f(&s, 0, v.q[0]); break;
+    case C_SD2SS: r.d[0] = (u32)f2f(&s, 0, v.q[0]); break;
     case C_PS2PD:
         r.q[0] = f2f(&s, 1, v.d[0]);
         r.q[1] = f2f(&s, 1, v.d[1]);
         break;
     case C_PD2PS:
-        r.d[0] = (uint32_t)f2f(&s, 0, v.q[0]);
-        r.d[1] = (uint32_t)f2f(&s, 0, v.q[1]);
+        r.d[0] = (u32)f2f(&s, 0, v.q[0]);
+        r.d[1] = (u32)f2f(&s, 0, v.q[1]);
         r.q[1] = 0;
         break;
-    case C_DQ2PS: for (i = 0; i < 4; i++) r.d[i] = (uint32_t)i2f(&s, 0, (int32_t)v.d[i]); break;
+    case C_DQ2PS: for (i = 0; i < 4; i++) r.d[i] = (u32)i2f(&s, 0, (s32)v.d[i]); break;
     case C_PS2DQ: for (i = 0; i < 4; i++) r.d[i] = f2i(&s, 0, v.d[i], trunc); break;
     case C_DQ2PD:
-        r.q[0] = i2f(&s, 1, (int32_t)v.d[0]);
-        r.q[1] = i2f(&s, 1, (int32_t)v.d[1]);
+        r.q[0] = i2f(&s, 1, (s32)v.d[0]);
+        r.q[1] = i2f(&s, 1, (s32)v.d[1]);
         break;
     default:                                       /* C_PD2DQ */
         r.d[0] = f2i(&s, 1, v.q[0], trunc);
@@ -913,15 +913,15 @@ static void h_cvt(b32_cpu *c, const b32_insn *in)
 
 /* ---- decoding ------------------------------------------------------------------ */
 
-#define SEL(f, o, flags) do { in->fn = (f); in->op = (uint8_t)(o); in->imm2 = (flags); return 0; } while (0)
+#define SEL(f, o, flags) do { in->fn = (f); in->op = (u8)(o); in->imm2 = (flags); return 0; } while (0)
 
-int b32_simd_has_imm8(unsigned op)
+int b32_simd_has_imm8(u32 op)
 {
     return op == 0x70 || op == 0x71 || op == 0x72 || op == 0x73 || op == 0xC2 || op == 0xC4 ||
            op == 0xC5 || op == 0xC6;
 }
 
-int b32_simd_opcode(unsigned op)
+int b32_simd_opcode(u32 op)
 {
     return (op >= 0x10 && op <= 0x17) || (op >= 0x28 && op <= 0x2F) || (op >= 0x50 && op <= 0x7F) ||
            (op >= 0xC2 && op <= 0xC6) || op >= 0xD0;
@@ -930,9 +930,9 @@ int b32_simd_opcode(unsigned op)
 /* Picks the handler for 0F op with mandatory prefix pfx (0 none, 1 66,
  * 2 F2, 3 F3), after the ModRM byte and any imm8 are decoded. Returns 1
  * for an undefined combination (the handler is then #UD). */
-int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
+int b32_simd_select(b32_insn *in, u32 op, u32 pfx)
 {
-    static const uint8_t pint_tab[0x30] = {
+    static const u8 pint_tab[0x30] = {
         /* D0 */ 0xFF, P_SRLW, P_SRLD, P_SRLQ, P_ADDQ, P_MULLW, 0xFF, 0xFF,
         /* D8 */ P_SUBUSB, P_SUBUSW, P_MINUB, P_AND, P_ADDUSB, P_ADDUSW, P_MAXUB, P_ANDN,
         /* E0 */ P_AVGB, P_SRAW, P_SRAD, P_AVGW, P_MULHUW, P_MULHW, 0xFF, 0xFF,
@@ -940,13 +940,13 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
         /* F0 */ 0xFF, P_SLLW, P_SLLD, P_SLLQ, P_MULUDQ, P_MADDWD, P_SADBW, 0xFF,
         /* F8 */ P_SUBB, P_SUBW, P_SUBD, P_SUBQ, P_ADDB, P_ADDW, P_ADDD, 0xFF,
     };
-    static const uint8_t pint_6x[0x10] = {
+    static const u8 pint_6x[0x10] = {
         P_UNPLBW, P_UNPLWD, P_UNPLDQ, P_PACKSSWB, P_CMPGTB, P_CMPGTW, P_CMPGTD, P_PACKUSWB,
         P_UNPHBW, P_UNPHWD, P_UNPHDQ, P_PACKSSDW, P_UNPLQDQ, P_UNPHQDQ, 0xFF, 0xFF,
     };
-    unsigned x = pfx == 1 ? (V_X | V_AL) : 0;    /* 66: the xmm form of an MMX instruction */
-    unsigned fp = pfx == 0 ? 0 : pfx == 1 ? V_DBL : pfx == 2 ? (V_DBL | V_SCAL) : V_SCAL;
-    unsigned fpx = V_X | ((fp & V_SCAL) ? 0 : V_AL) | fp;
+    u32 x = pfx == 1 ? (V_X | V_AL) : 0;         /* 66: the xmm form of an MMX instruction */
+    u32 fp = pfx == 0 ? 0 : pfx == 1 ? V_DBL : pfx == 2 ? (V_DBL | V_SCAL) : V_SCAL;
+    u32 fpx = V_X | ((fp & V_SCAL) ? 0 : V_AL) | fp;
     in->fn = b32_h_ud;
 
     /* packed integer, MMX and SSE2 forms */
@@ -960,8 +960,8 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
 
     switch (op) {
     case 0x10: case 0x11: {
-        static const uint8_t ld[4] = { M_LOAD16, M_LOAD16, M_MOVSD, M_MOVSS };
-        static const uint8_t st[4] = { M_STORE16, M_STORE16, M_MOVSD_ST, M_MOVSS_ST };
+        static const u8 ld[4] = { M_LOAD16, M_LOAD16, M_MOVSD, M_MOVSS };
+        static const u8 st[4] = { M_STORE16, M_STORE16, M_MOVSD_ST, M_MOVSS_ST };
         SEL(h_mov, op == 0x10 ? ld[pfx] : st[pfx], V_X);
     }
     case 0x12: case 0x16:
@@ -977,12 +977,12 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
     case 0x29: if (pfx > 1) return 1; SEL(h_mov, M_STORE16, V_X | V_AL);
     case 0x2B: if (pfx > 1 || !in->mem) return 1; SEL(h_mov, M_STORE16, V_X | V_AL);
     case 0x2A: {
-        static const uint8_t k[4] = { C_PI2PS, C_PI2PD, C_SI2SD, C_SI2SS };
+        static const u8 k[4] = { C_PI2PS, C_PI2PD, C_SI2SD, C_SI2SS };
         in->imm = 0;
         SEL(h_cvt, k[pfx], V_X | (pfx < 2 ? V_SRCMM : 0));
     }
     case 0x2C: case 0x2D: {
-        static const uint8_t k[4] = { C_PS2PI, C_PD2PI, C_SD2SI, C_SS2SI };
+        static const u8 k[4] = { C_PS2PI, C_PD2PI, C_SD2SI, C_SS2SI };
         in->imm = op == 0x2C;
         SEL(h_cvt, k[pfx], V_X | (pfx == 1 ? V_AL : 0));
     }
@@ -1006,7 +1006,7 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
     case 0x5E: SEL(h_farith, F_DIV, fpx);
     case 0x5F: SEL(h_farith, F_MAX, fpx);
     case 0x5A: {
-        static const uint8_t k[4] = { C_PS2PD, C_PD2PS, C_SD2SS, C_SS2SD };
+        static const u8 k[4] = { C_PS2PD, C_PD2PS, C_SD2SS, C_SS2SD };
         in->imm = 0;
         SEL(h_cvt, k[pfx], V_X | (pfx == 1 ? V_AL : 0));
     }
@@ -1047,7 +1047,7 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
         SEL(h_shuf, pfx == 1 ? 1 : pfx == 3 ? 2 : 3, V_X | V_AL);
     case 0xC6: if (pfx > 1) return 1; SEL(h_shuf, pfx ? 5 : 4, V_X | V_AL);
     case 0x71: case 0x72: case 0x73: {
-        unsigned r = in->reg, k;
+        u32 r = in->reg, k;
         if (pfx > 1 || in->mem) return 1;
         if (op == 0x73 && pfx == 1 && (r == 3 || r == 7)) SEL(h_pshift_imm, r == 3 ? P_SRLDQ : P_SLLDQ, V_X);
         if (r != 2 && r != 4 && r != 6) return 1;
@@ -1071,9 +1071,9 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
 /* The MMX forms (on mm registers only). Their #MF check needs nothing:
  * the host's x87 holds the guest's only while no x87 exception is pending
  * or unmasked. */
-static unsigned mmx_jit_class(const b32_insn *in)
+static u32 mmx_jit_class(const b32_insn *in)
 {
-    const unsigned mm = B32_SIMDJ_OK | B32_SIMDJ_MM;
+    const u32 mm = B32_SIMDJ_OK | B32_SIMDJ_MM;
     b32_handler h = in->fn;
     if (h == h_pint) return mm | 8u << 8;
     if (h == h_pshift_imm) return mm;
@@ -1093,11 +1093,11 @@ static unsigned mmx_jit_class(const b32_insn *in)
     return 0;                                      /* maskmovq: the handler's */
 }
 
-static unsigned xmm_jit_class(const b32_insn *in);
+static u32 xmm_jit_class(const b32_insn *in);
 
-unsigned b32_simd_jit_class(const b32_insn *in)
+u32 b32_simd_jit_class(const b32_insn *in)
 {
-    unsigned k;
+    u32 k;
     if (!in->two_byte || !b32_simd_opcode(in->opcode)) return 0;
     if (!(in->imm2 & V_X)) return mmx_jit_class(in);
     k = xmm_jit_class(in);
@@ -1105,9 +1105,9 @@ unsigned b32_simd_jit_class(const b32_insn *in)
 }
 
 /* The xmm forms, and those with an xmm and an mm operand */
-static unsigned xmm_jit_class(const b32_insn *in)
+static u32 xmm_jit_class(const b32_insn *in)
 {
-    unsigned f = in->imm2, al = (f & V_AL) ? B32_SIMDJ_AL : 0;
+    u32 f = in->imm2, al = (f & V_AL) ? B32_SIMDJ_AL : 0;
     b32_handler h = in->fn;
     if (h == h_cvt) {
         switch (in->op) {

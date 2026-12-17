@@ -55,30 +55,30 @@ enum {
 #define CXX_EXCEPTION               0xE06D7363u
 
 static b32_cpu *cpu_of(b32_win32 *w) { return w->p->cpu; }
-static uint32_t chain_head(b32_win32 *w) { uint32_t v = 0; b32_mem_read(w->p->mem, w->p->teb, &v, 4); return v; }
-static void set_chain_head(b32_win32 *w, uint32_t v) { b32_mem_write(w->p->mem, w->p->teb, &v, 4); }
+static u32 chain_head(b32_win32 *w) { u32 v = 0; b32_mem_read(w->p->mem, w->p->teb, &v, 4); return v; }
+static void set_chain_head(b32_win32 *w, u32 v) { b32_mem_write(w->p->mem, w->p->teb, &v, 4); }
 
 /* A registration the guest may use: on the stack between the lowest
  * address the search started from and the innermost host call. */
-static int frame_ok(b32_win32 *w, uint32_t reg, uint32_t low)
+static b32 frame_ok(b32_win32 *w, u32 reg, u32 low)
 {
-    return reg != END_OF_CHAIN && !(reg & 3) && reg >= low && (uint64_t)reg + 8 <= w->p->cur->call_floor;
+    return reg != END_OF_CHAIN && !(reg & 3) && reg >= low && (u64)reg + 8 <= w->p->cur->call_floor;
 }
 
-static void put32(b32_win32 *w, uint32_t a, uint32_t v) { b32_mem_write(w->p->mem, a, &v, 4); }
-static uint32_t get32(b32_win32 *w, uint32_t a) { uint32_t v = 0; b32_mem_read(w->p->mem, a, &v, 4); return v; }
+static void put32(b32_win32 *w, u32 a, u32 v) { b32_mem_write(w->p->mem, a, &v, 4); }
+static u32 get32(b32_win32 *w, u32 a) { u32 v = 0; b32_mem_read(w->p->mem, a, &v, 4); return v; }
 
 /* The CPU's state as a CONTEXT at ctx, with the given eip and esp. */
-static void save_context(b32_win32 *w, uint32_t ctx, uint32_t eip, uint32_t esp)
+static void save_context(b32_win32 *w, u32 ctx, u32 eip, u32 esp)
 {
     b32_cpu *c = cpu_of(w);
-    uint8_t buf[CTX_SIZE];
-    uint32_t v;
+    u8 buf[CTX_SIZE];
+    u32 v;
 #define PUT(off, val) do { v = (val); memcpy(buf + (off), &v, 4); } while (0)
     memset(buf, 0, sizeof buf);
     PUT(CTX_FLAGS, CTX_FULL);
     PUT(CTX_FLOAT + 0, 0xFFFF0000u | c->fpu.cw);
-    PUT(CTX_FLOAT + 4, 0xFFFF0000u | c->fpu.sw | (uint32_t)(c->fpu.top & 7) << 11);
+    PUT(CTX_FLOAT + 4, 0xFFFF0000u | c->fpu.sw | (u32)(c->fpu.top & 7) << 11);
     PUT(CTX_EXT + 24, c->mxcsr);
     PUT(CTX_GS, 0); PUT(CTX_FS, 0x3B); PUT(CTX_ES, 0x23); PUT(CTX_DS, 0x23);
     PUT(CTX_EDI, c->r[B32_EDI]); PUT(CTX_ESI, c->r[B32_ESI]); PUT(CTX_EBX, c->r[B32_EBX]);
@@ -90,7 +90,7 @@ static void save_context(b32_win32 *w, uint32_t ctx, uint32_t eip, uint32_t esp)
 }
 
 /* Puts the CPU in the state a CONTEXT describes (control and integer). */
-static void load_context(b32_win32 *w, uint32_t ctx)
+static void load_context(b32_win32 *w, u32 ctx)
 {
     b32_cpu *c = cpu_of(w);
     c->r[B32_EDI] = get32(w, ctx + CTX_EDI); c->r[B32_ESI] = get32(w, ctx + CTX_ESI);
@@ -101,16 +101,16 @@ static void load_context(b32_win32 *w, uint32_t ctx)
     c->eip = get32(w, ctx + CTX_EIP);
 }
 
-static void unhandled(b32_win32 *w, uint32_t df)
+static void unhandled(b32_win32 *w, u32 df)
 {
-    uint32_t rec = df + DF_REC;
-    b32_proc_error(w->p, "unhandled exception %08x at %08x", (unsigned)get32(w, rec), (unsigned)get32(w, rec + 12));
+    u32 rec = df + DF_REC;
+    b32_proc_error(w->p, "unhandled exception %08x at %08x", (u32)get32(w, rec), (u32)get32(w, rec + 12));
     load_context(w, df + DF_CTX);
     b32_cpu_request_exit(cpu_of(w), B32_EXIT_HOST);
 }
 
 /* Calls the handler of registration reg, returning to the dispatch thunk. */
-static void call_handler(b32_win32 *w, uint32_t df, uint32_t reg)
+static void call_handler(b32_win32 *w, u32 df, u32 reg)
 {
     b32_cpu *c = cpu_of(w);
     put32(w, df + DF_RET, w->seh_dispatch_ret);
@@ -124,7 +124,7 @@ static void call_handler(b32_win32 *w, uint32_t df, uint32_t reg)
 }
 
 /* Nothing on the chain wants it: the unhandled-exception filter, if any. */
-static void no_handler(b32_win32 *w, uint32_t df)
+static void no_handler(b32_win32 *w, u32 df)
 {
     b32_cpu *c = cpu_of(w);
     if (!w->uef) { unhandled(w, df); return; }
@@ -141,11 +141,11 @@ static void no_handler(b32_win32 *w, uint32_t df)
  * the first handler. Returns 0 (and changes nothing) when there is no
  * handler to call.
  */
-static int raise_exception(b32_win32 *w, uint32_t code, uint32_t flags, uint32_t nparams,
-                           const uint32_t *params, uint32_t addr, uint32_t eip, uint32_t esp)
+static int raise_exception(b32_win32 *w, u32 code, u32 flags, u32 nparams,
+                           const u32 *params, u32 addr, u32 eip, u32 esp)
 {
     b32_cpu *c = cpu_of(w);
-    uint32_t df, reg = chain_head(w), rec[20], i;
+    u32 df, reg = chain_head(w), rec[20], i;
     if (!frame_ok(w, reg, c->r[B32_ESP]) && !w->uef) return 0;
     df = (c->r[B32_ESP] - DF_SIZE - 64) & ~15u;
     if (!w32_wr(w, df, DF_SIZE)) return 0;
@@ -165,10 +165,10 @@ static int raise_exception(b32_win32 *w, uint32_t code, uint32_t flags, uint32_t
 static void dispatch_ret(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t df = c->r[B32_ESP] - 4, rec = df + DF_REC, cur = get32(w, df + DF_CUR), next;
+    u32 df = c->r[B32_ESP] - 4, rec = df + DF_REC, cur = get32(w, df + DF_CUR), next;
     if (c->r[B32_EAX] == DISP_CONTINUE_EXECUTION) {
         if (get32(w, rec + 4) & EXC_NONCONTINUABLE) {
-            b32_proc_error(w->p, "a handler continued after noncontinuable exception %08x", (unsigned)get32(w, rec));
+            b32_proc_error(w->p, "a handler continued after noncontinuable exception %08x", (u32)get32(w, rec));
             b32_cpu_request_exit(c, B32_EXIT_HOST);
             return;
         }
@@ -185,7 +185,7 @@ static void dispatch_ret(b32_cpu *c, void *u)
 static void uef_ret(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t df = c->r[B32_ESP] - DF_PTRS;
+    u32 df = c->r[B32_ESP] - DF_PTRS;
     if (c->r[B32_EAX] == 0xFFFFFFFFu && !(get32(w, df + DF_REC + 4) & EXC_NONCONTINUABLE)) load_context(w, df + DF_CTX);
     else unhandled(w, df);
 }
@@ -195,7 +195,7 @@ static int on_fault(b32_process *p, const b32_exit_info *info)
 {
     b32_win32 *w = p->win32;
     b32_cpu *c = p->cpu;
-    uint32_t code, params[2] = { 0, 0 }, n = 0, eip = info->eip;
+    u32 code, params[2] = { 0, 0 }, n = 0, eip = info->eip;
     switch (info->reason) {
     case B32_EXIT_PAGE_FAULT:
         code = STATUS_ACCESS_VIOLATION;
@@ -212,7 +212,7 @@ static int on_fault(b32_process *p, const b32_exit_info *info)
         else { code = STATUS_ACCESS_VIOLATION; params[1] = 0xFFFFFFFFu; n = 2; eip -= 2; }
         break;
     case B32_EXIT_FPU: {
-        uint32_t pend = c->fpu.sw & ~c->fpu.cw & 0x3Fu;
+        u32 pend = c->fpu.sw & ~c->fpu.cw & 0x3Fu;
         if (pend & 0x01) code = (c->fpu.sw & 0x40) ? 0xC0000092u : 0xC0000090u;
         else if (pend & 0x04) code = 0xC000008Eu;
         else if (pend & 0x08) code = 0xC0000091u;
@@ -225,26 +225,26 @@ static int on_fault(b32_process *p, const b32_exit_info *info)
     default: return 0;
     }
     if (!raise_exception(w, code, 0, n, params, eip, eip, c->r[B32_ESP])) return 0;
-    b32_proc_log(p, B32_LOG_INFO, "exception %08x at %08x goes to the guest's handlers", (unsigned)code, (unsigned)eip);
+    b32_proc_log(p, B32_LOG_INFO, "exception %08x at %08x goes to the guest's handlers", (u32)code, (u32)eip);
     return 1;
 }
 
 /* Raises from an import called by the guest: the context resumes at the
  * return address with the callee's arguments popped. */
-static void raise_from_call(b32_win32 *w, uint32_t code, uint32_t flags, uint32_t nparams,
-                            const uint32_t *params, uint32_t pop)
+static void raise_from_call(b32_win32 *w, u32 code, u32 flags, u32 nparams,
+                            const u32 *params, u32 pop)
 {
     b32_cpu *c = cpu_of(w);
-    uint32_t esp = c->r[B32_ESP], ret = get32(w, esp);
+    u32 esp = c->r[B32_ESP], ret = get32(w, esp);
     if (raise_exception(w, code, flags, nparams, params, ret, ret, esp + 4 + pop)) return;
-    b32_proc_error(w->p, "the guest raised exception %08x and has no handler for it", (unsigned)code);
+    b32_proc_error(w->p, "the guest raised exception %08x and has no handler for it", (u32)code);
     b32_cpu_request_exit(c, B32_EXIT_HOST);
 }
 
 static void k_RaiseException(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t n = b32_hle_arg(c, 2), pa = b32_hle_arg(c, 3), params[15], i;
+    u32 n = b32_hle_arg(c, 2), pa = b32_hle_arg(c, 3), params[15], i;
     if (n > 15) n = 15;
     for (i = 0; i < n; i++) params[i] = pa ? get32(w, pa + 4 * i) : 0;
     raise_from_call(w, b32_hle_arg(c, 0), b32_hle_arg(c, 1) & EXC_NONCONTINUABLE, pa ? n : 0, params, 16);
@@ -252,7 +252,7 @@ static void k_RaiseException(b32_cpu *c, void *u)
 
 static void c_CxxThrowException(b32_cpu *c, void *u)
 {
-    uint32_t params[3];
+    u32 params[3];
     params[0] = 0x19930520u;
     params[1] = b32_hle_arg(c, 0);
     params[2] = b32_hle_arg(c, 1);
@@ -263,10 +263,10 @@ static void c_CxxThrowException(b32_cpu *c, void *u)
 
 /* Calls guest code with ebp set and no arguments; returns 0 when the call
  * did not come back. */
-static int call_with_ebp(b32_win32 *w, uint32_t fn, uint32_t ebp, uint32_t *eax)
+static int call_with_ebp(b32_win32 *w, u32 fn, u32 ebp, u32 *eax)
 {
     b32_cpu *c = cpu_of(w);
-    uint32_t old = c->r[B32_EBP];
+    u32 old = c->r[B32_EBP];
     b32_val r;
     b32_exit e;
     c->r[B32_EBP] = ebp;
@@ -282,11 +282,11 @@ static int call_with_ebp(b32_win32 *w, uint32_t fn, uint32_t ebp, uint32_t *eax)
  * calling each handler in unwind mode, below scratch. rec may be 0.
  * Returns 0 after stopping the run.
  */
-static int unwind_to(b32_win32 *w, uint32_t target, uint32_t rec_in, uint32_t eip, uint32_t esp)
+static int unwind_to(b32_win32 *w, u32 target, u32 rec_in, u32 eip, u32 esp)
 {
     b32_cpu *c = cpu_of(w);
-    uint32_t saved_esp = c->r[B32_ESP], df = (saved_esp - DF_SIZE - 64) & ~15u, rec[20], cur, low = saved_esp;
-    int ok = 1;
+    u32 saved_esp = c->r[B32_ESP], df = (saved_esp - DF_SIZE - 64) & ~15u, rec[20], cur, low = saved_esp;
+    b32 ok = 1;
     if (!w32_wr(w, df, DF_SIZE)) return 0;
     memset(rec, 0, sizeof rec);
     if (rec_in && w32_rd(w, rec_in, sizeof rec)) b32_mem_read(w->p->mem, rec_in, rec, sizeof rec);
@@ -300,7 +300,7 @@ static int unwind_to(b32_win32 *w, uint32_t target, uint32_t rec_in, uint32_t ei
         if (!frame_ok(w, cur, low) || (target && cur > target)) {
             if (!target) break;     /* an exit unwind stops at the host's frames */
             b32_proc_error(w->p, "unwind to %08x: frame %08x is not below it on this call's stack",
-                           (unsigned)target, (unsigned)cur);
+                           (u32)target, (u32)cur);
             b32_cpu_request_exit(c, B32_EXIT_HOST);
             ok = 0;
             break;
@@ -322,8 +322,8 @@ static int unwind_to(b32_win32 *w, uint32_t target, uint32_t rec_in, uint32_t ei
 static void k_RtlUnwind(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t esp = c->r[B32_ESP], ret = get32(w, esp), target = b32_hle_arg(c, 0), ip = b32_hle_arg(c, 1);
-    uint32_t rec = b32_hle_arg(c, 2), value = b32_hle_arg(c, 3);
+    u32 esp = c->r[B32_ESP], ret = get32(w, esp), target = b32_hle_arg(c, 0), ip = b32_hle_arg(c, 1);
+    u32 rec = b32_hle_arg(c, 2), value = b32_hle_arg(c, 3);
     if (!unwind_to(w, target, rec, ip ? ip : ret, esp + 20)) return;
     c->r[B32_ESP] = esp + 20;
     c->r[B32_EAX] = value;
@@ -336,15 +336,15 @@ static void k_RtlUnwind(b32_cpu *c, void *u)
  * 12 try level, 16 the function's ebp. Scope table entries are 12 bytes:
  * enclosing level, filter (0 for a __finally), handler or __finally body.
  */
-static int local_unwind(b32_win32 *w, uint32_t frame, uint32_t stop)
+static int local_unwind(b32_win32 *w, u32 frame, u32 stop)
 {
-    uint32_t table = get32(w, frame + 8), level = get32(w, frame + 12);
+    u32 table = get32(w, frame + 8), level = get32(w, frame + 12);
     while (level != END_OF_CHAIN && level != stop) {
-        uint32_t e = table + 12 * level, prev = get32(w, e), body = get32(w, e + 8);
+        u32 e = table + 12 * level, prev = get32(w, e), body = get32(w, e + 8);
         int was = w->p->cur->seh_abnormal;
         put32(w, frame + 12, prev);
         if (!get32(w, e + 4)) {
-            int ok;
+            b32 ok;
             w->p->cur->seh_abnormal = 1;
             ok = call_with_ebp(w, body, frame + 16, NULL);
             w->p->cur->seh_abnormal = was;
@@ -358,8 +358,8 @@ static int local_unwind(b32_win32 *w, uint32_t frame, uint32_t stop)
 static void c_except_handler3(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t rec = b32_hle_arg(c, 0), frame = b32_hle_arg(c, 1), ctx = b32_hle_arg(c, 2);
-    uint32_t table = get32(w, frame + 8), level = get32(w, frame + 12), ptrs, saved_esp = c->r[B32_ESP];
+    u32 rec = b32_hle_arg(c, 0), frame = b32_hle_arg(c, 1), ctx = b32_hle_arg(c, 2);
+    u32 table = get32(w, frame + 8), level = get32(w, frame + 12), ptrs, saved_esp = c->r[B32_ESP];
     c->r[B32_EAX] = DISP_CONTINUE_SEARCH;
     if (get32(w, rec + 4) & (EXC_UNWINDING | EXC_EXIT_UNWIND)) {
         local_unwind(w, frame, END_OF_CHAIN);
@@ -373,10 +373,10 @@ static void c_except_handler3(b32_cpu *c, void *u)
     put32(w, frame - 4, ptrs);
     c->r[B32_ESP] = ptrs - 16;
     while (level != END_OF_CHAIN) {
-        uint32_t e = table + 12 * level, filter = get32(w, e + 4), verdict;
+        u32 e = table + 12 * level, filter = get32(w, e + 4), verdict;
         if (filter) {
             if (!call_with_ebp(w, filter, frame + 16, &verdict)) { b32_cpu_request_exit(c, B32_EXIT_HOST); return; }
-            if ((int32_t)verdict < 0) { c->r[B32_ESP] = saved_esp; c->r[B32_EAX] = DISP_CONTINUE_EXECUTION; return; }
+            if ((s32)verdict < 0) { c->r[B32_ESP] = saved_esp; c->r[B32_EAX] = DISP_CONTINUE_EXECUTION; return; }
             if (verdict > 0) {
                 /* EXCEPTION_EXECUTE_HANDLER: unwind everything above this
                  * frame, then the inner levels of this one, then run the
@@ -404,13 +404,13 @@ static void c_local_unwind2(b32_cpu *c, void *u)
 static void c_global_unwind2(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t esp = c->r[B32_ESP];
+    u32 esp = c->r[B32_ESP];
     unwind_to(w, b32_hle_arg(c, 0), 0, get32(w, esp), esp + 4);
 }
 
 static void c_abnormal_termination(b32_cpu *c, void *u)
 {
-    c->r[B32_EAX] = (uint32_t)((b32_win32 *)u)->p->cur->seh_abnormal;
+    c->r[B32_EAX] = (u32)((b32_win32 *)u)->p->cur->seh_abnormal;
 }
 
 static const w32_raw k_raw[] = {

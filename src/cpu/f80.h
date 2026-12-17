@@ -13,9 +13,9 @@
 #ifndef B32_F80_H
 #define B32_F80_H
 
-#include <stdint.h>
+#include "../b32_types.h"
 
-typedef struct { uint64_t m; uint16_t se; } b32_f80;
+typedef struct { u64 m; u16 se; } b32_f80;
 
 /* Exception flags, in x87 status word / MXCSR bit order. */
 enum {
@@ -31,10 +31,10 @@ enum {
 enum { F80_RN = 0, F80_RD = 1, F80_RU = 2, F80_RZ = 3 };
 
 typedef struct {
-    unsigned rc;     /* F80_RN .. F80_RZ                          */
-    unsigned pc;     /* significand bits for + - * / sqrt: 24, 53 or 64 */
-    unsigned exc;    /* flags raised (ORed in)                    */
-    unsigned fmt;    /* 0: x87 registers (pc bits, extended range);
+    u32 rc;          /* F80_RN .. F80_RZ                          */
+    u32 pc;          /* significand bits for + - * / sqrt: 24, 53 or 64 */
+    u32 exc;         /* flags raised (ORed in)                    */
+    u32 fmt;         /* 0: x87 registers (pc bits, extended range);
                         F80_FMT_SGL / F80_FMT_DBL: IEEE single or double
                         range and precision (SSE), pc ignored */
 } f80_env;
@@ -50,7 +50,7 @@ int f80_class(b32_f80 a);
 
 extern const b32_f80 f80_indefinite;      /* default NaN: -QNaN, 0xC000... */
 
-b32_f80 f80_make(int sign, int32_t exp, uint64_t m);
+b32_f80 f80_make(int sign, s32 exp, u64 m);
 
 /* Arithmetic, rounded to env->pc bits with env->rc. */
 b32_f80 f80_add(f80_env *e, b32_f80 a, b32_f80 b);
@@ -66,29 +66,29 @@ b32_f80 f80_round_int(f80_env *e, b32_f80 a);
  * set when the reduction is incomplete). */
 b32_f80 f80_scale(f80_env *e, b32_f80 a, b32_f80 b);
 void    f80_extract(f80_env *e, b32_f80 a, b32_f80 *exp_out, b32_f80 *sig_out);
-b32_f80 f80_rem(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q, int *partial);
+b32_f80 f80_rem(f80_env *e, b32_f80 a, b32_f80 b, int ieee, u32 *q, int *partial);
 
 /* Comparison: -1 less, 0 equal, 1 greater, 2 unordered. `quiet` raises IE
  * only for signalling NaNs (fucom), otherwise for any NaN (fcom). */
 int f80_compare(f80_env *e, b32_f80 a, b32_f80 b, int quiet);
 
 /* Conversions. Loads are exact (they may still raise IE/DE). */
-b32_f80  f80_from_i64(int64_t v);
-b32_f80  f80_from_f32(f80_env *e, uint32_t bits);
-b32_f80  f80_from_f64(f80_env *e, uint64_t bits);
-uint32_t f80_to_f32(f80_env *e, b32_f80 a);
-uint64_t f80_to_f64(f80_env *e, b32_f80 a);
+b32_f80  f80_from_i64(s64 v);
+b32_f80  f80_from_f32(f80_env *e, u32 bits);
+b32_f80  f80_from_f64(f80_env *e, u64 bits);
+u32 f80_to_f32(f80_env *e, b32_f80 a);
+u64 f80_to_f64(f80_env *e, b32_f80 a);
 /* To a signed integer of `bits` (16, 32, 64), rounding with env->rc, or
  * truncating when trunc is set. Out of range or NaN: IE and the integer
  * indefinite (the most negative value). */
-int64_t  f80_to_int(f80_env *e, b32_f80 a, unsigned bits, int trunc);
-b32_f80  f80_from_bcd(const uint8_t bcd[10]);
-void     f80_to_bcd(f80_env *e, b32_f80 a, uint8_t bcd[10]);
+s64  f80_to_int(f80_env *e, b32_f80 a, u32 bits, int trunc);
+b32_f80  f80_from_bcd(const u8 bcd[10]);
+void     f80_to_bcd(f80_env *e, b32_f80 a, u8 bcd[10]);
 
 /* Host double conversions for the transcendental functions (round to
  * nearest; lose precision below 53 bits). */
-double  f80_to_double(b32_f80 a);
-b32_f80 f80_from_double(f80_env *e, double d);
+f64  f80_to_double(b32_f80 a);
+b32_f80 f80_from_double(f80_env *e, f64 d);
 
 /* Quiets a NaN; checks operands of a binary operation for NaNs and
  * returns 1 with the x87 propagated result in *out if there was one. */
