@@ -146,44 +146,67 @@ static void macs_kdfs(rc_out *o)
     free(msg);
 }
 
+/* starts an encryption or decryption; CCM wants its nonce and tag
+ * lengths, the expected tag (decrypting) and the message length first */
+static void start(EVP_CIPHER_CTX *x, const EVP_CIPHER *c, int enc, const unsigned char *key, const unsigned char *iv,
+                  unsigned char *tag, size_t len)
+{
+    int n = 0;
+    if (EVP_CIPHER_get_mode(c) == EVP_CIPH_CCM_MODE) {
+        EVP_CipherInit_ex2(x, c, NULL, NULL, enc, NULL);
+        EVP_CIPHER_CTX_ctrl(x, EVP_CTRL_AEAD_SET_IVLEN, 12, NULL);
+        EVP_CIPHER_CTX_ctrl(x, EVP_CTRL_AEAD_SET_TAG, 16, enc ? NULL : tag);
+        EVP_CipherInit_ex2(x, NULL, key, iv, enc, NULL);
+        EVP_CipherUpdate(x, NULL, &n, NULL, (int)len);
+    } else
+        EVP_CipherInit_ex2(x, c, key, iv, enc, NULL);
+    if (EVP_CIPHER_get_flags(c) & EVP_CIPH_FLAG_AEAD_CIPHER) EVP_CipherUpdate(x, NULL, &n, (const unsigned char *)"header", 6);
+}
+
 /* encrypts, decrypts, and with an AEAD checks a damaged tag is refused */
 static void cipher(rc_out *o, const char *name, size_t len)
 {
     EVP_CIPHER *c = EVP_CIPHER_fetch(NULL, name, NULL);
     EVP_CIPHER_CTX *x = EVP_CIPHER_CTX_new();
     unsigned char key[32], iv[16], tag[16], *pt = pattern(len, 11), *ct = (unsigned char *)malloc(len + 32), *back = (unsigned char *)malloc(len + 32);
-    int n = 0, f = 0, aead, ok;
+    int n = 0, f = 0, tot, aead, ccm, ok;
     size_t i;
     rc_printf(o, "%s:", name);
     if (!c) { rc_printf(o, " unavailable\n"); ERR_clear_error(); goto done; }
     aead = (EVP_CIPHER_get_flags(c) & EVP_CIPH_FLAG_AEAD_CIPHER) != 0;
+    ccm = EVP_CIPHER_get_mode(c) == EVP_CIPH_CCM_MODE;
     for (i = 0; i < sizeof key; i++) key[i] = (unsigned char)(0xA0 + i);
     for (i = 0; i < sizeof iv; i++) iv[i] = (unsigned char)(i * 3);
-    EVP_EncryptInit_ex2(x, c, key, iv, NULL);
-    if (aead) EVP_EncryptUpdate(x, NULL, &n, (const unsigned char *)"header", 6);
+    memset(tag, 0, sizeof tag);
+    start(x, c, 1, key, iv, NULL, len);
     EVP_EncryptUpdate(x, ct, &n, pt, (int)len);
     EVP_EncryptFinal_ex(x, ct + n, &f);
-    rc_printf(o, " %d bytes " RC_HASH_FMT, n + f, RC_HASH_ARG(rc_hash(ct, (size_t)(n + f))));
+    tot = n + f;
+    rc_printf(o, " %d bytes " RC_HASH_FMT, tot, RC_HASH_ARG(rc_hash(ct, (size_t)tot)));
     if (aead) {
         EVP_CIPHER_CTX_ctrl(x, EVP_CTRL_AEAD_GET_TAG, 16, tag);
         rc_printf(o, " tag ");
         hex(o, tag, 16);
     }
-    EVP_DecryptInit_ex2(x, c, key, iv, NULL);
-    if (aead) EVP_DecryptUpdate(x, NULL, &n, (const unsigned char *)"header", 6);
-    EVP_DecryptUpdate(x, back, &n, ct, (int)len + f);
-    if (aead) EVP_CIPHER_CTX_ctrl(x, EVP_CTRL_AEAD_SET_TAG, 16, tag);
-    ok = EVP_DecryptFinal_ex(x, back + n, &f);
+    /* CCM checks the tag in its update; the others in their final */
+    start(x, c, 0, key, iv, tag, (size_t)tot);
+    ok = EVP_DecryptUpdate(x, back, &n, ct, tot);
+    if (aead && !ccm) EVP_CIPHER_CTX_ctrl(x, EVP_CTRL_AEAD_SET_TAG, 16, tag);
+    f = 0;
+    if (!ccm) ok = EVP_DecryptFinal_ex(x, back + n, &f);
     rc_printf(o, " back %s", ok && (size_t)(n + f) == len && !memcmp(back, pt, len) ? "ok" : "FAILED");
     if (aead) {
         tag[3] ^= 1;
-        EVP_DecryptInit_ex2(x, c, key, iv, NULL);
-        EVP_DecryptUpdate(x, NULL, &n, (const unsigned char *)"header", 6);
-        EVP_DecryptUpdate(x, back, &n, ct, (int)len);
-        EVP_CIPHER_CTX_ctrl(x, EVP_CTRL_AEAD_SET_TAG, 16, tag);
-        rc_printf(o, ", bad tag %s", EVP_DecryptFinal_ex(x, back + n, &f) ? "ACCEPTED" : "refused");
+        start(x, c, 0, key, iv, tag, len);
+        ok = EVP_DecryptUpdate(x, back, &n, ct, (int)len);
+        if (!ccm) {
+            EVP_CIPHER_CTX_ctrl(x, EVP_CTRL_AEAD_SET_TAG, 16, tag);
+            ok = EVP_DecryptFinal_ex(x, back + n, &f);
+        }
+        rc_printf(o, ", bad tag %s", ok > 0 ? "ACCEPTED" : "refused");
     }
     rc_printf(o, "\n");
+    ERR_clear_error();
     EVP_CIPHER_free(c);
 done:
     EVP_CIPHER_CTX_free(x);
@@ -340,7 +363,7 @@ int RC_CALL rc_test(char *out, int cap)
     cipher(o, "AES-256-CBC", 4096);
     cipher(o, "AES-128-CTR", 1001);
     cipher(o, "AES-256-GCM", 3333);
-    cipher(o, "AES-128-CCM", 0) ;
+    cipher(o, "AES-128-CCM", 515);
     cipher(o, "AES-192-OFB", 777);
     cipher(o, "CHACHA20-POLY1305", 2049);
     cipher(o, "DES-EDE3-CBC", 512);
