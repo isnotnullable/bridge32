@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches the release-candidate suite's sources at their fixed versions
+# Fetches the 1.0 test suite's sources at their fixed versions
 # into DIR (default rc-src), as CI does. Nothing of them is committed.
 #
 #   tests/realworld/rc/fetch.sh [DIR]

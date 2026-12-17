@@ -1,5 +1,5 @@
 /*
- * b32_rctest: the 1.0 release-candidate suite through bridge32. Each DLL
+ * b32_rctest: the 1.0 test suite through bridge32. Each DLL
  * from tests/realworld/rc (SQLite, libjpeg-turbo, libpng, Vorbis, LAME,
  * ODE, Box2D, FreeType, OpenSSL's libcrypto, each built from its own
  * sources with a small driver) is loaded into a fresh process with the

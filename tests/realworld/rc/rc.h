@@ -1,5 +1,5 @@
 /*
- * The 1.0 release-candidate suite: each library is built from its own,
+ * The 1.0 test suite: each library is built from its own,
  * unmodified sources into a 32-bit DLL together with one small driver
  * file from this directory. Every driver DLL exports the same entry
  * points, so one host program runs all of them through bridge32

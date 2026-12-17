@@ -1,5 +1,5 @@
 /*
- * b32_rc_native32: the release-candidate suite's DLLs (tests/realworld/rc)
+ * b32_rc_native32: the 1.0 test suite's DLLs (tests/realworld/rc)
  * loaded natively by a 32-bit Windows process, with LoadLibrary, on the
  * real CPU. It writes the transcripts b32_rctest compares against, and
  * times the same workloads for the ratios.

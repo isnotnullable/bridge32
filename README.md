@@ -1,7 +1,7 @@
 # bridge32
 
-> [!WARNING]
-> **Work in progress.** bridge32 loads unmodified 32-bit DLLs and runs them at close to native speed on x86-64 hosts (zlib and Lua DLLs match native builds and run 1.1x to 1.5x slower than natively). It is two days old, has no release yet, and its API will change without notice. Nothing here is ready for production use.
+> [!NOTE]
+> **1.0 beta.** bridge32 loads unmodified 32-bit DLLs and runs them at close to native speed on x86-64 hosts. Eleven real-world libraries built as 32-bit DLLs (zlib, Lua, SQLite, libjpeg-turbo, libpng, Vorbis, LAME, ODE, Box2D, FreeType and OpenSSL's libcrypto) give the same results through bridge32 as natively, and id's Quake 2 game DLLs run in a smoke test. Before the release candidate come a public module API and some renames, a Winsock module, and translated MMX code; the API is stable from then on. The project is three days old: try it with your own DLLs before you depend on it.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
@@ -11,8 +11,8 @@ bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs insi
 | **Why** | A 64-bit process cannot load a 32-bit DLL, and some DLLs can never be rebuilt. [More below.](#why-it-was-needed) |
 | **Who it's for** | Programs that moved to 64-bit and still need a 32-bit DLL: game engines with old mod DLLs, hosts with old plugins, tools that depend on a vendor's 32-bit library. [More below.](#what-can-use-it) |
 | **Where it runs** | Windows x64 and Linux x64, built and tested in CI. Other 64-bit hosts interpret, and are untested. [More below.](#where-it-runs) |
-| **When** | Started on 14 December 2026. The CPU, loader, Windows layer, exceptions, threads and translator are in. Version 1.0 is the state when the performance work is finished. [Status](#status-and-timeline) and [what is left](#what-is-left-to-do). |
-| **How fast** | 1.1x to 1.5x slower than the same DLL run natively in a 32-bit process, from 33x to 68x for the interpreter it started as. [More below.](#performance) |
+| **When** | Started on 14 December 2026. The CPU, loader, Windows layer, exceptions, threads and translator are in. In 1.0 beta since 16 December (PR #44). [Status](#status-and-timeline) and [what is left](#what-is-left-to-do). |
+| **How fast** | 1.1x to 1.5x slower than the same DLL run natively in a 32-bit process, from 33x to 68x for the interpreter it started as. Code that uses MMX is the exception until the translator handles it. [More below.](#performance) |
 
 ## Why it was needed
 
@@ -57,7 +57,7 @@ The library has nothing game-specific in it. Anything shaped like "a 64-bit host
 * **Plugins.** A host application that went 64-bit and has users with 32-bit plugins nobody will rebuild: import and export filters, codecs, effects, scripting extensions. The part of a plugin that computes fits; a plugin's own windows do not (see the limits below).
 * **Vendor and legacy libraries.** A device protocol, a file format, a pricing or licensing calculation that exists only as a 32-bit DLL from a supplier that no longer ships updates.
 * **Windows DLLs on Linux.** bridge32 brings its own kernel32 and C runtime, so a 64-bit Linux program or build pipeline can call a 32-bit Windows DLL with no Windows and no Wine installed.
-* **Preservation and porting.** Running the original binary beside a rewrite and comparing results call by call. bridge32's own tests do this with zlib and Lua.
+* **Preservation and porting.** Running the original binary beside a rewrite and comparing results call by call. bridge32's own tests do this with eleven libraries, from zlib and Lua to SQLite and OpenSSL.
 
 What makes a DLL a good fit today:
 
@@ -100,8 +100,10 @@ What is not a fit:
 | 15 December | The benchmark, and the change from an interpreter to a translator. Integer code goes from 33x to 1.2x of native |
 | 15 December | Quake 2's first bring-up, in [quake2-modern](https://github.com/isnotnullable/quake2-modern) ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)): the 64-bit build runs an unmodified 32-bit `gamex86.dll` and matches the native game frame for frame on three maps, at 2.6x to 3.1x the game code's cost (bridge32 at PR #17) |
 | 15 to 16 December | Guest threads that take turns. The translator's later steps: every tracked figure under 2x on three machines |
-| Now | An optimization pass toward 1.1x on every figure |
-| Version 1.0 | The state when the performance work is finished. A cleanup and code style pass follows it |
+| 16 December | An optimization pass toward 1.1x on every figure |
+| 16 December | **1.0 beta** (PR #44): the 1.0 test suite. Nine more libraries built as 32-bit DLLs (SQLite, libjpeg-turbo, libpng, Vorbis, LAME, ODE, Box2D, FreeType, OpenSSL's libcrypto) match native runs of the same files, and Quake 2's `baseq2`, `ctf`, `xatrix` and `rogue` game DLLs pass a smoke test |
+| Next | The 1.0 release candidate, once the public module API and renames, a Winsock module and translated MMX code are in |
+| Version 1.0 | The candidate as tested, then a cleanup and code style pass |
 | After that | The rest of the Quake 2 work in the consumer's repository (milestones 6 and 7: moving it to the current bridge32, shipping the 64-bit build), and a smoke suite of real mods (milestone 8) |
 
 ### Feature status
@@ -115,16 +117,16 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Host functions called from the guest (HLE traps) | ready | M3 | `b32_cpu_add_hle`, `b32_process_add_import`. Arguments are read by hand with `b32_hle_arg`. |
 | Host-to-guest calls | ready | M3 | `b32_process_call` for plain integer calls; `b32_process_call_sig` for every signature type (see the typed call bridge). Calls nest inside host callbacks. |
 | PE32 DLL loading | ready | M3 | Relocations, imports, delay-load imports, exports by name, ordinal and forwarder, static TLS, DllMain, dependencies via a callback. Missing imports stop the run with their name. No unloading (`DLL_PROCESS_DETACH`). Forwarders are tested with MinGW-built DLLs only. |
-| x87 floating point | ready | M4 | Every x87 instruction, including `fsave`/`fxsave`, precision and rounding control, and exceptions (an unmasked one stops the run with `B32_EXIT_FPU` at the next x87 instruction, like `#MF`). Arithmetic is bit-exact with real CPUs. In the interpreter, `fsin`, `fcos`, `fptan`, `fpatan`, `f2xm1`, `fyl2x` and `fyl2xp1` agree with them to about 50 bits. Translated code runs them on the host's x87, so there they give the host CPU's own answer. |
-| MMX | ready | M4 | Shares the x87 registers as on real CPUs (`emms` included). |
+| x87 floating point | ready | M4 | Every x87 instruction, including `fsave`/`fxsave`, precision and rounding control, and exceptions (an unmasked one stops the run with `B32_EXIT_FPU` at the next x87 instruction, like `#MF`). Arithmetic is bit-exact with real CPUs. `fsin`, `fcos`, `fsincos`, `fptan`, `fpatan`, `f2xm1`, `fyl2x` and `fyl2xp1` run on the host's x87 on x86 hosts, in translated code and in the interpreter alike, so they give the host CPU's own answer; the software float core (`b32_cpu_set_soft_fp`, and hosts without an x87) agrees with real CPUs to about 50 bits. |
+| MMX | ready | M4 | Shares the x87 registers as on real CPUs (`emms` included). The translator does not translate MMX instructions yet: they run through the interpreter's handlers, so MMX-heavy code is much slower than the rest (libjpeg-turbo's compression, OpenSSL's AES-GCM and RSA: see [Performance](#performance)). |
 | SSE and SSE2 | ready | M4 | All of SSE and SSE2 except SSE3 and later. MXCSR rounding, DAZ, FTZ and exception flags are exact; an unmasked exception stops the run with `B32_EXIT_SIMD` (like `#XM`), and misaligned 16-byte operands with `B32_EXIT_GP`. `rcpps`/`rsqrtps` differ between Intel and AMD: see the next row. |
 | Vendor differences (`b32_cpu_set_fp_model`) | ready | M4 | Where Intel and AMD give different results, bridge32 follows the CPU it runs on by default; `B32_FPMODEL_INTEL` or `B32_FPMODEL_AMD` give one vendor's results on any host. Covers `rcpps`/`rcpss`/`rsqrtps`/`rsqrtss`, from tables recorded on real CPUs and checked on all 2^32 inputs against two Intel Xeon generations and AMD EPYC Zen 3, Zen 4 and Zen 5 (all agree within each vendor); non-x86 hosts default to Intel. CI checks each runner's CPU. Undefined flags and results elsewhere follow Intel. |
-| msvcrt / kernel32 imports | partial | M5 | `b32_process_add_win32`: kernel32, msvcrt (also as msvcrtd, msvcr70, msvcr71 and crtdll), ntdll, user32, winmm and advapi32 basics. Heaps, virtual memory, files confined to a host directory (with msvcrt's text mode), `printf`/`scanf` families, strings, time with host-supplied clocks, math with `_CI*` and `_ftol`, `_controlfp`, `setjmp`/`longjmp`, TLS, threads and the objects they wait for (see the threads row), `LoadLibraryA`/`GetProcAddress`. Not yet: `FreeLibrary` unloading, msvcrt's own C++ frame handler (`__CxxFrameHandler`; DLLs built with the static CRT bring theirs). Anything else becomes a stub that names itself. |
+| msvcrt / kernel32 imports | partial | M5 | `b32_process_add_win32`: kernel32, msvcrt (also as msvcrtd, msvcr70, msvcr71 and crtdll), ntdll, user32, winmm and advapi32 basics, and random bytes for crypto libraries (`CryptGenRandom`, `BCryptGenRandom`, `RtlGenRandom`). Heaps, virtual memory, files confined to a host directory (with msvcrt's text mode, wide-character names, positioned reads and writes through an `OVERLAPPED`, locks that always succeed, delete on close), `printf`/`scanf` families, strings, time with host-supplied clocks, math with `_CI*` and `_ftol`, `_controlfp`, `setjmp`/`longjmp`, TLS, threads and the objects they wait for (see the threads row), `LoadLibraryA`/`GetProcAddress`. Not yet: `FreeLibrary` unloading, msvcrt's own C++ frame handler (`__CxxFrameHandler`; DLLs built with the static CRT bring theirs). Anything else becomes a stub that names itself. |
 | Structured and C++ exceptions | ready | M5 | Guest faults (access violations, divide errors, illegal instructions, x87 and SSE errors) and `RaiseException` go to the handlers on the guest's `fs:[0]` chain with Windows' `EXCEPTION_RECORD` and `CONTEXT`. `RtlUnwind`, msvcrt's `_except_handler3` and unwind helpers, and `_CxxThrowException` are built in. Only frames inside the current host-to-guest call are searched: with no handler there, a fault ends the run as before, and an exception never unwinds through host code. Checked with an MSVC-built DLL (static CRT) using `__try`/`__except`, `__finally` and C++ `try`/`catch`. |
-| Real-world DLL check | partial | M5 | Built from source by MinGW (msvcrt) and by MSVC (static CRT), run unmodified and compared with native builds of the same sources: zlib 1.3.1 (913 transcript lines) and Lua 5.4.7 (scripts covering arithmetic, strings, tables, coroutines and errors). More libraries can follow the same pattern. |
+| Real-world DLL check | ready | M5 | Built from source by MinGW (msvcrt) and by MSVC (static CRT), run unmodified and compared with native builds of the same sources: zlib 1.3.1 (913 transcript lines) and Lua 5.4.7 (scripts covering arithmetic, strings, tables, coroutines and errors). The 1.0 test suite (PR #44) adds SQLite 3.55, libjpeg-turbo 3.2.1 with its SIMD code, libpng 1.6.59, libvorbis 1.3.7, LAME 3.100, ODE 0.16.6, Box2D 3.2.0, FreeType 2.14.3 and OpenSSL 3.5.10's libcrypto with its assembly, built by 32-bit MSVC; each DLL file's transcript through bridge32 must match the same file's native run byte for byte, on Windows and Linux, translated and interpreted. `b32_q2smoke` runs Quake 2 game DLLs. See [TESTING.md](TESTING.md). |
 | Typed call bridge (signatures, floats, structs, varargs, callbacks both ways) | ready | M5 | Signature strings such as `"d(dfi)"` or `"i(p.)"`: int8 to int64, float, double, pointers and structs by value; cdecl, stdcall, thiscall and fastcall with MSVC's result rules. `b32_process_call_sig` calls the guest; `b32_process_add_import_sig` and `b32_process_host_callback` give the guest typed host functions. Varargs: `b32_format` formats with msvcrt.dll's rules. |
 | Guest heap | ready | M5 | `b32_process_malloc`, `calloc`, `realloc`, `free`, `strdup`, and `b32_process_str` to read guest strings safely. Bookkeeping lives on the host. |
-| Threads in the guest | partial | | Threads work, one at a time. `CreateThread`, `_beginthread(ex)`, `ExitThread`, events, mutexes, semaphores, critical sections, `WaitForSingleObject`/`WaitForMultipleObjects`, `Sleep`, per-thread TLS (static and `TlsAlloc`), last error and `errno`, and `DLL_THREAD_ATTACH`/`DETACH`. A host can also call one process from several of its own threads (`b32_process_thread_attach`). Each thread has its own CPU state, stack and translated code, and the threads take turns, so they never run in parallel and code that needs two cores at once gains nothing. A process that never gets a second thread runs exactly as before, at the same speed. Not yet: suspending a running thread, named objects shared by name, APCs. True parallel threads are on the [roadmap](ROADMAP.md). |
+| Threads in the guest | partial | | Threads work, one at a time. `CreateThread`, `_beginthread(ex)`, `ExitThread`, events, mutexes, semaphores, critical sections, slim reader/writer locks, condition variables, `WaitForSingleObject`/`WaitForMultipleObjects`, `Sleep`, per-thread TLS (static and `TlsAlloc`), last error and `errno`, and `DLL_THREAD_ATTACH`/`DETACH`. A host can also call one process from several of its own threads (`b32_process_thread_attach`). Each thread has its own CPU state, stack and translated code, and the threads take turns, so they never run in parallel and code that needs two cores at once gains nothing. A process that never gets a second thread runs exactly as before, at the same speed. Not yet: suspending a running thread, named objects shared by name, APCs. True parallel threads are on the [roadmap](ROADMAP.md). |
 | Performance | partial | | On x86-64 hosts a JIT translates integer, x87 and SSE code, and calls the built-in C runtime directly. Against the same 32-bit code run natively, integer code runs about 1.1x slower, x87 and SSE game-style frames 1.0x to 1.1x and Lua 1.4x, on a Linux machine with a recent Intel CPU; the interpreter, before any performance work, ran these 33x to 68x slower. On an older AMD desktop CPU (Zen+, Windows) the same DLL files give 1.15x for integer code, 1.05x and 1.2x for the frames, 1.1x for zlib and 1.5x for Lua. CI times the DLL files natively and through bridge32 on Windows (MSVC builds, AMD EPYC) in every run: 1.1x to 1.5x there. Other hosts interpret, with a software float core. The first target, at most 2x, is reached; the goal now is 1.1x. See [Performance](#performance) and [PERFORMANCE.md](PERFORMANCE.md). |
 | Host platforms | partial | | Windows x64 (MSVC) and Linux x64 (GCC, Clang) are built and tested in CI. Windows x64 with MinGW-w64 GCC 16 is built and tested by hand, not in CI. Other 64-bit hosts are untested. |
 
@@ -147,6 +149,25 @@ In absolute terms on the Linux machine: the integer benchmark takes 8.4 ms nativ
 * **Game frame** stands in for server-side game code with 16 entities, compiled for the x87, as Quake 2-era mods were, and for SSE2. It is not a real Quake 2 frame. The real one has been measured once, in [quake2-modern](https://github.com/isnotnullable/quake2-modern) with its `gamebench` command: id's own `gamex86.dll` bridged ran at 2.6x to 3.1x the game code's native cost on base1, base2 and jail1 (about 0.2 ms a server frame), with bridge32 at PR #17, before most of the translator work ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)). quake2-modern still fetches that commit.
 * **zlib** is an unmodified zlib 1.3.1 DLL. The Linux machine has no 32-bit native reference for it.
 
+**The 1.0 test suite** (PR #44) times nine more libraries the same way, each DLL file natively in a 32-bit process and through bridge32, on Windows CI (AMD EPYC, MSVC-built DLLs, one run, best of three). Shared runners make single figures rough to about 0.1x.
+
+| Workload | Native | bridge32 | Ratio |
+|---|---:|---:|---:|
+| SQLite: insert, index, query | 147 ms | 195 ms | 1.32x |
+| libjpeg-turbo: decompress | 31 ms | 41 ms | 1.29x |
+| libjpeg-turbo: compress at q85 | 12 ms | 175 ms | **14x** |
+| libpng: encode RGBA at level 6 / decode | 110 / 19 ms | 128 / 24 ms | 1.17x / 1.24x |
+| Vorbis: encode at q0.4 / decode | 159 / 26 ms | 192 / 31 ms | 1.21x / 1.21x |
+| LAME: encode at 128 kbit/s / decode | 109 / 27 ms | 128 / 32 ms | 1.17x / 1.18x |
+| ODE: 100 bodies, 300 steps | 106 ms | 145 ms | 1.37x |
+| Box2D: a 30-row pyramid, 300 steps | 78 ms | 95 ms | 1.23x |
+| FreeType: rendering at 5 sizes | 57 ms | 82 ms | 1.44x |
+| OpenSSL: SHA-256 over 16 MB | 49 ms | 58 ms | 1.17x |
+| OpenSSL: AES-128-GCM over 16 MB | 174 ms | 11.6 s | **67x** |
+| OpenSSL: 40 RSA-2048 signatures | 178 ms | 22.8 s | **128x** |
+
+Twelve of the fifteen workloads land between 1.17x and 1.44x. The three outliers run MMX code, which the translator does not handle yet: every MMX instruction goes through the interpreter's handler. libjpeg-turbo's SSE2 Huffman encoder keeps its bit buffer in MMX registers, and OpenSSL's 32-bit AES-GCM and big-number code use MMX on a CPU with SSE2 and no AES-NI, which is the CPU bridge32 reports. Translating MMX is planned before the 1.0 release candidate.
+
 Where the gains came from, in the order they were made:
 
 1. **Float arithmetic on the host's float units** in place of the exact software core: the SSE frame went from 68x to 23x.
@@ -162,13 +183,12 @@ The first target was at most 2x, and every tracked figure is under it on all thr
 
 In rough order. [ROADMAP.md](ROADMAP.md) has the full list.
 
-* **Performance, to 1.1x.** In progress. Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x), integer code and zlib's compression (1.15x), are above the goal.
-* **Version 1.0** when that is done, then a cleanup pass: remove what nothing needs, make the code style consistent and write it down, and settle the API.
+* **The 1.0 release candidate,** once three things are in: a public module API with some renames, a Winsock module, and MMX in the translator. MMX is the one major performance problem the 1.0 test suite showed: the translator leaves it to the interpreter, which makes libjpeg-turbo's compression and OpenSSL's AES-GCM and RSA 14x to 128x slower than natively (see [Performance](#performance)). Then **version 1.0**. Toward the 1.1x goal, Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x), integer code and zlib's compression (1.15x), are above it.
+* **After 1.0, a cleanup pass:** remove what nothing needs, make the code style consistent and write it down.
 * **The real consumer.** Quake 2 bring-up happens in the game's own repository; its first version works ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)), on bridge32 as of PR #17. Next there: moving to the current bridge32 and measuring the real server frame again. The library gets whatever that turns up, then a smoke suite of real mods.
 * **Guest threads in parallel.** Today they take turns, which is correct for every DLL but uses one core. Running them at once needs real `lock` semantics in the interpreter and the translator, and locking throughout the memory map, the heap and the Windows layer.
 * **Thread features not covered yet:** suspending a thread that is running, named events, mutexes and semaphores, APCs and alertable waits, fibers, thread priorities.
 * **Gaps in the Windows layer:** unloading (`FreeLibrary`, `DLL_PROCESS_DETACH`), dynamic TLS for modules loaded later, and msvcrt's own C++ frame handler (DLLs built with the static CRT bring theirs).
-* **More real-world DLLs** in the test suite, after zlib and Lua: SQLite and other plugin-style libraries.
 * **After 1.0:** an ARM64 translator, ARM64 hosts in CI, and opt-in profiles of older CPUs (3DNow!, vendor-specific x87 behaviour).
 
 ## How it works

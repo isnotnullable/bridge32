@@ -13,6 +13,8 @@ How bridge32 is checked, and how to run each check yourself. A plain build and `
 | The loader and threads on DLLs built from source | `b32_dlltest`, `b32_threadtest` | MinGW i686 or 32-bit MSVC | Linux, Windows |
 | zlib 1.3.1 and Lua 5.4.7 DLLs against native builds | `b32_zlibtest`, `b32_luatest` | the DLLs and the sources | MinGW (msvcrt) and MSVC (static CRT) |
 | Structured and C++ exceptions | `b32_ehtest` | 32-bit MSVC | Windows |
+| The 1.0 test suite: SQLite, libjpeg-turbo, libpng, Vorbis, LAME, ODE, Box2D, FreeType and OpenSSL's libcrypto, against the same DLL files loaded natively | `b32_rctest`, `b32_rc_native32` | 32-bit MSVC, NASM and Perl (for OpenSSL) | built and run natively on Windows; run through bridge32 there and on Linux |
+| Quake 2 game DLLs (`gamex86.dll`) | `b32_q2smoke` | the game's DLL files | no: run by hand on a Windows machine with Quake 2 installed |
 | The benchmark, and on Windows the DLL files timed natively | `b32_bench`, `b32_bench_native32`, `b32_bench_native32_dll` | the DLLs above | the two real-world jobs; see [PERFORMANCE.md](PERFORMANCE.md) |
 
 ## Against real hardware
@@ -85,3 +87,50 @@ cmake -S . -B build -A x64 "-DBRIDGE32_EH_DLL=$PWD/build-eh/Release/ehtest.dll"
 cmake --build build --config Release --target b32_ehtest
 ctest --test-dir build -C Release -R eh_dll --output-on-failure
 ```
+
+## The 1.0 test suite
+
+`tests/realworld/rc` builds nine libraries from their own release sources as 32-bit DLLs, each with a small driver of this project's own (`sqlite.c`, `jpeg.c`, `png.c`, `vorbis.c`, `lame.c`, `ode.c`, `box2d.c`, `freetype.c`, `crypto.c`). Every driver exports the same four functions: `rc_test` writes a transcript of results and checksums, and `rc_bench_count`, `rc_bench_name` and `rc_bench` run timed workloads. The libraries are statically linked into their DLL with the static CRT, so each DLL needs only the built-in Windows layer.
+
+| DLL | Library | Transcript covers | Timed workloads |
+|---|---|---|---|
+| `rc_sqlite` | SQLite 3.55.0 (amalgamation) | SQL over an in-memory database and a file database with a rollback journal, through the Windows VFS (`CreateFileW`, `LockFileEx`, reads at offsets, `DeleteFileW`) | insert, index and query |
+| `rc_jpeg` | libjpeg-turbo 3.2.1 with its SIMD code | compression and decompression across qualities, subsamplings, progressive and arithmetic coding, the DCT methods and scaling, and a corrupt stream (errors are a `longjmp`) | compress at q85, decompress |
+| `rc_png` | libpng 1.6.59 with zlib 1.3.1 | encoding and decoding across colour types, bit depths, interlacing, filters and levels, the read transforms, the simplified API, and a damaged CRC | encode RGBA at level 6, decode |
+| `rc_vorbis` | libvorbis 1.3.7 with libogg 1.3.6 | a synthetic signal encoded at several qualities and channel counts, decoded with vorbisfile, seeking included | encode at q0.4, decode |
+| `rc_lame` | LAME 3.100 with its MP3 decoder | constant and variable bit rates, mono and stereo, several sample rates, decoded with LAME's own decoder | encode at 128 kbit/s, decode |
+| `rc_ode` | ODE 0.16.6 (double precision) | boxes, spheres, capsules and cylinders with hinge and ball joints, by both solvers; positions bit for bit | 100 bodies for 300 steps |
+| `rc_box2d` | Box2D 3.2.0 | a pyramid, a pile of mixed shapes, a joint chain and ray casts; positions and rotations bit for bit | a pyramid of 30 rows for 300 steps |
+| `rc_freetype` | FreeType 2.14.3 with DejaVu Sans 2.37 | rendering at several sizes with the bytecode hinter, the auto-hinter and none, in grey and mono; outlines, kerning, transforms | rendering at 5 sizes |
+| `rc_crypto` | OpenSSL 3.5.10's libcrypto with its assembly | digests, MACs, key derivation, ciphers with AEAD, RSA, ECDSA, Ed25519 and X25519, big numbers, the random generator | SHA-256, AES-128-GCM, RSA-2048 signing |
+
+The library sources are never committed: `tests/realworld/rc/fetch.sh DIR` fetches the pinned releases (and checks the LAME and font archives' SHA-256). Where a library picks code paths by CPUID, the native run is pinned to the same CPU features bridge32 reports (SSE2 and nothing later), so both runs execute the same code: `b32_rc_native32` sets `OPENSSL_ia32cap` and `JSIMD_FORCESSE2`, and the Box2D driver asks for its SSE2 path.
+
+```powershell
+bash tests/realworld/rc/fetch.sh rc-src
+# OpenSSL first, from an x86 Developer prompt: perl Configure VC-WIN32 no-shared no-tests no-docs no-apps --prefix=%CD%\openssl-x86 --libdir=lib, then nmake build_libs install_dev
+cmake -S tests/realworld/rc -B build-rc -A Win32 -DRC_SQLITE=rc-src/sqlite -DRC_ZLIB=rc-src/zlib -DRC_PNG=rc-src/png -DRC_JPEG=rc-src/jpeg `
+  -DRC_OGG=rc-src/ogg -DRC_VORBIS=rc-src/vorbis -DRC_LAME=rc-src/lame -DRC_ODE=rc-src/ode -DRC_BOX2D=rc-src/box2d `
+  -DRC_FREETYPE=rc-src/freetype -DRC_OPENSSL=openssl-x86
+cmake --build build-rc --config Release
+cmake -S tests/realworld/rc_native32 -B build-rc-native32 -A Win32
+cmake --build build-rc-native32 --config Release
+./build-rc-native32/Release/b32_rc_native32.exe --save rc-native --bench build-rc/out/rc_sqlite.dll "build-rc/out/rc_freetype.dll@rc-src/DejaVuSans.ttf" ...
+cmake -S . -B build -A x64 -DBRIDGE32_RC_DIR=build-rc/out -DBRIDGE32_RC_EXPECT=rc-native -DBRIDGE32_RC_FONT=rc-src/DejaVuSans.ttf
+cmake --build build --config Release --target b32_rctest
+ctest --test-dir build -C Release -R "^rc_" --output-on-failure
+./build/tests/Release/b32_rctest.exe --bench --native rc-native build-rc/out/rc_sqlite.dll ...
+```
+
+`b32_rc_native32 --save DIR` writes each DLL's transcript to `DIR/NAME.txt` and, with `--bench`, the best of three timings to `DIR/times.txt`. `b32_rctest` loads each DLL into a fresh process, compares its transcript byte for byte with the native one (`--expect DIR`, which the `rc_*` tests pass) and, with `--bench --native DIR`, prints both timings and their ratio. `DLL@FILE` hands the DLL a file's bytes first (FreeType's font). CI runs the transcripts through the translator and through the interpreter on Windows, and from the same DLL files on Linux, also with `BRIDGE32_FASTMEM=0`.
+
+## Quake 2 game DLLs
+
+`b32_q2smoke` loads a Quake 2 `gamex86.dll` (game API version 3: id's `baseq2`, `ctf`, `xatrix` and `rogue`, and mods built the same way) and plays the engine's part with a minimal server of its own: a flat floor and no map, so traces only hit the floor. It spawns a small level of items, monsters and a barrel, connects a player, runs 300 frames of movement and fire, sends cheats (`god`, `give all`, weapon changes) and server commands (`addip`, `listip`), saves and reloads the game and the level in single player, and disconnects. It passes when the game never calls its error function, never stops the emulator, and still has the player in the game at the end. It does not compare against a native run; quake2-modern's `gamebench` does that with the real engine.
+
+```powershell
+b32_q2smoke --root SCRATCH "C:\...\Quake 2\baseq2\gamex86.dll"
+b32_q2smoke --root SCRATCH --set deathmatch 1 "C:\...\Quake 2\ctf\gamex86.dll"
+```
+
+`--frames N`, `--set NAME VALUE` for any cvar, `--map NAME` and `-v` (every message the game prints) adjust a run. `BRIDGE32_Q2_DLLS`, a list of paths, adds one `q2smoke_N` test per DLL to `ctest`. The DLLs are copyrighted and are read from where they are installed, never copied into the repository.

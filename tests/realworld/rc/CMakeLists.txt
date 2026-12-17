@@ -1,4 +1,4 @@
-# The 1.0 release-candidate suite's guest DLLs (see rc.h): each library
+# The 1.0 test suite's guest DLLs (see rc.h): each library
 # from its own, unmodified sources, with one driver file from here, as a
 # 32-bit DLL. 32-bit MSVC (-A Win32, the static CRT) or MinGW
 # (tests/dll/toolchain-mingw32.cmake). tests/realworld/rc/fetch.sh fetches
