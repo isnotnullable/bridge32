@@ -17,13 +17,12 @@ That adds the library `bridge32_winsock` (it links `bridge32`, and `ws2_32` on W
 #include "bridge32/winsock.h"
 
 b32_process *p = b32_process_create(&cfg);
-b32_process_add_win32(p, &wcfg);          /* kernel32 and the C runtime  */
-b32_winsock *ws = b32_winsock_create(p);  /* wsock32 and ws2_32          */
+b32_process_add_win32(p, &wcfg);   /* kernel32 and the C runtime: needed */
+b32_winsock_add(p);                /* wsock32 and ws2_32                 */
 /* host overrides of single functions go here, after the add-on */
 b32_process_load(p, "gamex86.dll", data, size, 0, &m);
 ...
-b32_process_destroy(p);
-b32_winsock_destroy(ws);                  /* after the process           */
+b32_process_destroy(p);            /* also closes the guest's sockets    */
 ```
 
 A host that would rather send the guest's networking through its own code can leave the add-on out, or keep it and replace any single function with `b32_process_add_import_sig`.
@@ -46,7 +45,7 @@ Anything else a DLL imports from these two DLLs still becomes a stub that names 
 
 ## What it translates
 
-* **Sockets.** A guest `SOCKET` is a small 32-bit handle into a table of host sockets, so it fits the guest's `SOCKET` and `fd_set` on every host.
+* **Sockets.** A guest `SOCKET` is a handle in the Windows layer's table (`b32_win32_handle_new`), so it fits the guest's `SOCKET` and `fd_set` on every host, never collides with kernel32's handles, and `CloseHandle` closes it as on Windows.
 * **Structs.** `sockaddr_in` (and `sockaddr_in6`), `fd_set`, `timeval`, `hostent`, `WSADATA`, `linger`, `in_addr` and `ip_mreq` keep their 32-bit Windows layouts and are converted on every call. `hostent` and the `inet_ntoa` string live in guest memory, one per guest thread, and are reused by that thread's next call, as Windows does.
 * **Constants.** Address families, `SOL_SOCKET` and its options, `IPPROTO_IP` options (which `winsock.h` and `winsock2.h` number differently: each DLL gets its own numbering), `ioctlsocket` commands and message flags take their Winsock values.
 * **Errors.** Every failure sets the guest's last error (`WSAGetLastError` and `GetLastError` return the same value, as on Windows) to a `WSAE*` code; host `errno` values are translated on Linux.

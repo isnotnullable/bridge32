@@ -5,10 +5,10 @@
  * Written from Microsoft's public Winsock documentation (function
  * reference, winsock.h and winsock2.h constants, struct layouts); no code
  * comes from other Windows reimplementations. Uses only bridge32's public
- * API.
+ * API (bridge32.h and win32.h).
  *
- * Guest sockets are small handles into a table of host sockets, so the
- * guest's SOCKET stays 32 bits on every host. Blocking calls release the
+ * Guest sockets are handles in the Windows layer's table, so the guest's
+ * SOCKET stays 32 bits on every host and CloseHandle works on it. Blocking calls release the
  * process (b32_process_blocking_begin/end) and then work on host copies of
  * the guest's buffers, so other guest threads may run while one waits.
  *
@@ -123,12 +123,13 @@ static const uint32_t ipopt_v2[IPO_COUNT] = { 4, 3, 9, 10, 11, 12, 13 };
 
 /* ---- state ------------------------------------------------------------------------ */
 
-#define SOCK_BASE 0x100u        /* guest SOCKET of table entry i: SOCK_BASE + 4*i */
-#define SOCK_MAX  4096u
-
-typedef struct {
+/* A guest SOCKET is a handle in the Windows layer's table, so CloseHandle
+ * works on it and its value never collides with kernel32's handles. */
+typedef struct sockent {
+    struct sockent *prev, *next;   /* every open socket, for WSACleanup */
+    b32_winsock *ws;
+    uint32_t g;             /* the guest's SOCKET */
     hsock h;
-    uint8_t used;
     uint8_t type;           /* G_SOCK_* */
     uint8_t nonblock;       /* FIONBIO set: accepted sockets inherit it */
     uint8_t connecting;     /* a non-blocking connect is in progress */
@@ -151,9 +152,7 @@ typedef struct { b32_winsock *ws; int v1; } api;   /* user data: which DLL */
 struct b32_winsock {
     b32_process *p;
     int started;            /* WSAStartup calls not yet matched by WSACleanup */
-    sockent *socks;
-    uint32_t nsocks;        /* entries in use or freed, <= cap */
-    uint32_t cap;
+    sockent *socks;         /* open sockets */
     tbuf *tbufs;
     api apis[2];            /* [0] ws2_32, [1] wsock32 */
 #ifdef _WIN32
@@ -165,26 +164,8 @@ struct b32_winsock {
 #define WS b32_winsock *ws = ((api *)user)->ws; (void)p; (void)a
 #define NEED_START do { if (!ws->started) { fail(ws, r, WSANOTINITIALISED); return; } } while (0)
 
-/* The calling guest thread's last-error value (what GetLastError and
- * WSAGetLastError return): LastErrorValue in its TEB, at fs:[0x34]. The
- * one place that knows this; it moves to a public bridge32 call once the
- * core has one. */
-#define TEB_LAST_ERROR 0x34u
-static uint32_t last_error_addr(b32_winsock *ws)
-{
-    return b32_cpu_get_seg_base(b32_process_cpu(ws->p), B32_FS) + TEB_LAST_ERROR;
-}
-static uint32_t get_err(b32_winsock *ws)
-{
-    uint32_t v = 0;
-    b32_mem_read(b32_process_mem(ws->p), last_error_addr(ws), &v, 4);
-    return v;
-}
-static void set_err(b32_winsock *ws, int e)
-{
-    uint32_t v = (uint32_t)e;
-    b32_mem_write(b32_process_mem(ws->p), last_error_addr(ws), &v, 4);
-}
+/* The calling guest thread's last error: WSAGetLastError is GetLastError. */
+static void set_err(b32_winsock *ws, int e) { b32_process_set_last_error(ws->p, (uint32_t)e); }
 static void fail(b32_winsock *ws, b32_val *r, int e) { set_err(ws, e); r->i = G_SOCKET_ERROR; }
 
 /* ---- host errors ------------------------------------------------------------- */
@@ -313,47 +294,48 @@ static uint8_t *scratch_get(scratch *s, size_t n)
 }
 static void scratch_free(scratch *s) { if (s->q != s->small) free(s->q); }
 
-/* ---- the socket table ---------------------------------------------------------- */
+/* ---- the sockets ------------------------------------------------------------------ */
+
+static void sock_obj_close(b32_process *p, void *obj)
+{
+    sockent *e = (sockent *)obj;
+    (void)p;
+    if (!e) return;
+    h_close(e->h);
+    if (e->prev) e->prev->next = e->next; else e->ws->socks = e->next;
+    if (e->next) e->next->prev = e->prev;
+    free(e);
+}
+
+static const b32_win32_handle_type sock_type = { "socket", sock_obj_close };
 
 static sockent *sock_get(b32_winsock *ws, uint32_t g)
 {
-    uint32_t i;
-    if (g < SOCK_BASE || (g - SOCK_BASE) % 4) return NULL;
-    i = (g - SOCK_BASE) / 4;
-    return i < ws->nsocks && ws->socks[i].used ? &ws->socks[i] : NULL;
+    return g ? (sockent *)b32_win32_handle_get(ws->p, g, &sock_type) : NULL;
 }
 
-/* Puts a host socket in the table: its guest SOCKET, or 0 when full. */
+/* Gives a host socket a guest SOCKET; 0 when the handle table is full. */
 static uint32_t sock_add(b32_winsock *ws, hsock h, int type)
 {
-    uint32_t i;
-    for (i = 0; i < ws->nsocks && ws->socks[i].used; i++) {}
-    if (i == ws->nsocks) {
-        if (ws->nsocks == ws->cap) {
-            uint32_t cap = ws->cap ? ws->cap * 2 : 64;
-            sockent *n;
-            if (cap > SOCK_MAX) cap = SOCK_MAX;
-            if (ws->nsocks == cap) return 0;
-            n = (sockent *)realloc(ws->socks, cap * sizeof *n);
-            if (!n) return 0;
-            ws->socks = n;
-            ws->cap = cap;
-        }
-        ws->nsocks++;
-    }
-    memset(&ws->socks[i], 0, sizeof ws->socks[i]);
-    ws->socks[i].h = h;
-    ws->socks[i].used = 1;
-    ws->socks[i].type = (uint8_t)type;
-    return SOCK_BASE + 4 * i;
+    sockent *e = (sockent *)calloc(1, sizeof *e);
+    if (!e) return 0;
+    e->ws = ws;
+    e->h = h;
+    e->type = (uint8_t)type;
+    e->g = b32_win32_handle_new(ws->p, &sock_type, e);
+    if (!e->g) { free(e); return 0; }
+    e->next = ws->socks;
+    if (ws->socks) ws->socks->prev = e;
+    ws->socks = e;
+    return e->g;
 }
 
 static void sock_close_all(b32_winsock *ws)
 {
-    uint32_t i;
-    for (i = 0; i < ws->nsocks; i++)
-        if (ws->socks[i].used) { h_close(ws->socks[i].h); ws->socks[i].used = 0; }
-    ws->nsocks = 0;
+    while (ws->socks) {
+        sockent *e = ws->socks;
+        if (b32_win32_handle_close(ws->p, e->g) != B32_OK) sock_obj_close(ws->p, e);
+    }
 }
 
 /* Finds the guest's socket or sets WSAENOTSOCK. */
@@ -493,7 +475,7 @@ FN(ws_WSACleanup)
     r->i = 0;
 }
 
-FN(ws_WSAGetLastError) { WS; r->u = get_err(ws); }
+FN(ws_WSAGetLastError) { WS; (void)ws; r->u = b32_process_get_last_error(p); }
 FN(ws_WSASetLastError) { WS; set_err(ws, a[0].i); (void)r; }
 
 /* ---- byte order and addresses as text ------------------------------------------------ */
@@ -665,8 +647,7 @@ FN(ws_closesocket)
     NEED_START;
     {
         GET_SOCK(e, a[0].u);
-        if (h_close(e->h) != 0) { int err = host_err(); e->used = 0; fail(ws, r, err); return; }
-        e->used = 0;
+        b32_win32_handle_close(p, e->g);
         r->i = 0;
     }
 }
@@ -1206,7 +1187,12 @@ FN(ws_setsockopt)
     NEED_START;
     {
         GET_SOCK(e, a[0].u);
-        if (!map_opt(((api *)user)->v1, a[1].u, a[2].u, &hl, &hn, &kind)) { fail(ws, r, WSAENOPROTOOPT); return; }
+        if (!map_opt(((api *)user)->v1, a[1].u, a[2].u, &hl, &hn, &kind)) {
+            b32_process_log(p, B32_LOG_DEBUG, "winsock: setsockopt level %#x option %#x not supported",
+                            (unsigned)a[1].u, (unsigned)a[2].u);
+            fail(ws, r, WSAENOPROTOOPT);
+            return;
+        }
         if (kind == OPT_ERROR || hn == SO_ACCEPTCONN || hn == SO_TYPE) {
             if (hl == SOL_SOCKET) { fail(ws, r, WSAENOPROTOOPT); return; }
         }
@@ -1497,7 +1483,7 @@ typedef struct {
     const char *name;
     uint16_t ordinal;       /* the same in wsock32.dll and ws2_32.dll */
     const char *sig;
-    b32_bridge_fn fn;
+    b32_host_fn fn;
 } wsfn;
 
 static const wsfn functions[] = {
@@ -1534,43 +1520,17 @@ static const wsfn functions[] = {
     { "__WSAFDIsSet", 151, "i(up)", ws_WSAFDIsSet },
 };
 
-b32_winsock *b32_winsock_create(b32_process *p)
+static void winsock_destroy(b32_process *p, void *user)
 {
-    static const char *const dlls[2] = { "ws2_32", "wsock32" };
-    b32_winsock *ws;
-    size_t i;
-    int d;
-    if (!p) return NULL;
-    ws = (b32_winsock *)calloc(1, sizeof *ws);
-    if (!ws) return NULL;
-    ws->p = p;
-#ifdef _WIN32
-    {
-        WSADATA wd;
-        if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) { free(ws); return NULL; }
-        ws->host_wsa = 1;
+    b32_winsock *ws = (b32_winsock *)user;
+    (void)p;
+    /* the Windows layer closed the guest's sockets already */
+    while (ws->socks) {
+        sockent *e = ws->socks;
+        ws->socks = e->next;
+        h_close(e->h);
+        free(e);
     }
-#endif
-    for (d = 0; d < 2; d++) {
-        ws->apis[d].ws = ws;
-        ws->apis[d].v1 = d == 1;
-        for (i = 0; i < sizeof functions / sizeof functions[0]; i++) {
-            const wsfn *f = &functions[i];
-            if (b32_process_add_import_sig(p, dlls[d], f->name, B32_STDCALL, f->sig, f->fn, &ws->apis[d]) != B32_OK ||
-                b32_process_add_import_ordinal_sig(p, dlls[d], f->ordinal, B32_STDCALL, f->sig, f->fn, &ws->apis[d]) != B32_OK) {
-                b32_winsock_destroy(ws);
-                return NULL;
-            }
-        }
-    }
-    return ws;
-}
-
-void b32_winsock_destroy(b32_winsock *ws)
-{
-    if (!ws) return;
-    sock_close_all(ws);
-    free(ws->socks);
     while (ws->tbufs) {
         tbuf *n = ws->tbufs->next;
         free(ws->tbufs);
@@ -1580,4 +1540,42 @@ void b32_winsock_destroy(b32_winsock *ws)
     if (ws->host_wsa) WSACleanup();
 #endif
     free(ws);
+}
+
+b32_status b32_winsock_add(b32_process *p)
+{
+    static const char *const dlls[2] = { "ws2_32", "wsock32" };
+    b32_winsock *ws;
+    b32_status st;
+    size_t i;
+    int d;
+    if (!p) return B32_ERR_INVAL;
+    {
+        /* sockets are handles of the Windows layer: it must be there */
+        uint32_t h = b32_win32_handle_new(p, &sock_type, NULL);
+        if (!h) return B32_ERR_UNSUPPORTED;
+        b32_win32_handle_close(p, h);
+    }
+    ws = (b32_winsock *)calloc(1, sizeof *ws);
+    if (!ws) return B32_ERR_NOMEM;
+    ws->p = p;
+#ifdef _WIN32
+    {
+        WSADATA wd;
+        if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) { free(ws); return B32_ERR_UNSUPPORTED; }
+        ws->host_wsa = 1;
+    }
+#endif
+    if ((st = b32_process_on_destroy(p, winsock_destroy, ws)) != B32_OK) { winsock_destroy(p, ws); return st; }
+    for (d = 0; d < 2; d++) {
+        ws->apis[d].ws = ws;
+        ws->apis[d].v1 = d == 1;
+        for (i = 0; i < sizeof functions / sizeof functions[0]; i++) {
+            const wsfn *f = &functions[i];
+            if ((st = b32_process_add_import_sig(p, dlls[d], f->name, B32_CC_STDCALL, f->sig, f->fn, &ws->apis[d])) != B32_OK ||
+                (st = b32_process_add_import_ordinal_sig(p, dlls[d], f->ordinal, B32_CC_STDCALL, f->sig, f->fn, &ws->apis[d])) != B32_OK)
+                return st;
+        }
+    }
+    return B32_OK;
 }

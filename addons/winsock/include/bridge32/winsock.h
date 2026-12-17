@@ -14,7 +14,7 @@
  * socket options and error codes are translated to Winsock's values.
  *
  * Nothing here is enabled by default: a guest DLL gets network access
- * only when its host calls b32_winsock_create. A host that would rather
+ * only when its host calls b32_winsock_add. A host that would rather
  * route the guest's networking elsewhere can skip this module, or
  * override any single function after it with b32_process_add_import_sig.
  */
@@ -39,21 +39,15 @@ extern "C" {
 #  define B32_WINSOCK_API
 #endif
 
-typedef struct b32_winsock b32_winsock;
+typedef struct b32_winsock b32_winsock;   /* internal state */
 
 /* Registers the Winsock functions for wsock32 and ws2_32 in a process.
- * Call it after b32_process_add_win32 (if used) and before loading the
- * DLLs that import them; register host overrides after it. Returns NULL
- * when memory runs out or the host's own socket library fails to start.
- *
- * The functions keep their state (sockets, per-thread result buffers) in
- * the returned object, so it must outlive the process: call
- * b32_winsock_destroy after b32_process_destroy. */
-B32_WINSOCK_API b32_winsock *b32_winsock_create(b32_process *p);
-
-/* Closes every socket the guest left open and frees the state. Call it
- * after b32_process_destroy; it does not touch the process. */
-B32_WINSOCK_API void b32_winsock_destroy(b32_winsock *ws);
+ * Needs b32_process_add_win32 first (a guest SOCKET is one of its
+ * handles): B32_ERR_UNSUPPORTED without it. Call it before loading the
+ * DLLs that import Winsock, and register host overrides after it. Its
+ * state (sockets, per-thread result buffers) is freed with the process;
+ * sockets the guest left open are closed then. */
+B32_WINSOCK_API b32_status b32_winsock_add(b32_process *p);
 
 #ifdef __cplusplus
 }
