@@ -1481,7 +1481,7 @@ FN(ws_gethostbyaddr)
 
 typedef struct {
     const char *name;
-    uint16_t ordinal;       /* the same in wsock32.dll and ws2_32.dll */
+    uint16_t ordinal;       /* ws2_32.dll's; wsock32.dll differs for three */
     const char *sig;
     b32_host_fn fn;
 } wsfn;
@@ -1496,9 +1496,9 @@ static const wsfn functions[] = {
     { "getsockopt", 7, "i(uiipp)", ws_getsockopt },
     { "htonl", 8, "u(u)", ws_htonl },
     { "htons", 9, "u(u)", ws_htons },
-    { "inet_addr", 10, "u(p)", ws_inet_addr },
-    { "inet_ntoa", 11, "p(u)", ws_inet_ntoa },
-    { "ioctlsocket", 12, "i(uup)", ws_ioctlsocket },
+    { "ioctlsocket", 10, "i(uup)", ws_ioctlsocket },
+    { "inet_addr", 11, "u(p)", ws_inet_addr },
+    { "inet_ntoa", 12, "p(u)", ws_inet_ntoa },
     { "listen", 13, "i(ui)", ws_listen },
     { "ntohl", 14, "u(u)", ws_htonl },
     { "ntohs", 15, "u(u)", ws_htons },
@@ -1572,8 +1572,12 @@ b32_status b32_winsock_add(b32_process *p)
         ws->apis[d].v1 = d == 1;
         for (i = 0; i < sizeof functions / sizeof functions[0]; i++) {
             const wsfn *f = &functions[i];
+            uint16_t ord = f->ordinal;
+            /* wsock32 keeps Winsock 1.1's order here: inet_addr 10,
+             * inet_ntoa 11, ioctlsocket 12 */
+            if (d == 1 && ord >= 10 && ord <= 12) ord = ord == 10 ? 12 : (uint16_t)(ord - 1);
             if ((st = b32_process_add_import_sig(p, dlls[d], f->name, B32_CC_STDCALL, f->sig, f->fn, &ws->apis[d])) != B32_OK ||
-                (st = b32_process_add_import_ordinal_sig(p, dlls[d], f->ordinal, B32_CC_STDCALL, f->sig, f->fn, &ws->apis[d])) != B32_OK)
+                (st = b32_process_add_import_ordinal_sig(p, dlls[d], ord, B32_CC_STDCALL, f->sig, f->fn, &ws->apis[d])) != B32_OK)
                 return st;
         }
     }

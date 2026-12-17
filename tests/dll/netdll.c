@@ -453,6 +453,14 @@ int net_wsock32(void)
     hs = (htons_fn)(void (*)(void))GetProcAddress(m, (const char *)9);
     T(so && hs && hs(0x0102) == 0x0201);
     T(GetProcAddress(m, "htons") != 0);
+    /* wsock32 numbers three functions differently from ws2_32 */
+    {
+        typedef unsigned long (__stdcall *inet_addr_fn)(const char *);
+        HANDLE m2 = LoadLibraryA("ws2_32.dll");
+        inet_addr_fn ia1 = (inet_addr_fn)(void (*)(void))GetProcAddress(m, (const char *)10);
+        inet_addr_fn ia2 = (inet_addr_fn)(void (*)(void))GetProcAddress(m2, (const char *)11);
+        T(m2 && ia1 && ia2 && ia1("1.2.3.4") == 0x04030201 && ia2("1.2.3.4") == 0x04030201);
+    }
     s = bound(SOCK_DGRAM, &port);
     T(s != INVALID_SOCKET);
     /* IP_TTL is 7 in winsock.h and 4 in winsock2.h: both are the TTL */
