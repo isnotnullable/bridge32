@@ -1,5 +1,5 @@
 # b32_rc_native32 (../rc_native32.c): a 32-bit Windows program that loads
-# the release-candidate suite's DLLs natively. Configure it on its own with
+# the 1.0 test suite's DLLs natively. Configure it on its own with
 # a 32-bit compiler, as CI does:
 #   cmake -S tests/realworld/rc_native32 -B build-rc-native32 -A Win32
 cmake_minimum_required(VERSION 3.16)

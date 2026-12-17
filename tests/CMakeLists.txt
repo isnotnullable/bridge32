@@ -137,7 +137,7 @@ if(BRIDGE32_LUA_DLL)
   set_tests_properties(lua_dll PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
-# The 1.0 release-candidate suite: library DLLs built from tests/realworld/rc
+# The 1.0 test suite: library DLLs built from tests/realworld/rc
 # (BRIDGE32_RC_DIR holds them), each compared with the transcript the same
 # DLL file wrote when loaded natively (BRIDGE32_RC_EXPECT, from
 # b32_rc_native32 --save). BRIDGE32_RC_FONT is the TrueType font for the
