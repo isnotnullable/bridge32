@@ -6,11 +6,26 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #47: Winsock as an optional add-on module (branch `claude/project-thread-mzl7sl`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | `ws2_32` ordinals 10 to 12 are `ioctlsocket`, `inet_addr`, `inet_ntoa` (`wsock32` keeps 10 to 12 as `inet_addr`, `inet_ntoa`, `ioctlsocket`): found by the MSVC-built test DLL, whose `ws2_32.lib` imports by ordinal; the override test covers the ordinal; CHANGES |
+| 79a48ca | 2026-12-17 | isnotnullable (Opus 5.5) | The add-on's Winsock error constants renamed (`G_WSAE*`): `winsock2.h` defines the same names as macros, which broke the MSVC build; CHANGES |
+| 3620c7f | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with this PR's hashes |
+| 3066704 | 2026-12-17 | isnotnullable (Opus 5.5) | `netdll`: no loop MSVC turns into `memset` (the DLL has no CRT) |
+| 24c0882 | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES for PR #47, with PR #46's hashes |
+| 88b36e8 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of the port onto PR #46's API |
+| bd1f8a8 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of main (PR #46) into the branch |
+| 5127473 | 2026-12-17 | isnotnullable (Opus 5.5) | The add-on on the module API: sockets as Windows-layer handles, `b32_process_set_last_error`, `b32_process_on_destroy`; one host call, `b32_winsock_add`; tests `needs_win32` and `CloseHandle` on a socket |
+| 27eae69 | 2026-12-17 | isnotnullable (Opus 5.5) | `addons/winsock`: 31 Winsock calls under `wsock32` and `ws2_32`, by name and ordinal, on the host's sockets, with 32-bit structs, options and errors translated; option `BRIDGE32_WINSOCK`; test DLL `netdll` and `b32_winsocktest`; README, THIRD_PARTY, CI |
+
 ### PR #46: Public API for 1.0: what add-on modules need, room in the structs, clearer names (branch `claude/project-thread-pfp0d0`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | README, ROADMAP and CHANGES for the API changes, with PR #45's hashes |
+| 6e2cbed | 2026-12-17 | isnotnullable (Opus 5.5) | Merge PR #46 into main |
+| 59dff4b | 2026-12-17 | isnotnullable (Opus 5.5) | README, ROADMAP and CHANGES for the API changes, with PR #45's hashes |
 | caf0b4a | 2026-12-17 | isnotnullable (Opus 5.5) | `bridge32/win32.h` with shared handles and events; last-error, guest faults, checked access, exits, error text, log and destroy hooks for host functions; `reserved[]` in the public structs; renames with the old names as aliases; test suite `api.*` |
 
 ### PR #45: Header: document four behaviours found in the API review (branch `claude/project-thread-pfp0d0`)
