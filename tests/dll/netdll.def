@@ -1,0 +1,13 @@
+LIBRARY netdll.dll
+EXPORTS
+    net_startup
+    net_cleanup
+    net_text
+    net_udp
+    net_select
+    net_tcp
+    net_refused
+    net_names
+    net_wsock32
+    net_thread
+    net_htons
