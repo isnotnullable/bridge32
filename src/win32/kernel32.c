@@ -1002,7 +1002,7 @@ static int host_exists(const char *path, int *is_dir)
     return 1;
 }
 
-static uint32_t create_file(b32_win32 *w, const char *name, uint32_t access, uint32_t disp)
+static uint32_t create_file(b32_win32 *w, const char *name, uint32_t access, uint32_t disp, uint32_t flags)
 {
     char host[1300];
     int writing = (access & (W_GENERIC_WRITE | 0x2u | 0x4u | 0x10000000u)) != 0 || disp == 1 || disp == 2 || disp == 5;
@@ -1023,6 +1023,11 @@ static uint32_t create_file(b32_win32 *w, const char *name, uint32_t access, uin
     }
     f = w32_file_open(w, host, mode);
     if (!f) { w32_set_last_error(w, errno == ENOENT ? W32_ERROR_PATH_NOT_FOUND : W32_ERROR_ACCESS_DENIED); return INVALID_HANDLE; }
+    if (flags & 0x04000000u) {      /* FILE_FLAG_DELETE_ON_CLOSE */
+        size_t n = strlen(host) + 1;
+        f->unlink_path = (char *)malloc(n);
+        if (f->unlink_path) memcpy(f->unlink_path, host, n);
+    }
     h = w32_handle_new(w, H_FILE);
     if (!h) { w32_file_release(f); w32_set_last_error(w, W32_ERROR_TOO_MANY_OPEN_FILES); return INVALID_HANDLE; }
     w32_handle_get(w, h, H_FILE)->u.file = f;
@@ -1031,39 +1036,8 @@ static uint32_t create_file(b32_win32 *w, const char *name, uint32_t access, uin
 }
 
 /* CreateFileA(name, access, share, security, disposition, flags, template) */
-FN(k_CreateFileA) { const char *s; USE; r->u = INVALID_HANDLE; s = w32_str(w, a[0].p); if (s) r->u = create_file(w, s, a[1].u, a[4].u); }
-FN(k_CreateFileW) { char buf[600]; USE; r->u = INVALID_HANDLE; if (w32_wstr(w, a[0].p, buf, sizeof buf)) r->u = create_file(w, buf, a[1].u, a[4].u); }
-
-FN(k_ReadFile)
-{
-    w32_file *f;
-    uint8_t *q;
-    size_t n;
-    USE;
-    f = file_of(w, a[0].u);
-    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
-    q = w32_wr(w, a[1].p, a[2].u);
-    if (!q) return;
-    n = w32_file_read(f, q, a[2].u);
-    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
-    r->i = 1;
-}
-
-FN(k_WriteFile)
-{
-    w32_file *f;
-    uint8_t *q;
-    size_t n;
-    USE;
-    f = file_of(w, a[0].u);
-    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
-    q = w32_rd(w, a[1].p, a[2].u);
-    if (!q) return;
-    n = w32_file_write(w, f, q, a[2].u);
-    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
-    r->i = n == a[2].u;
-    if (!r->i) w32_set_last_error(w, W32_ERROR_ACCESS_DENIED);
-}
+FN(k_CreateFileA) { const char *s; USE; r->u = INVALID_HANDLE; s = w32_str(w, a[0].p); if (s) r->u = create_file(w, s, a[1].u, a[4].u, a[5].u); }
+FN(k_CreateFileW) { char buf[600]; USE; r->u = INVALID_HANDLE; if (w32_wstr(w, a[0].p, buf, sizeof buf)) r->u = create_file(w, buf, a[1].u, a[4].u, a[5].u); }
 
 static int seek64(w32_file *f, int64_t off, uint32_t method, int64_t *out)
 {
@@ -1078,6 +1052,56 @@ static int seek64(w32_file *f, int64_t off, uint32_t method, int64_t *out)
 #endif
     return *out >= 0;
 }
+
+/* ReadFile and WriteFile with an OVERLAPPED on a handle opened without
+ * FILE_FLAG_OVERLAPPED: synchronous, at the offset it holds (Offset at 8,
+ * OffsetHigh at 12) */
+static int overlapped_seek(b32_win32 *w, w32_file *f, uint32_t ov)
+{
+    int64_t pos;
+    uint64_t off = (uint64_t)w32_rd32(w, ov + 8) | (uint64_t)w32_rd32(w, ov + 12) << 32;
+    if (f->std) return 1;
+    f->last = 0;
+    if (!seek64(f, (int64_t)off, 0, &pos)) { w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER); return 0; }
+    return 1;
+}
+
+FN(k_ReadFile)
+{
+    w32_file *f;
+    uint8_t *q;
+    size_t n;
+    USE;
+    f = file_of(w, a[0].u);
+    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
+    q = w32_wr(w, a[1].p, a[2].u);
+    if (!q) return;
+    if (a[3].p) w32_wr32(w, a[3].p, 0);
+    if (a[4].p && !overlapped_seek(w, f, a[4].p)) return;
+    n = w32_file_read(f, q, a[2].u);
+    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
+    /* a read at an OVERLAPPED offset past the end fails, as Windows' does */
+    if (a[4].p && !n && a[2].u) { w32_set_last_error(w, W32_ERROR_HANDLE_EOF); return; }
+    r->i = 1;
+}
+
+FN(k_WriteFile)
+{
+    w32_file *f;
+    uint8_t *q;
+    size_t n;
+    USE;
+    f = file_of(w, a[0].u);
+    if (!f) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); return; }
+    q = w32_rd(w, a[1].p, a[2].u);
+    if (!q) return;
+    if (a[4].p && !overlapped_seek(w, f, a[4].p)) return;
+    n = w32_file_write(w, f, q, a[2].u);
+    if (a[3].p) w32_wr32(w, a[3].p, (uint32_t)n);
+    r->i = n == a[2].u;
+    if (!r->i) w32_set_last_error(w, W32_ERROR_ACCESS_DENIED);
+}
+
 
 /* SetFilePointer(h, low, *high, method) */
 FN(k_SetFilePointer)
@@ -1175,6 +1199,14 @@ FN(k_DeleteFileA)
     if (remove(host) != 0) { w32_set_last_error(w, errno == ENOENT ? W32_ERROR_FILE_NOT_FOUND : W32_ERROR_ACCESS_DENIED); return; }
     r->i = 1;
 }
+FN(k_DeleteFileW)
+{
+    char name[600], host[1300];
+    USE;
+    if (!w32_wstr(w, a[0].p, name, sizeof name) || !w32_map_path(w, name, host, sizeof host, 1)) return;
+    if (remove(host) != 0) { w32_set_last_error(w, errno == ENOENT ? W32_ERROR_FILE_NOT_FOUND : W32_ERROR_ACCESS_DENIED); return; }
+    r->i = 1;
+}
 FN(k_MoveFileA)
 {
     char h1[1300], h2[1300];
@@ -1232,6 +1264,34 @@ static uint32_t attributes(b32_win32 *w, const char *guest)
 FN(k_GetFileAttributesA) { const char *s; USE; r->u = 0xFFFFFFFFu; s = w32_str(w, a[0].p); if (s) r->u = attributes(w, s); }
 FN(k_GetFileAttributesW) { char buf[600]; USE; r->u = 0xFFFFFFFFu; if (w32_wstr(w, a[0].p, buf, sizeof buf)) r->u = attributes(w, buf); }
 
+/* GetFileAttributesEx(name, level, data): WIN32_FILE_ATTRIBUTE_DATA, 36
+ * bytes: attributes, three FILETIMEs, size high and low */
+static void attributes_ex(b32_win32 *w, const char *guest, uint32_t data, b32_val *r)
+{
+    char host[1300];
+    struct stat st;
+    uint8_t *q;
+    uint64_t ft;
+    uint32_t v;
+    if (!w32_map_path(w, guest, host, sizeof host, 0)) return;
+    if (stat(host, &st) != 0) { w32_set_last_error(w, W32_ERROR_FILE_NOT_FOUND); return; }
+    q = w32_wr(w, data, 36);
+    if (!q) return;
+    v = W32_ISDIR(st.st_mode) ? 0x10u : 0x20u;
+    memcpy(q, &v, 4);
+    ft = ((uint64_t)st.st_mtime + 11644473600ull) * 10000000ull;   /* seconds since 1970 to 100 ns since 1601 */
+    memcpy(q + 4, &ft, 8);
+    memcpy(q + 12, &ft, 8);
+    memcpy(q + 20, &ft, 8);
+    v = W32_ISDIR(st.st_mode) ? 0 : (uint32_t)((uint64_t)st.st_size >> 32);
+    memcpy(q + 28, &v, 4);
+    v = W32_ISDIR(st.st_mode) ? 0 : (uint32_t)st.st_size;
+    memcpy(q + 32, &v, 4);
+    r->i = 1;
+}
+FN(k_GetFileAttributesExA) { const char *s; USE; s = w32_str(w, a[0].p); if (s) attributes_ex(w, s, a[2].p, r); }
+FN(k_GetFileAttributesExW) { char buf[600]; USE; if (w32_wstr(w, a[0].p, buf, sizeof buf)) attributes_ex(w, buf, a[2].p, r); }
+
 FN(k_GetCurrentDirectoryA)
 {
     uint32_t len;
@@ -1255,6 +1315,17 @@ FN(k_SetCurrentDirectoryA)
     r->i = w32_map_path(w, s, host, sizeof host, 0) && !strcmp(host, w->root);
     if (!r->i) w32_set_last_error(w, W32_ERROR_ACCESS_DENIED);
 }
+static void full_path(b32_win32 *w, const char *s, char *full, size_t size)
+{
+    char *c;
+    int n;
+    /* a path too long for full is cut short; callers check the length they get */
+    if ((isalpha((unsigned char)s[0]) && s[1] == ':') || s[0] == '\\') n = snprintf(full, size, "%s", s);
+    else n = snprintf(full, size, "%s\\%s", w->guest_dir, s[0] == '.' && (s[1] == '\\' || s[1] == '/') ? s + 2 : s);
+    if (n < 0) full[0] = 0;
+    for (c = full; *c; c++) if (*c == '/') *c = '\\';
+}
+/* GetFullPathName(name, size, buffer, &file part) */
 FN(k_GetFullPathNameA)
 {
     const char *s;
@@ -1264,9 +1335,7 @@ FN(k_GetFullPathNameA)
     USE;
     s = w32_str(w, a[0].p);
     if (!s) return;
-    if ((isalpha((unsigned char)s[0]) && s[1] == ':') || s[0] == '\\') snprintf(full, sizeof full, "%s", s);
-    else snprintf(full, sizeof full, "%s\\%s", w->guest_dir, s[0] == '.' && (s[1] == '\\' || s[1] == '/') ? s + 2 : s);
-    for (q = (uint8_t *)full; *q; q++) if (*q == '/') *q = '\\';
+    full_path(w, s, full, sizeof full);
     len = (uint32_t)strlen(full);
     if (a[1].u < len + 1) { r->u = len + 1; return; }
     q = w32_wr(w, a[2].p, len + 1);
@@ -1275,6 +1344,22 @@ FN(k_GetFullPathNameA)
     if (a[3].p) {
         char *b = strrchr(full, '\\');
         w32_wr32(w, a[3].p, a[2].p + (uint32_t)(b ? b + 1 - full : 0));
+    }
+    r->u = len;
+}
+FN(k_GetFullPathNameW)
+{
+    char name[600], full[800];
+    uint32_t len;
+    USE;
+    if (!w32_wstr(w, a[0].p, name, sizeof name)) return;
+    full_path(w, name, full, sizeof full);
+    len = (uint32_t)strlen(full);
+    if (a[1].u < len + 1) { r->u = len + 1; return; }
+    if (!w32_put_wstr(w, a[2].p, len + 1, full)) return;
+    if (a[3].p) {
+        char *b = strrchr(full, '\\');
+        w32_wr32(w, a[3].p, a[2].p + 2u * (uint32_t)(b ? b + 1 - full : 0));
     }
     r->u = len;
 }
@@ -1291,7 +1376,56 @@ static void copy_out(b32_win32 *w, const char *s, uint32_t buf, uint32_t n, b32_
 FN(k_GetTempPathA) { char t[300]; USE; snprintf(t, sizeof t, "%s\\", w->guest_dir); copy_out(w, t, a[1].p, a[0].u, r); }
 FN(k_GetWindowsDirectoryA) { USE; copy_out(w, "C:\\WINDOWS", a[0].p, a[1].u, r); }
 FN(k_GetSystemDirectoryA) { USE; copy_out(w, "C:\\WINDOWS\\system32", a[0].p, a[1].u, r); }
+FN(k_GetTempPathW)
+{
+    char t[300];
+    uint32_t len;
+    USE;
+    snprintf(t, sizeof t, "%s\\", w->guest_dir);
+    len = (uint32_t)strlen(t);
+    if (a[0].u < len + 1) { r->u = len + 1; return; }
+    if (w32_put_wstr(w, a[1].p, len + 1, t)) r->u = len;
+}
 FN(k_GetDriveTypeA) { USE; r->u = 3; }   /* DRIVE_FIXED */
+/* One process owns the guest's files, so a byte-range lock always gets
+ * the range: LockFile(Ex) and UnlockFile(Ex) succeed. */
+FN(k_LockFile) { USE; r->i = file_of(w, a[0].u) != NULL; if (!r->i) w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); }
+FN(k_AreFileApisANSI) { USE; r->i = 1; }
+
+/* FormatMessage(flags, source, id, language, buffer, size, args): only
+ * system messages, as "Error N" text (there is no message table). With
+ * FORMAT_MESSAGE_ALLOCATE_BUFFER the buffer comes from LocalAlloc and its
+ * address goes where `buffer` points. */
+static void format_message(b32_win32 *w, const b32_val *a, b32_val *r, int wide)
+{
+    char text[64];
+    uint32_t len, size, buf = a[4].p;
+    if (!(a[0].u & 0x1000u)) {     /* not FORMAT_MESSAGE_FROM_SYSTEM */
+        w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER);
+        return;
+    }
+    snprintf(text, sizeof text, "Error %u.\r\n", (unsigned)a[2].u);
+    len = (uint32_t)strlen(text);
+    size = (len + 1) * (wide ? 2u : 1u);
+    if (a[0].u & 0x100u) {         /* FORMAT_MESSAGE_ALLOCATE_BUFFER */
+        uint32_t m = b32_heap_alloc(w->p, size, 0, 1);
+        if (!m) { w32_set_last_error(w, W32_ERROR_NOT_ENOUGH_MEMORY); return; }
+        w32_wr32(w, buf, m);
+        buf = m;
+    } else if (a[5].u < len + 1) {
+        w32_set_last_error(w, W32_ERROR_INSUFFICIENT_BUFFER);
+        return;
+    }
+    if (wide) { if (!w32_put_wstr(w, buf, len + 1, text)) return; }
+    else {
+        uint8_t *q = w32_wr(w, buf, len + 1);
+        if (!q) return;
+        memcpy(q, text, len + 1);
+    }
+    r->u = len;
+}
+FN(k_FormatMessageA) { USE; format_message(w, a, r, 0); }
+FN(k_FormatMessageW) { USE; format_message(w, a, r, 1); }
 
 /* ---- directory listings ------------------------------------------------------------------------------- */
 
@@ -1920,6 +2054,19 @@ static const w32_export kernel32[] = {
     { "GetTempPathA", "u(up)", S, k_GetTempPathA },
     { "GetWindowsDirectoryA", "u(pu)", S, k_GetWindowsDirectoryA },
     { "GetSystemDirectoryA", "u(pu)", S, k_GetSystemDirectoryA },
+    { "GetFileAttributesExA", "i(pup)", S, k_GetFileAttributesExA },
+    { "GetFileAttributesExW", "i(pup)", S, k_GetFileAttributesExW },
+    { "GetFullPathNameW", "u(pupp)", S, k_GetFullPathNameW },
+    { "GetTempPathW", "u(up)", S, k_GetTempPathW },
+    { "GetDriveTypeW", "u(p)", S, k_GetDriveTypeA },
+    { "DeleteFileW", "i(p)", S, k_DeleteFileW },
+    { "LockFile", "i(uuuuu)", S, k_LockFile },
+    { "UnlockFile", "i(uuuuu)", S, k_LockFile },
+    { "LockFileEx", "i(uuuuup)", S, k_LockFile },
+    { "UnlockFileEx", "i(uuuup)", S, k_LockFile },
+    { "AreFileApisANSI", "i()", S, k_AreFileApisANSI },
+    { "FormatMessageA", "u(upuupup)", S, k_FormatMessageA },
+    { "FormatMessageW", "u(upuupup)", S, k_FormatMessageW },
     { "GetDriveTypeA", "u(p)", S, k_GetDriveTypeA },
     { "FindFirstFileA", "u(pp)", S, k_FindFirstFileA },
     { "FindFirstFileW", "u(pp)", S, k_FindFirstFileW },

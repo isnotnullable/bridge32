@@ -48,6 +48,9 @@ void b32_x87_fldcw(unsigned cw);
 unsigned b32_x87_fnstsw(void);
 void b32_x87_fnclex(void);
 void b32_x87_op(unsigned op, const void *a, const void *b, void *r, uint16_t *sw);
+/* b32_x87_trans: one x87 transcendental on the host (op as in ops_fpu.c's
+ * host_trans), a = st0 and b = st1 in, results in r0 and r1 */
+void b32_x87_trans(unsigned op, const void *a, const void *b, void *r0, void *r1, uint16_t *sw);
 #endif
 
 #if defined(_MSC_VER)

@@ -6,11 +6,28 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #44: 1.0 beta: the 1.0 test suite (nine libraries against native) and a Quake 2 game DLL smoke test (branch `claude/project-thread-c8zxhx`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of main (PRs #45 to #47) into the branch: the module API, renames and the Winsock add-on; the suite's tools on the new names; README and ROADMAP on what is still before the release candidate; CHANGES, with PR #47's hashes |
+| 19b32df | 2026-12-17 | isnotnullable (Opus 5.5) | Docs for 1.0 beta: README (banner, timeline, feature rows, the suite's timings, what is left), ROADMAP, TESTING (the 1.0 test suite and `b32_q2smoke`), THIRD_PARTY (the suite's libraries); the suite's comments and CI job names say "1.0 test suite"; CHANGES, with PR #43's hashes |
+| c358d36 | 2026-12-17 | isnotnullable (Opus 5.5) | The OpenSSL driver sets CCM up properly (its tag was whatever the buffer held), and decrypts other ciphers at their encrypted length |
+| cd59dc0 | 2026-12-16 | isnotnullable (Opus 5.5) | Windows layer: `ReadFile` and `WriteFile` at an `OVERLAPPED`'s offset, `ERROR_HANDLE_EOF` past the end, a seek between a read and a write (SQLite's file database); the libpng driver zeroes its decode buffer; CI keeps the suite's DLLs before testing them |
+| 1c2b454 | 2026-12-16 | isnotnullable (Opus 5.5) | Box2D's `_InterlockedExchangeAdd64` and `__popcnt64` for 32-bit MSVC, without `popcnt` |
+| a1c1dc2 | 2026-12-16 | isnotnullable (Opus 5.5) | Windows layer: `full_path` checks `snprintf`'s result (GCC 16 `-Werror`) |
+| 584cf0d | 2026-12-16 | isnotnullable (Opus 5.5) | Tests: `b32_q2smoke`, a Quake 2 game DLL smoke test with a minimal server; `BRIDGE32_Q2_DLLS` |
+| bb6e53a | 2026-12-16 | isnotnullable (Opus 5.5) | The suite's fetch script unpacks SQLite with CMake, not `unzip` |
+| a99b5a0 | 2026-12-16 | isnotnullable (Opus 5.5) | Tests: the 1.0 test suite (`tests/realworld/rc`, `b32_rctest`, `b32_rc_native32`) and its CI jobs on Windows and Linux |
+| 819ef37 | 2026-12-16 | isnotnullable (Opus 5.5) | Interpreter: x87 transcendentals on the host's x87, as translated code runs them (ODE's `fsincos` differed in the last bit) |
+| 83f920e | 2026-12-16 | isnotnullable (Opus 5.5) | Windows layer: SRW locks, condition variables, wide-character file calls, file locks, `FormatMessage`, random bytes (`CryptGenRandom`, `BCryptGenRandom`, `RtlGenRandom`), `_aligned_malloc` |
+
 ### PR #47: Winsock as an optional add-on module (branch `claude/project-thread-mzl7sl`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | `ws2_32` ordinals 10 to 12 are `ioctlsocket`, `inet_addr`, `inet_ntoa` (`wsock32` keeps 10 to 12 as `inet_addr`, `inet_ntoa`, `ioctlsocket`): found by the MSVC-built test DLL, whose `ws2_32.lib` imports by ordinal; the override test covers the ordinal; CHANGES |
+| a00664b | 2026-12-17 | isnotnullable (Opus 5.5) | Merge PR #47 into main |
+| 43f5de3 | 2026-12-17 | isnotnullable (Opus 5.5) | `ws2_32` ordinals 10 to 12 are `ioctlsocket`, `inet_addr`, `inet_ntoa` (`wsock32` keeps 10 to 12 as `inet_addr`, `inet_ntoa`, `ioctlsocket`): found by the MSVC-built test DLL, whose `ws2_32.lib` imports by ordinal; the override test covers the ordinal; CHANGES |
 | 79a48ca | 2026-12-17 | isnotnullable (Opus 5.5) | The add-on's Winsock error constants renamed (`G_WSAE*`): `winsock2.h` defines the same names as macros, which broke the MSVC build; CHANGES |
 | 3620c7f | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with this PR's hashes |
 | 3066704 | 2026-12-17 | isnotnullable (Opus 5.5) | `netdll`: no loop MSVC turns into `memset` (the DLL has no CRT) |
@@ -39,7 +56,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-16 | isnotnullable (Fable 5.2) | PERFORMANCE: the Zen+ desktop's figures for `3363f40`, with Lua's parts; README; CHANGES, with PR #42's hashes |
+| d286f02 | 2026-12-16 | isnotnullable (Fable 5.2) | Merge PR #43 into main |
+| 02528f1 | 2026-12-16 | isnotnullable (Fable 5.2) | PERFORMANCE: the Zen+ desktop's figures for `3363f40`, with Lua's parts; README; CHANGES, with PR #42's hashes |
 
 ### PR #42: JIT: the x87 state stays put across an embedder's functions; `fip` across blocks; runs of pushes and pops (branch `claude/project-thread-h9xkl4`)
 

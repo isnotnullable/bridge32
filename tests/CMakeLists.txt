@@ -151,6 +151,50 @@ if(BRIDGE32_LUA_DLL)
   set_tests_properties(lua_dll PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
+# The 1.0 test suite: library DLLs built from tests/realworld/rc
+# (BRIDGE32_RC_DIR holds them), each compared with the transcript the same
+# DLL file wrote when loaded natively (BRIDGE32_RC_EXPECT, from
+# b32_rc_native32 --save). BRIDGE32_RC_FONT is the TrueType font for the
+# FreeType DLL.
+set(BRIDGE32_RC_DIR "" CACHE PATH "Directory with the DLLs built from tests/realworld/rc")
+set(BRIDGE32_RC_EXPECT "" CACHE PATH "Directory with the native transcripts (b32_rc_native32 --save)")
+set(BRIDGE32_RC_FONT "" CACHE FILEPATH "A TrueType font for rc_freetype.dll (DejaVu Sans in CI)")
+add_executable(b32_q2smoke realworld/q2smoke.c)
+target_link_libraries(b32_q2smoke PRIVATE bridge32)
+target_compile_options(b32_q2smoke PRIVATE ${B32_WARN})
+if(NOT MSVC)
+  target_link_libraries(b32_q2smoke PRIVATE m)
+endif()
+# Quake 2 game DLLs (gamex86.dll) to smoke-test, if any: a list of paths
+set(BRIDGE32_Q2_DLLS "" CACHE STRING "Quake 2 game DLLs (gamex86.dll) for b32_q2smoke, separated by ;")
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/q2smoke-root)
+set(b32_q2n 0)
+foreach(dll IN LISTS BRIDGE32_Q2_DLLS)
+  math(EXPR b32_q2n "${b32_q2n} + 1")
+  add_test(NAME q2smoke_${b32_q2n} COMMAND b32_q2smoke --root ${CMAKE_CURRENT_BINARY_DIR}/q2smoke-root ${dll})
+  set_tests_properties(q2smoke_${b32_q2n} PROPERTIES TIMEOUT 600)
+endforeach()
+
+add_executable(b32_rctest realworld/rctest.c)
+target_link_libraries(b32_rctest PRIVATE bridge32)
+target_compile_options(b32_rctest PRIVATE ${B32_WARN})
+if(BRIDGE32_RC_DIR)
+  set(b32_rc_args)
+  if(BRIDGE32_RC_EXPECT)
+    list(APPEND b32_rc_args --expect ${BRIDGE32_RC_EXPECT})
+  endif()
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rctest-root)
+  list(APPEND b32_rc_args --root ${CMAKE_CURRENT_BINARY_DIR}/rctest-root)
+  foreach(lib sqlite jpeg png vorbis lame ode box2d freetype crypto)
+    set(dll ${BRIDGE32_RC_DIR}/rc_${lib}.dll)
+    if(lib STREQUAL "freetype" AND BRIDGE32_RC_FONT)
+      set(dll ${dll}@${BRIDGE32_RC_FONT})
+    endif()
+    add_test(NAME rc_${lib} COMMAND b32_rctest ${b32_rc_args} ${dll})
+    set_tests_properties(rc_${lib} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+  endforeach()
+endif()
+
 # Benchmarks: emulated against native (tests/bench). BRIDGE32_BENCH_DLL is
 # the guest build of the kernels from tests/bench/dll; the zlib and Lua
 # DLLs above are timed too when given, against their native builds.
