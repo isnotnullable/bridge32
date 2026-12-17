@@ -1068,12 +1068,57 @@ int b32_simd_select(b32_insn *in, unsigned op, unsigned pfx)
 /* What the JIT needs to know to run an xmm instruction itself, with the
  * guest's xmm registers and MXCSR on the host (see simd.h); 0 for records
  * it leaves to their handlers. */
+/* The MMX forms (on mm registers only). Their #MF check needs nothing:
+ * the host's x87 holds the guest's only while no x87 exception is pending
+ * or unmasked. */
+static unsigned mmx_jit_class(const b32_insn *in)
+{
+    const unsigned mm = B32_SIMDJ_OK | B32_SIMDJ_MM;
+    b32_handler h = in->fn;
+    if (h == h_pint) return mm | 8u << 8;
+    if (h == h_pshift_imm) return mm;
+    if (h == h_shuf) return in->op ? 0 : mm | 8u << 8;                    /* pshufw */
+    if (h == h_movmsk) return mm | B32_SIMDJ_GREG;                         /* pmovmskb */
+    if (h == h_pextrw) return in->op ? mm | B32_SIMDJ_GRM | 2u << 8 : mm | B32_SIMDJ_GREG;
+    if (h == h_emms) return mm;
+    if (h == h_mov) {
+        switch (in->op) {
+        case M_MOVD_LOAD: return mm | B32_SIMDJ_GRM | 4u << 8;
+        case M_MOVD_STORE: return mm | B32_SIMDJ_GRM | B32_SIMDJ_WR | 4u << 8;
+        case M_MOVQ_MM: return mm | 8u << 8;
+        case M_MOVQ_MM_ST: return mm | B32_SIMDJ_WR | 8u << 8;             /* movq, movntq */
+        default: return 0;
+        }
+    }
+    return 0;                                      /* maskmovq: the handler's */
+}
+
+static unsigned xmm_jit_class(const b32_insn *in);
+
 unsigned b32_simd_jit_class(const b32_insn *in)
+{
+    unsigned k;
+    if (!in->two_byte || !b32_simd_opcode(in->opcode)) return 0;
+    if (!(in->imm2 & V_X)) return mmx_jit_class(in);
+    k = xmm_jit_class(in);
+    return k ? k | B32_SIMDJ_X : 0;
+}
+
+/* The xmm forms, and those with an xmm and an mm operand */
+static unsigned xmm_jit_class(const b32_insn *in)
 {
     unsigned f = in->imm2, al = (f & V_AL) ? B32_SIMDJ_AL : 0;
     b32_handler h = in->fn;
-    if (!in->two_byte || !b32_simd_opcode(in->opcode)) return 0;
-    if (!(f & V_X) || (f & (V_SRCMM | V_DSTMM))) return 0;
+    if (h == h_cvt) {
+        switch (in->op) {
+        case C_PI2PS: case C_PI2PD: case C_PS2PI:
+            return B32_SIMDJ_OK | B32_SIMDJ_FP | B32_SIMDJ_MM | 8u << 8;
+        case C_PD2PI: return B32_SIMDJ_OK | B32_SIMDJ_FP | B32_SIMDJ_MM | al | 16u << 8;
+        default: break;
+        }
+    }
+    if (h == h_mov && (in->op == M_MOVQ2DQ || in->op == M_MOVDQ2Q)) return B32_SIMDJ_OK | B32_SIMDJ_MM;
+    if (f & (V_SRCMM | V_DSTMM)) return 0;
     if (h == h_pint) return B32_SIMDJ_OK | al | 16u << 8;
     if (h == h_pshift_imm) return B32_SIMDJ_OK;
     if (h == h_shuf) return in->op ? B32_SIMDJ_OK | al | 16u << 8 : 0;

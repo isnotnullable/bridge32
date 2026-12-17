@@ -16,7 +16,8 @@
  * setcc, cmovcc, pushf), memory reads, writes and read-modify-writes of
  * every size, x87 code (which checks the x87 state the JIT keeps on the
  * host and the fip/fop stores it defers), SSE and SSE2 code on xmm
- * registers (which the JIT also keeps on the host) and sometimes an access that
+ * registers (which the JIT also keeps on the host), MMX code (whose mm
+ * registers are the x87 registers) and sometimes an access that
  * takes the JIT's slow path: a load from an unmapped page, a store to a
  * read-only page, an access that runs over the end of a page into an
  * unmapped one (all three fault), or a store into the page the program
@@ -181,12 +182,98 @@ static void gen_sse(insn *i, int allow_fault)
     }
 }
 
+/* An MMX instruction. The mm registers are the x87 registers, so these mix
+ * with the x87 code of the other cases: an MMX instruction sets TOP to 0
+ * and every tag to valid, emms empties them, and an x87 push after MMX code
+ * without emms overflows the stack. Memory operands are [ebx+d8], or one
+ * that takes the slow path. */
+static void gen_mmx(insn *i, int allow_fault)
+{
+    /* opcodes of mm, mm/m64 forms */
+    static const uint8_t ops[] = {
+        0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF,
+        0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF,
+        0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE,
+        0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x74, 0x75, 0x76,
+        0x6F
+    };
+    unsigned x = pick(8), y = pick(8), g = (unsigned)freg();
+    int hard = allow_fault && pick(8) == 0;
+    i->n = 0;
+    switch (pick(24)) {
+    case 0: case 1:                                   /* emms */
+        put(i, 0x0F); put(i, 0x77);
+        return;
+    case 2: {                                         /* shifts by imm8 */
+        static const uint8_t sh[8][2] = { { 0x71, 2 }, { 0x71, 4 }, { 0x71, 6 }, { 0x72, 2 }, { 0x72, 4 },
+                                          { 0x72, 6 }, { 0x73, 2 }, { 0x73, 6 } };
+        unsigned k = pick(8);
+        put(i, 0x0F); put(i, sh[k][0]); put(i, 0xC0u | (unsigned)sh[k][1] << 3 | x); put(i, pick(70));
+        return;
+    }
+    case 3:                                           /* movd mm, r / m32 */
+        put(i, 0x0F); put(i, 0x6E);
+        if (pick(3)) put(i, 0xC0u | x << 3 | g); else memop(i, x, hard);
+        return;
+    case 4:                                           /* movd r / m32, mm */
+        put(i, 0x0F); put(i, 0x7E);
+        if (pick(3)) put(i, 0xC0u | x << 3 | g); else memop(i, x, hard);
+        return;
+    case 5:                                           /* movq m64, mm; movntq */
+        put(i, 0x0F); put(i, pick(4) ? 0x7F : 0xE7);
+        memop(i, x, hard);
+        return;
+    case 6:                                           /* movq mm, mm (the store form) */
+        put(i, 0x0F); put(i, 0x7F); put(i, 0xC0u | x << 3 | y);
+        return;
+    case 7:                                           /* pshufw */
+        put(i, 0x0F); put(i, 0x70);
+        if (pick(3)) put(i, 0xC0u | x << 3 | y); else memop(i, x, hard);
+        put(i, rnd());
+        return;
+    case 8:                                           /* pinsrw mm, r32 / m16 */
+        put(i, 0x0F); put(i, 0xC4);
+        if (pick(3)) put(i, 0xC0u | x << 3 | g); else memop(i, x, hard);
+        put(i, rnd());
+        return;
+    case 9:                                           /* pextrw r32, mm; pmovmskb */
+        put(i, 0x0F);
+        if (pick(2)) { put(i, 0xC5); put(i, 0xC0u | g << 3 | x); put(i, rnd()); }
+        else { put(i, 0xD7); put(i, 0xC0u | g << 3 | x); }
+        return;
+    case 10:                                          /* movq2dq xmm, mm / movdq2q mm, xmm */
+        put(i, pick(2) ? 0xF3 : 0xF2); put(i, 0x0F); put(i, 0xD6); put(i, 0xC0u | x << 3 | y);
+        return;
+    case 11: {                                        /* conversions between mm and xmm */
+        unsigned k = pick(6), pd = k & 1;
+        if (pd) put(i, 0x66);
+        put(i, 0x0F); put(i, k < 2 ? 0x2A : k < 4 ? 0x2D : 0x2C);
+        if (pick(3)) put(i, 0xC0u | x << 3 | y);
+        else {
+            unsigned d8 = pick(100);
+            if (pd && k >= 2 && !(allow_fault && pick(10) == 0)) d8 &= ~15u;   /* cvtpd2pi m128: aligned */
+            put(i, 0x43u | x << 3); put(i, d8);
+        }
+        return;
+    }
+    case 12:                                          /* maskmovq (the handler's), to [edi] in the data page */
+        put(i, 0xBF); put32(i, DATA + 8 * pick(DATA_SIZE / 8));
+        put(i, 0x0F); put(i, 0xF7); put(i, 0xC0u | x << 3 | y);
+        return;
+    default:                                          /* arithmetic, logic, compares, packs, moves */
+        put(i, 0x0F); put(i, ops[pick(sizeof ops)]);
+        if (pick(3)) put(i, 0xC0u | x << 3 | y); else memop(i, x, hard);
+        return;
+    }
+}
+
 /* One instruction. allow_fault: it may be the faulting load. */
 static void gen(insn *i, int allow_fault)
 {
     int d = freg(), s = freg();
     i->n = 0;
-    switch (pick(50)) {
+    switch (pick(56)) {
+    case 50: case 51: case 52: case 53: case 54: case 55: gen_mmx(i, allow_fault); return;
     case 48: case 49: {
         /* A register near 0 or near 4 GiB, then an operand at that register
          * plus a small displacement. Below 0 the sum wraps into the last
@@ -647,6 +734,12 @@ int main(int argc, char **argv)
                 if (pick(2)) memcpy(init_fx + 160 + 16 * k + 8 * pick(2), &dv[pick(8)], 8);
             }
             memcpy(init_fx + 24, &mx, 4);
+            /* the x87 registers, which are the mm registers: fninit leaves them */
+            for (k = 0; k < 8; k++) {
+                int b;
+                if (pick(4) == 0) continue;
+                for (b = 0; b < 10; b++) init_fx[32 + 16 * k + b] = (uint8_t)rnd();
+            }
         }
 
         run(cpu, mem, 0, &s1);
