@@ -277,6 +277,10 @@ int net_udp(void)
     T(closesocket(a) == SOCKET_ERROR && WSAGetLastError() == WSAENOTSOCK);
     T(sendto(a, "x", 1, 0, &to, sizeof to) == SOCKET_ERROR && WSAGetLastError() == WSAENOTSOCK);
     T(socket(99, SOCK_DGRAM, 0) == INVALID_SOCKET && WSAGetLastError() == WSAEAFNOSUPPORT);
+    /* a SOCKET is a kernel handle: CloseHandle closes it too */
+    a = bound(SOCK_DGRAM, &pa);
+    T(a != INVALID_SOCKET && CloseHandle((HANDLE)a));
+    T(closesocket(a) == SOCKET_ERROR && WSAGetLastError() == WSAENOTSOCK);
     return 0;
 }
 

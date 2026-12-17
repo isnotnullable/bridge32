@@ -28,7 +28,7 @@ static void logger(void *user, b32_log_level level, const char *msg)
     if (level >= B32_LOG_WARN) printf("    [%d] %s\n", (int)level, msg);
 }
 
-typedef struct { b32_process *p; b32_module *m; b32_winsock *ws; } ctx;
+typedef struct { b32_process *p; b32_module *m; } ctx;
 
 static void my_htons(b32_process *p, void *user, const b32_val *a, b32_val *r);
 
@@ -47,9 +47,8 @@ static int setup_with(ctx *x, int override)
     x->p = b32_process_create(&pc);
     if (!x->p) return 0;
     if (b32_process_add_win32(x->p, NULL) != B32_OK) return 0;
-    x->ws = b32_winsock_create(x->p);
-    if (!x->ws) { printf("    b32_winsock_create failed\n"); return 0; }
-    if (override && b32_process_add_import_sig(x->p, "ws2_32", "htons", B32_STDCALL, "u(u)", my_htons, NULL) != B32_OK)
+    if (b32_winsock_add(x->p) != B32_OK) { printf("    b32_winsock_add failed\n"); return 0; }
+    if (override && b32_process_add_import_sig(x->p, "ws2_32", "htons", B32_CC_STDCALL, "u(u)", my_htons, NULL) != B32_OK)
         return 0;
     snprintf(path, sizeof path, "%s/netdll.dll", dll_dir);
     f = fopen(path, "rb");
@@ -62,7 +61,7 @@ static int setup_with(ctx *x, int override)
     fclose(f);
     st = b32_process_load(x->p, "netdll.dll", data, (size_t)n, 0, &x->m);
     free(data);
-    if (st != B32_OK) printf("    load: %s\n", b32_process_last_error(x->p));
+    if (st != B32_OK) printf("    load: %s\n", b32_process_error_text(x->p));
     return st == B32_OK;
 }
 
@@ -71,7 +70,6 @@ static int setup(ctx *x) { return setup_with(x, 0); }
 static void teardown(ctx *x)
 {
     b32_process_destroy(x->p);
-    b32_winsock_destroy(x->ws);
 }
 
 /* Runs one export; 0 when all its checks passed. */
@@ -80,8 +78,8 @@ static int run(ctx *x, const char *name)
     uint32_t r = 0, fn = b32_module_export(x->m, name);
     b32_exit e;
     if (!fn) { printf("    no export %s\n", name); return -1; }
-    e = b32_process_call(x->p, fn, B32_CDECL, NULL, 0, &r, NULL);
-    if (e != B32_EXIT_NONE) { printf("    %s: exit %d: %s\n", name, (int)e, b32_process_last_error(x->p)); return -1; }
+    e = b32_process_call(x->p, fn, B32_CC_CDECL, NULL, 0, &r, NULL);
+    if (e != B32_EXIT_NONE) { printf("    %s: exit %d: %s\n", name, (int)e, b32_process_error_text(x->p)); return -1; }
     if (r && strcmp(name, "net_htons") != 0) printf("    %s: check at netdll.c:%u failed\n", name, (unsigned)r);
     return (int)r;
 }
@@ -113,6 +111,16 @@ static void my_htons(b32_process *p, void *user, const b32_val *a, b32_val *r)
     r->u = 0x4242;
 }
 
+/* A socket is a Windows-layer handle: the add-on needs that layer. */
+static void t_needs_win32(void)
+{
+    b32_process *p = b32_process_create(NULL);
+    CHECK(p != NULL);
+    if (!p) return;
+    CHECK_EQ(b32_winsock_add(p), B32_ERR_UNSUPPORTED);
+    b32_process_destroy(p);
+}
+
 static void t_override(void)
 {
     ctx x;
@@ -129,7 +137,7 @@ int main(int argc, char **argv)
     static const struct { const char *name; void (*fn)(void); } tests[] = {
         { "text", t_startup }, { "udp", t_udp }, { "select", t_select }, { "tcp", t_tcp },
         { "refused", t_refused }, { "names", t_names }, { "wsock32", t_wsock32 }, { "thread", t_thread },
-        { "override", t_override },
+        { "override", t_override }, { "needs_win32", t_needs_win32 },
     };
     int failed = 0;
     unsigned i;
