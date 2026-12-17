@@ -27,37 +27,37 @@
 enum { SLOT_EMPTY = 0, SLOT_GONE = 1 };   /* real addresses are 16-aligned */
 
 typedef struct hent {
-    uint32_t addr;
-    uint32_t size;     /* bytes requested */
-    uint16_t cls;      /* size class, or CLASS_DIRECT */
-    uint16_t heap;     /* owning heap id (0 is the process heap) */
+    u32 addr;
+    u32 size;          /* bytes requested */
+    u16 cls;           /* size class, or CLASS_DIRECT */
+    u16 heap;          /* owning heap id (0 is the process heap) */
 } hent;
 
-typedef struct { uint32_t *a; uint32_t n, cap; } stack32;
+typedef struct { u32 *a; u32 n, cap; } stack32;
 
 struct b32_heap {
     hent    *tab;
-    uint32_t cap, used, gone;
+    u32 cap, used, gone;
     stack32  freel[NUM_CLASSES];
-    uint32_t arena_cur, arena_end;
-    uint64_t in_use;
+    u32 arena_cur, arena_end;
+    u64 in_use;
 };
 
 /* ---- size classes ---------------------------------------------------------- */
 
-static unsigned class_of(uint32_t size)
+static u32 class_of(u32 size)
 {
-    unsigned j = 0;
-    uint32_t base = SMALL_MAX;
+    u32 j = 0;
+    u32 base = SMALL_MAX;
     if (size <= SMALL_MAX) return size ? (size - 1) / SMALL_STEP : 0;
     /* four classes per power of two above 512: 640, 768, 896, 1024, 1280, ... */
     while (size > base * 2) { base *= 2; j++; }
-    return SMALL_MAX / SMALL_STEP + j * 4 + (unsigned)((size - base - 1) / (base / 4));
+    return SMALL_MAX / SMALL_STEP + j * 4 + (u32)((size - base - 1) / (base / 4));
 }
 
-static uint32_t class_size(unsigned k)
+static u32 class_size(u32 k)
 {
-    unsigned j;
+    u32 j;
     if (k < SMALL_MAX / SMALL_STEP) return (k + 1) * SMALL_STEP;
     k -= SMALL_MAX / SMALL_STEP;
     j = k / 4;
@@ -66,15 +66,15 @@ static uint32_t class_size(unsigned k)
 
 /* ---- the address table (open addressing, linear probing) ------------------- */
 
-static uint32_t hash32(uint32_t a)
+static u32 hash32(u32 a)
 {
     a = (a >> 4) * 0x9E3779B1u;
     return a ^ (a >> 15);
 }
 
-static hent *lookup(struct b32_heap *h, uint32_t addr)
+static hent *lookup(struct b32_heap *h, u32 addr)
 {
-    uint32_t i;
+    u32 i;
     if (!h->cap || (addr & 15) || !addr) return NULL;
     for (i = hash32(addr) & (h->cap - 1);; i = (i + 1) & (h->cap - 1)) {
         if (h->tab[i].addr == addr) return &h->tab[i];
@@ -84,13 +84,13 @@ static hent *lookup(struct b32_heap *h, uint32_t addr)
 
 static int grow_table(struct b32_heap *h)
 {
-    uint32_t ncap = h->cap ? h->cap * 2 : 1024, i;
+    u32 ncap = h->cap ? h->cap * 2 : 1024, i;
     hent *n, *old = h->tab;
     if (h->cap && (h->used - h->gone) * 4 < h->cap) ncap = h->cap;   /* just drop tombstones */
     n = (hent *)calloc(ncap, sizeof *n);
     if (!n) return 0;
     for (i = 0; i < h->cap; i++) {
-        uint32_t a = old[i].addr, j;
+        u32 a = old[i].addr, j;
         if (a == SLOT_EMPTY || a == SLOT_GONE) continue;
         for (j = hash32(a) & (ncap - 1); n[j].addr; j = (j + 1) & (ncap - 1)) {}
         n[j] = old[i];
@@ -105,7 +105,7 @@ static int grow_table(struct b32_heap *h)
 
 static int insert(struct b32_heap *h, const hent *e)
 {
-    uint32_t i;
+    u32 i;
     if ((h->used + 1) * 4 > h->cap * 3 && !grow_table(h)) return 0;
     for (i = hash32(e->addr) & (h->cap - 1); h->tab[i].addr > SLOT_GONE; i = (i + 1) & (h->cap - 1)) {}
     if (h->tab[i].addr == SLOT_GONE) h->gone--;
@@ -114,11 +114,11 @@ static int insert(struct b32_heap *h, const hent *e)
     return 1;
 }
 
-static int push32(stack32 *s, uint32_t v)
+static int push32(stack32 *s, u32 v)
 {
     if (s->n == s->cap) {
-        uint32_t cap = s->cap ? s->cap * 2 : 64;
-        uint32_t *n = (uint32_t *)realloc(s->a, cap * sizeof *n);
+        u32 cap = s->cap ? s->cap * 2 : 64;
+        u32 *n = (u32 *)realloc(s->a, cap * sizeof *n);
         if (!n) return 0;
         s->a = n;
         s->cap = cap;
@@ -137,7 +137,7 @@ static struct b32_heap *heap_of(b32_process *p)
 
 void b32_heap_destroy(b32_process *p)
 {
-    unsigned k;
+    u32 k;
     if (!p->heap) return;
     for (k = 0; k < NUM_CLASSES; k++) free(p->heap->freel[k].a);
     free(p->heap->tab);
@@ -145,11 +145,11 @@ void b32_heap_destroy(b32_process *p)
     p->heap = NULL;
 }
 
-static uint32_t carve(b32_process *p, struct b32_heap *h, uint32_t bytes)
+static u32 carve(b32_process *p, struct b32_heap *h, u32 bytes)
 {
-    uint32_t a;
+    u32 a;
     if (h->arena_end - h->arena_cur < bytes) {
-        uint32_t base = b32_mem_find_free(p->mem, ARENA_HINT, ARENA_SIZE);
+        u32 base = b32_mem_find_free(p->mem, ARENA_HINT, ARENA_SIZE);
         if (!base || b32_mem_map(p->mem, base, ARENA_SIZE, B32_PROT_RW) != B32_OK) return 0;
         h->arena_cur = base;
         h->arena_end = base + ARENA_SIZE;
@@ -159,11 +159,11 @@ static uint32_t carve(b32_process *p, struct b32_heap *h, uint32_t bytes)
     return a;
 }
 
-uint32_t b32_heap_alloc(b32_process *p, uint32_t size, unsigned heap_id, int zero)
+u32 b32_heap_alloc(b32_process *p, u32 size, u32 heap_id, int zero)
 {
     struct b32_heap *h = heap_of(p);
     hent e;
-    uint32_t a, bytes;
+    u32 a, bytes;
     int fresh = 0;
     if (!h) return 0;
     if (size > 0xF0000000u) return 0;
@@ -174,7 +174,7 @@ uint32_t b32_heap_alloc(b32_process *p, uint32_t size, unsigned heap_id, int zer
         e.cls = CLASS_DIRECT;
         fresh = 1;
     } else {
-        unsigned k = class_of(size);
+        u32 k = class_of(size);
         stack32 *s = &h->freel[k];
         bytes = class_size(k);
         if (s->n) a = s->a[--s->n];
@@ -183,11 +183,11 @@ uint32_t b32_heap_alloc(b32_process *p, uint32_t size, unsigned heap_id, int zer
             if (!a) return 0;
             fresh = 1;
         }
-        e.cls = (uint16_t)k;
+        e.cls = (u16)k;
     }
     e.addr = a;
     e.size = size;
-    e.heap = (uint16_t)heap_id;
+    e.heap = (u16)heap_id;
     if (!insert(h, &e)) return 0;
     h->in_use += size;
     if (zero && !fresh) {
@@ -209,35 +209,35 @@ static void release(b32_process *p, struct b32_heap *h, hent *e)
     h->gone++;
 }
 
-int b32_heap_free(b32_process *p, uint32_t addr)
+int b32_heap_free(b32_process *p, u32 addr)
 {
     struct b32_heap *h = p->heap;
     hent *e;
     if (!addr) return 1;
     e = h ? lookup(h, addr) : NULL;
     if (!e) {
-        b32_proc_log(p, B32_LOG_WARN, "free of %08x, which is not a heap block", (unsigned)addr);
+        b32_proc_log(p, B32_LOG_WARN, "free of %08x, which is not a heap block", (u32)addr);
         return 0;
     }
     release(p, h, e);
     return 1;
 }
 
-long long b32_heap_size(b32_process *p, uint32_t addr)
+s64 b32_heap_size(b32_process *p, u32 addr)
 {
     hent *e = p->heap ? lookup(p->heap, addr) : NULL;
-    return e ? (long long)e->size : -1;
+    return e ? (s64)e->size : -1;
 }
 
-uint32_t b32_heap_realloc(b32_process *p, uint32_t addr, uint32_t size, unsigned heap_id, int zero)
+u32 b32_heap_realloc(b32_process *p, u32 addr, u32 size, u32 heap_id, int zero)
 {
     struct b32_heap *h = p->heap;
     hent *e;
-    uint32_t n, old;
+    u32 n, old;
     if (!addr) return b32_heap_alloc(p, size, heap_id, zero);
     e = h ? lookup(h, addr) : NULL;
     if (!e) {
-        b32_proc_log(p, B32_LOG_WARN, "realloc of %08x, which is not a heap block", (unsigned)addr);
+        b32_proc_log(p, B32_LOG_WARN, "realloc of %08x, which is not a heap block", (u32)addr);
         return 0;
     }
     old = e->size;
@@ -247,7 +247,7 @@ uint32_t b32_heap_realloc(b32_process *p, uint32_t addr, uint32_t size, unsigned
             void *hp = b32_mem_host_ptr(p->mem, addr + old, size - old);
             if (hp) memset(hp, 0, size - old);
         }
-        h->in_use += (uint64_t)size - old;
+        h->in_use += (u64)size - old;
         e->size = size;
         return addr;
     }
@@ -255,7 +255,7 @@ uint32_t b32_heap_realloc(b32_process *p, uint32_t addr, uint32_t size, unsigned
     if (!n) return 0;
     e = lookup(h, addr);      /* the table may have moved */
     {
-        uint32_t c = old < size ? old : size;
+        u32 c = old < size ? old : size;
         void *src = b32_mem_host_ptr(p->mem, addr, c ? c : 1), *dst = b32_mem_host_ptr(p->mem, n, c ? c : 1);
         if (src && dst && c) memmove(dst, src, c);
     }
@@ -263,10 +263,10 @@ uint32_t b32_heap_realloc(b32_process *p, uint32_t addr, uint32_t size, unsigned
     return n;
 }
 
-void b32_heap_free_all(b32_process *p, unsigned heap_id)
+void b32_heap_free_all(b32_process *p, u32 heap_id)
 {
     struct b32_heap *h = p->heap;
-    uint32_t i;
+    u32 i;
     if (!h) return;
     for (i = 0; i < h->cap; i++)
         if (h->tab[i].addr > SLOT_GONE && h->tab[i].heap == heap_id) release(p, h, &h->tab[i]);
@@ -275,56 +275,56 @@ void b32_heap_free_all(b32_process *p, unsigned heap_id)
 /* ---- public API -------------------------------------------------------------- */
 
 /* Each takes the calling thread's turn in a multithreaded process (thread.c). */
-uint32_t b32_process_malloc(b32_process *p, uint32_t size)
+u32 b32_process_malloc(b32_process *p, u32 size)
 {
-    uint32_t a;
+    u32 a;
     b32_proc_enter(p);
     a = b32_heap_alloc(p, size, 0, 0);
     b32_proc_leave(p);
     return a;
 }
-uint32_t b32_process_calloc(b32_process *p, uint32_t size)
+u32 b32_process_calloc(b32_process *p, u32 size)
 {
-    uint32_t a;
+    u32 a;
     b32_proc_enter(p);
     a = b32_heap_alloc(p, size, 0, 1);
     b32_proc_leave(p);
     return a;
 }
-void b32_process_free(b32_process *p, uint32_t addr)
+void b32_process_free(b32_process *p, u32 addr)
 {
     b32_proc_enter(p);
     b32_heap_free(p, addr);
     b32_proc_leave(p);
 }
-uint32_t b32_process_realloc(b32_process *p, uint32_t addr, uint32_t size)
+u32 b32_process_realloc(b32_process *p, u32 addr, u32 size)
 {
-    uint32_t a;
+    u32 a;
     b32_proc_enter(p);
     a = b32_heap_realloc(p, addr, size, 0, 0);
     b32_proc_leave(p);
     return a;
 }
 
-uint32_t b32_process_strdup(b32_process *p, const char *s)
+u32 b32_process_strdup(b32_process *p, const char *s)
 {
     size_t n = strlen(s) + 1;
-    uint32_t a;
+    u32 a;
     if (n > 0x7FFFFFFFu) return 0;
     b32_proc_enter(p);
-    a = b32_heap_alloc(p, (uint32_t)n, 0, 0);
+    a = b32_heap_alloc(p, (u32)n, 0, 0);
     if (a && b32_mem_write(p->mem, a, s, n) != B32_OK) { b32_heap_free(p, a); a = 0; }
     b32_proc_leave(p);
     return a;
 }
 
-const char *b32_process_str(b32_process *p, uint32_t addr)
+const char *b32_process_str(b32_process *p, u32 addr)
 {
     /* walk page by page until the terminator, checking each page is mapped */
-    uint32_t a = addr;
+    u32 a = addr;
     if (!addr) return NULL;
     for (;;) {
-        uint32_t page_end = (a | (B32_PAGE_SIZE - 1)) + 1, n = page_end - a;
+        u32 page_end = (a | (B32_PAGE_SIZE - 1)) + 1, n = page_end - a;
         const char *hp = (const char *)b32_mem_host_ptr(p->mem, a, n);
         if (!hp || b32_mem_query(p->mem, a) < 0) return NULL;
         if (memchr(hp, 0, n)) return (const char *)b32_mem_host_ptr(p->mem, addr, 1);

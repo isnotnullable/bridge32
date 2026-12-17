@@ -9,7 +9,7 @@
 #define B32_HOST_H
 
 #include <stddef.h>
-#include <stdint.h>
+#include "b32_types.h"
 
 #if defined(_WIN32)
 /* an SRWLOCK and a CONDITION_VARIABLE are one pointer each, zero when new */
@@ -29,7 +29,7 @@ typedef struct { pthread_cond_t c; } b32_hcond;
 #  define B32_THREAD_LOCAL __thread
 #endif
 
-#define B32_FOREVER (~(uint64_t)0)
+#define B32_FOREVER (~(u64)0)
 
 void b32_hlock_init(b32_hlock *l);
 void b32_hlock_destroy(b32_hlock *l);
@@ -41,13 +41,13 @@ void b32_hcond_destroy(b32_hcond *c);
 void b32_hcond_wake_all(b32_hcond *c);
 /* Waits with l held, for at most us microseconds (B32_FOREVER: no limit).
  * Returns 0 when the time ran out. May also return early for no reason. */
-int  b32_hcond_wait(b32_hcond *c, b32_hlock *l, uint64_t us);
+int  b32_hcond_wait(b32_hcond *c, b32_hlock *l, u64 us);
 
 /* Starts a detached thread that runs fn(arg). 0 on failure. */
 int  b32_hthread_start(void (*fn)(void *), void *arg, size_t stack_size);
-void b32_hsleep(uint64_t us);
+void b32_hsleep(u64 us);
 /* A monotonic clock in microseconds. */
-uint64_t b32_hclock_us(void);
+u64 b32_hclock_us(void);
 /* n random bytes from the host's generator, for the guest's CryptGenRandom
  * and BCryptGenRandom. */
 void b32_hrandom(void *buf, size_t n);

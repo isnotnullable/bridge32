@@ -29,18 +29,18 @@
 enum { T_VOID, T_I32, T_U32, T_I8, T_U8, T_I16, T_U16, T_I64, T_F32, T_F64, T_PTR, T_STRUCT };
 
 typedef struct sig {
-    uint8_t  cc;
-    uint8_t  nargs;
-    uint8_t  variadic;
-    uint8_t  ret;
-    uint8_t  sret;                        /* struct result through a hidden pointer */
-    uint8_t  plain;                       /* every argument a 32-bit value on the stack, the result too or none */
-    uint32_t ret_size;
-    uint16_t stack_bytes;                 /* argument bytes on the stack, hidden pointer included */
-    uint8_t  type[B32_SIG_MAX_ARGS];
-    int8_t   reg[B32_SIG_MAX_ARGS];       /* B32_ECX or B32_EDX, or -1 for the stack */
-    uint32_t size[B32_SIG_MAX_ARGS];      /* struct size */
-    uint16_t off[B32_SIG_MAX_ARGS];       /* offset from the first stack argument */
+    u8  cc;
+    u8  nargs;
+    u8  variadic;
+    u8  ret;
+    u8  sret;                             /* struct result through a hidden pointer */
+    u8  plain;                            /* every argument a 32-bit value on the stack, the result too or none */
+    u32 ret_size;
+    u16 stack_bytes;                      /* argument bytes on the stack, hidden pointer included */
+    u8  type[B32_SIG_MAX_ARGS];
+    s8   reg[B32_SIG_MAX_ARGS];           /* B32_ECX or B32_EDX, or -1 for the stack */
+    u32 size[B32_SIG_MAX_ARGS];           /* struct size */
+    u16 off[B32_SIG_MAX_ARGS];            /* offset from the first stack argument */
 } sig;
 
 typedef struct b32_bridge {
@@ -53,7 +53,7 @@ typedef struct b32_bridge {
 
 /* ---- parsing ----------------------------------------------------------------- */
 
-static int parse_type(const char **sp, uint8_t *t, uint32_t *size)
+static int parse_type(const char **sp, u8 *t, u32 *size)
 {
     const char *s = *sp;
     *size = 0;
@@ -70,10 +70,10 @@ static int parse_type(const char **sp, uint8_t *t, uint32_t *size)
     case 'd': *t = T_F64; *size = 8; break;
     case 'p': *t = T_PTR; *size = 4; break;
     case '{': {
-        uint32_t n = 0;
+        u32 n = 0;
         if (*s < '0' || *s > '9') return 0;
         while (*s >= '0' && *s <= '9') {
-            n = n * 10 + (uint32_t)(*s++ - '0');
+            n = n * 10 + (u32)(*s++ - '0');
             if (n > 0x100000u) return 0;
         }
         if (*s++ != '}' || !n) return 0;
@@ -87,18 +87,18 @@ static int parse_type(const char **sp, uint8_t *t, uint32_t *size)
     return 1;
 }
 
-static int small_struct(uint32_t n) { return n == 1 || n == 2 || n == 4 || n == 8; }
+static int small_struct(u32 n) { return n == 1 || n == 2 || n == 4 || n == 8; }
 
-static int reg_ok(uint8_t t) { return t != T_I64 && t != T_F32 && t != T_F64 && t != T_STRUCT; }
+static b32 reg_ok(u8 t) { return t != T_I64 && t != T_F32 && t != T_F64 && t != T_STRUCT; }
 
 static int parse_sig(const char *text, b32_callconv cc, sig *g)
 {
     const char *s = text;
-    uint32_t sz, cur, words;
-    unsigned i, nreg = 0;
+    u32 sz, cur, words;
+    u32 i, nreg = 0;
     memset(g, 0, sizeof *g);
-    if (!text || (unsigned)cc > B32_CC_FASTCALL) return 0;
-    g->cc = (uint8_t)cc;
+    if (!text || (u32)cc > B32_CC_FASTCALL) return 0;
+    g->cc = (u8)cc;
     if (!parse_type(&s, &g->ret, &g->ret_size)) return 0;
     if (*s++ != '(') return 0;
     while (*s != ')') {
@@ -128,7 +128,7 @@ static int parse_sig(const char *text, b32_callconv cc, sig *g)
         g->reg[0] = B32_ECX;
     } else if (cc == B32_CC_FASTCALL) {
         for (i = 0; i < g->nargs && nreg < 2; i++)
-            if (reg_ok(g->type[i])) g->reg[i] = (int8_t)(nreg++ ? B32_EDX : B32_ECX);
+            if (reg_ok(g->type[i])) g->reg[i] = (s8)(nreg++ ? B32_EDX : B32_ECX);
     }
     /* stack offsets */
     cur = g->sret ? 4 : 0;
@@ -137,17 +137,17 @@ static int parse_sig(const char *text, b32_callconv cc, sig *g)
         sz = g->type[i] == T_STRUCT ? g->size[i] : (g->type[i] == T_I64 || g->type[i] == T_F64 ? 8 : 4);
         words = (sz + 3) & ~3u;
         if (cur + words > 0xFFFFu) return 0;
-        g->off[i] = (uint16_t)cur;
+        g->off[i] = (u16)cur;
         cur += words;
     }
-    g->stack_bytes = (uint16_t)cur;
+    g->stack_bytes = (u16)cur;
     g->plain = !g->variadic && (g->ret == T_VOID || g->ret == T_I32 || g->ret == T_U32 || g->ret == T_PTR);
     for (i = 0; i < g->nargs; i++)
         if (g->reg[i] >= 0 || (g->type[i] != T_I32 && g->type[i] != T_U32 && g->type[i] != T_PTR)) g->plain = 0;
     return 1;
 }
 
-static uint16_t callee_pops(const sig *g) { return g->cc == B32_CC_CDECL ? 0 : g->stack_bytes; }
+static u16 callee_pops(const sig *g) { return g->cc == B32_CC_CDECL ? 0 : g->stack_bytes; }
 
 int b32_sig_check(const char *text, b32_callconv cc)
 {
@@ -157,36 +157,36 @@ int b32_sig_check(const char *text, b32_callconv cc)
 
 /* ---- reading and writing values ---------------------------------------------- */
 
-static float f32_of(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
-static double f64_of(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
-static uint32_t bits_f32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
-static uint64_t bits_f64(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
+static f32 f32_of(u32 u) { f32 f; memcpy(&f, &u, 4); return f; }
+static f64 f64_of(u64 u) { f64 d; memcpy(&d, &u, 8); return d; }
+static u32 bits_f32(f32 f) { u32 u; memcpy(&u, &f, 4); return u; }
+static u64 bits_f64(f64 d) { u64 u; memcpy(&u, &d, 8); return u; }
 
 /* Writes the value in place: building it aside and copying it would read 8
  * bytes that were just written as 4, which stalls on every argument. */
-static void load_scalar(uint8_t t, uint64_t raw, b32_val *v)
+static void load_scalar(u8 t, u64 raw, b32_val *v)
 {
     memset(v, 0, sizeof *v);
     switch (t) {
-    case T_I8:  v->i = (int8_t)raw; break;
-    case T_U8:  v->u = (uint8_t)raw; break;
-    case T_I16: v->i = (int16_t)raw; break;
-    case T_U16: v->u = (uint16_t)raw; break;
+    case T_I8:  v->i = (s8)raw; break;
+    case T_U8:  v->u = (u8)raw; break;
+    case T_I16: v->i = (s16)raw; break;
+    case T_U16: v->u = (u16)raw; break;
     case T_I64: v->ul = raw; break;
-    case T_F32: v->f = f32_of((uint32_t)raw); break;
+    case T_F32: v->f = f32_of((u32)raw); break;
     case T_F64: v->d = f64_of(raw); break;
-    default:    v->u = (uint32_t)raw; break;
+    default:    v->u = (u32)raw; break;
     }
 }
 
 /* The 32 or 64 bits a scalar occupies on the stack or in edx:eax. */
-static uint64_t store_scalar(uint8_t t, const b32_val *v)
+static u64 store_scalar(u8 t, const b32_val *v)
 {
     switch (t) {
-    case T_I8:  return (uint32_t)(int32_t)(int8_t)v->i;
-    case T_U8:  return (uint8_t)v->u;
-    case T_I16: return (uint32_t)(int32_t)(int16_t)v->i;
-    case T_U16: return (uint16_t)v->u;
+    case T_I8:  return (u32)(s32)(s8)v->i;
+    case T_U8:  return (u8)v->u;
+    case T_I16: return (u32)(s32)(s16)v->i;
+    case T_U16: return (u16)v->u;
     case T_I64: return v->ul;
     case T_F32: return bits_f32(v->f);
     case T_F64: return bits_f64(v->d);
@@ -194,7 +194,7 @@ static uint64_t store_scalar(uint8_t t, const b32_val *v)
     }
 }
 
-static void push_st0(b32_cpu *c, double d)
+static void push_st0(b32_cpu *c, f64 d)
 {
     f80_env e;
     e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
@@ -219,17 +219,17 @@ static void dispatch(b32_cpu *c, void *user)
     bridge *b = (bridge *)user;
     const sig *g = &b->s;
     b32_val args[B32_SIG_MAX_ARGS + 1], ret;
-    uint8_t local[SRET_LOCAL];
-    uint8_t *buf = NULL;
-    uint32_t base = c->r[B32_ESP] + c->seg_base[B32_SS] + 4, hidden = 0;
-    unsigned i;
+    u8 local[SRET_LOCAL];
+    u8 *buf = NULL;
+    u32 base = c->r[B32_ESP] + c->seg_base[B32_SS] + 4, hidden = 0;
+    u32 i;
     /* the whole argument area at once when it is mapped (the usual case) */
-    const uint8_t *sp = g->stack_bytes ? (const uint8_t *)b32_mem_host_ptr(c->mem, base, g->stack_bytes) : NULL;
+    const u8 *sp = g->stack_bytes ? (const u8 *)b32_mem_host_ptr(c->mem, base, g->stack_bytes) : NULL;
 
     if (g->plain && (sp || !g->nargs)) {
         /* most calls: 32-bit values in a row on the stack */
         for (i = 0; i < g->nargs; i++) {
-            uint32_t r32;
+            u32 r32;
             memcpy(&r32, sp + 4 * i, 4);
             memset(&args[i], 0, sizeof args[i]);
             args[i].u = r32;
@@ -242,11 +242,11 @@ static void dispatch(b32_cpu *c, void *user)
     }
 
     for (i = 0; i < g->nargs; i++) {
-        uint64_t raw = 0;
+        u64 raw = 0;
         size_t n = (g->type[i] == T_I64 || g->type[i] == T_F64) ? 8 : 4;
         if (g->reg[i] >= 0) raw = c->r[(int)g->reg[i]];
         else if (g->type[i] == T_STRUCT) { memset(&args[i], 0, sizeof args[i]); args[i].p = base + g->off[i]; continue; }
-        else if (sp && n == 4) { uint32_t r32; memcpy(&r32, sp + g->off[i], 4); raw = r32; }
+        else if (sp && n == 4) { u32 r32; memcpy(&r32, sp + g->off[i], 4); raw = r32; }
         else if (sp) memcpy(&raw, sp + g->off[i], 8);
         else b32_mem_read(c->mem, base + g->off[i], &raw, n);
         load_scalar(g->type[i], raw, &args[i]);
@@ -256,7 +256,7 @@ static void dispatch(b32_cpu *c, void *user)
 
     memset(&ret, 0, sizeof ret);
     if (g->ret == T_STRUCT) {
-        buf = g->ret_size <= SRET_LOCAL ? local : (uint8_t *)calloc(1, g->ret_size);
+        buf = g->ret_size <= SRET_LOCAL ? local : (u8 *)calloc(1, g->ret_size);
         if (!buf) { b32_proc_error(b->p, "out of host memory for a struct result"); b32_cpu_request_exit(c, B32_EXIT_HOST); return; }
         memset(buf, 0, g->ret_size <= SRET_LOCAL ? g->ret_size : 0);
         ret.h = buf;
@@ -274,14 +274,14 @@ static void dispatch(b32_cpu *c, void *user)
     case T_VOID: break;
     case T_F32: push_st0(c, ret.f); break;
     case T_F64: push_st0(c, ret.d); break;
-    case T_I64: c->r[B32_EAX] = (uint32_t)ret.ul; c->r[B32_EDX] = (uint32_t)(ret.ul >> 32); break;
+    case T_I64: c->r[B32_EAX] = (u32)ret.ul; c->r[B32_EDX] = (u32)(ret.ul >> 32); break;
     case T_STRUCT:
         if (g->sret) {
             if (b32_mem_write(c->mem, hidden, buf, g->ret_size) != B32_OK)
-                b32_proc_log(b->p, B32_LOG_WARN, "struct result pointer %08x is not writable", (unsigned)hidden);
+                b32_proc_log(b->p, B32_LOG_WARN, "struct result pointer %08x is not writable", (u32)hidden);
             c->r[B32_EAX] = hidden;
         } else {
-            uint32_t lo = 0, hi = 0;
+            u32 lo = 0, hi = 0;
             memcpy(&lo, buf, g->ret_size < 4 ? g->ret_size : 4);
             if (g->ret_size == 8) memcpy(&hi, buf + 4, 4);
             c->r[B32_EAX] = lo;
@@ -289,7 +289,7 @@ static void dispatch(b32_cpu *c, void *user)
         }
         if (buf != local) free(buf);
         break;
-    default: c->r[B32_EAX] = (uint32_t)store_scalar(g->ret, &ret); break;
+    default: c->r[B32_EAX] = (u32)store_scalar(g->ret, &ret); break;
     }
 }
 
@@ -348,7 +348,7 @@ b32_status b32_process_add_import_sig(b32_process *p, const char *dll, const cha
     return st;
 }
 
-b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, uint16_t ordinal, b32_callconv cc,
+b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, u16 ordinal, b32_callconv cc,
                                               const char *signature, b32_host_fn fn, void *user)
 {
     bridge *b;
@@ -361,7 +361,7 @@ b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, u
     return st;
 }
 
-uint32_t b32_process_make_callback(b32_process *p, b32_callconv cc, const char *signature,
+u32 b32_process_make_callback(b32_process *p, b32_callconv cc, const char *signature,
                                    b32_host_fn fn, void *user)
 {
     bridge *b;
@@ -377,15 +377,15 @@ uint32_t b32_process_make_callback(b32_process *p, b32_callconv cc, const char *
 
 /* ---- host-to-guest --------------------------------------------------------------- */
 
-b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, const char *signature,
+b32_exit b32_process_call_sig(b32_process *p, u32 fn, b32_callconv cc, const char *signature,
                               const b32_val *args, b32_val *ret, b32_exit_info *info)
 {
     b32_cpu *c;
     sig g;
-    uint32_t saved_r[8], saved_eip, saved_flags, sp, argbase, retbuf = 0;
+    u32 saved_r[8], saved_eip, saved_flags, sp, argbase, retbuf = 0;
     b32_exit_info local;
     b32_exit r;
-    unsigned i;
+    u32 i;
 
     memset(&local, 0, sizeof local);
     local.hle_index = -1;
@@ -412,22 +412,22 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
     sp = argbase - 4;
 
     {
-        uint32_t ra = B32_SENTINEL_PAGE;
+        u32 ra = B32_SENTINEL_PAGE;
         int ok = b32_mem_write(p->mem, sp, &ra, 4) == B32_OK;
         if (g.sret) ok = ok && b32_mem_write(p->mem, argbase, &retbuf, 4) == B32_OK;
         for (i = 0; ok && i < g.nargs; i++) {
-            if (g.reg[i] >= 0) { c->r[(int)g.reg[i]] = (uint32_t)store_scalar(g.type[i], &args[i]); continue; }
+            if (g.reg[i] >= 0) { c->r[(int)g.reg[i]] = (u32)store_scalar(g.type[i], &args[i]); continue; }
             if (g.type[i] == T_STRUCT) {
                 ok = args[i].h && b32_mem_write(p->mem, argbase + g.off[i], args[i].h, g.size[i]) == B32_OK;
             } else {
-                uint64_t raw = store_scalar(g.type[i], &args[i]);
+                u64 raw = store_scalar(g.type[i], &args[i]);
                 ok = b32_mem_write(p->mem, argbase + g.off[i], &raw,
                                    (g.type[i] == T_I64 || g.type[i] == T_F64) ? 8 : 4) == B32_OK;
             }
         }
         if (!ok) {
             for (i = 0; i < 8; i++) c->r[i] = saved_r[i];
-            b32_proc_error(p, "could not write the arguments of a guest call to %08x", (unsigned)fn);
+            b32_proc_error(p, "could not write the arguments of a guest call to %08x", (u32)fn);
             local.reason = B32_EXIT_PAGE_FAULT;
             local.fault_addr = sp;
             local.write = 1;
@@ -446,14 +446,14 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
         if (ret) {
             switch (g.ret) {
             case T_VOID: break;
-            case T_F32: ret->f = (float)f80_to_double(b32_fpu_pop80(c)); break;
+            case T_F32: ret->f = (f32)f80_to_double(b32_fpu_pop80(c)); break;
             case T_F64: ret->d = f80_to_double(b32_fpu_pop80(c)); break;
-            case T_I64: ret->ul = c->r[B32_EAX] | (uint64_t)c->r[B32_EDX] << 32; break;
+            case T_I64: ret->ul = c->r[B32_EAX] | (u64)c->r[B32_EDX] << 32; break;
             case T_STRUCT:
                 if (!ret->h) break;
                 if (g.sret) b32_mem_read(p->mem, retbuf, ret->h, g.ret_size);
                 else {
-                    uint8_t tmp[8];
+                    u8 tmp[8];
                     memcpy(tmp, &c->r[B32_EAX], 4);
                     memcpy(tmp + 4, &c->r[B32_EDX], 4);
                     memcpy(ret->h, tmp, g.ret_size);
@@ -466,7 +466,7 @@ b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, cons
         }
     } else if (!p->cur->exiting && !p->dying) {
         b32_proc_log(p, B32_LOG_ERROR, "call to %08x stopped: exit %d at eip %08x",
-                     (unsigned)fn, (int)r, (unsigned)local.eip);
+                     (u32)fn, (int)r, (u32)local.eip);
     }
     if (info) *info = local;
 

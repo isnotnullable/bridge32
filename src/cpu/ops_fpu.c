@@ -49,22 +49,22 @@ void b32_fpu_reset(b32_cpu *c)
     fpu_init(c);
 }
 
-B32_INLINE unsigned phys(const b32_cpu *c, unsigned i) { return (FPU->top + i) & 7; }
-B32_INLINE int is_empty(const b32_cpu *c, unsigned i) { return (FPU->empty >> phys(c, i)) & 1; }
-B32_INLINE b32_f80 st(const b32_cpu *c, unsigned i) { return FPU->st[phys(c, i)]; }
-B32_INLINE void set_st(b32_cpu *c, unsigned i, b32_f80 v)
+B32_INLINE u32 phys(const b32_cpu *c, u32 i) { return (FPU->top + i) & 7; }
+B32_INLINE b32 is_empty(const b32_cpu *c, u32 i) { return (FPU->empty >> phys(c, i)) & 1; }
+B32_INLINE b32_f80 st(const b32_cpu *c, u32 i) { return FPU->st[phys(c, i)]; }
+B32_INLINE void set_st(b32_cpu *c, u32 i, b32_f80 v)
 {
-    unsigned p = phys(c, i);
+    u32 p = phys(c, i);
     FPU->st[p] = v;
-    FPU->empty &= (uint8_t)~(1u << p);
+    FPU->empty &= (u8)~(1u << p);
 }
 B32_INLINE void pop(b32_cpu *c)
 {
-    FPU->empty |= (uint8_t)(1u << FPU->top);
-    FPU->top = (uint8_t)((FPU->top + 1) & 7);
+    FPU->empty |= (u8)(1u << FPU->top);
+    FPU->top = (u8)((FPU->top + 1) & 7);
 }
 
-static unsigned pc_bits(uint16_t cw)
+static u32 pc_bits(u16 cw)
 {
     switch ((cw >> 8) & 3) {
     case 0: return 24;
@@ -77,14 +77,14 @@ static unsigned pc_bits(uint16_t cw)
  * instruction for fstenv, and prepares the rounding environment. */
 /* The control word as the x87 keeps it: bit 6 reads as 1, and bits 7 and
  * 13 to 15 do not exist (fldcw FFFFh, fnstcw gives 1F7Fh on real CPUs). */
-#define CW_LOAD(v) ((uint16_t)(((v) & 0x1F3Fu) | 0x40u))
+#define CW_LOAD(v) ((u16)(((v) & 0x1F3Fu) | 0x40u))
 
 static void begin(b32_cpu *c, const b32_insn *in, f80_env *e)
 {
     if (B32_UNLIKELY(FPU->sw & SW_ES)) b32_raise(c, B32_EXIT_FPU);
     FPU->fip = in->addr;
     if (!c->x87_ptr_fault || (FPU->cw & 0x3F) != 0x3F) {
-        FPU->fop = (uint16_t)in->imm2;
+        FPU->fop = (u16)in->imm2;
         if (in->mem) FPU->fdp = b32_ea(c, in) - c->seg_base[in->seg];
     }
     e->rc = (FPU->cw >> 10) & 3;
@@ -98,12 +98,12 @@ static void begin(b32_cpu *c, const b32_insn *in, f80_env *e)
  * destination must not be written. */
 static int finish(b32_cpu *c, f80_env *e, int keep_c1)
 {
-    unsigned exc, unmasked;
-    if (e->exc & (F80_IE | F80_ZE)) e->exc &= ~(unsigned)F80_DE;
+    u32 exc, unmasked;
+    if (e->exc & (F80_IE | F80_ZE)) e->exc &= ~(u32)F80_DE;
     exc = e->exc & SW_EXC;
     unmasked = exc & ~FPU->cw & SW_EXC;
-    FPU->sw |= (uint16_t)exc;
-    if (!keep_c1) FPU->sw = (uint16_t)((FPU->sw & ~SW_C1) | ((e->exc & F80_C1) ? SW_C1 : 0));
+    FPU->sw |= (u16)exc;
+    if (!keep_c1) FPU->sw = (u16)((FPU->sw & ~SW_C1) | ((e->exc & F80_C1) ? SW_C1 : 0));
     if (unmasked) {
         FPU->sw |= SW_ES | SW_B;
         return (unmasked & (SW_IE | SW_DE | SW_ZE)) != 0;
@@ -115,7 +115,7 @@ static int finish(b32_cpu *c, f80_env *e, int keep_c1)
  * onto a full register. Both raise IE with SF; C1 tells them apart. */
 static int stack_underflow(b32_cpu *c)
 {
-    FPU->sw = (uint16_t)((FPU->sw | SW_IE | SW_SF) & ~SW_C1);
+    FPU->sw = (u16)((FPU->sw | SW_IE | SW_SF) & ~SW_C1);
     if (!(FPU->cw & SW_IE)) { FPU->sw |= SW_ES | SW_B; return 1; }
     return 0;
 }
@@ -130,72 +130,72 @@ static int stack_overflow(b32_cpu *c)
 /* Pushes v. Returns 0 if a stack overflow stopped it (unmasked). */
 static int push(b32_cpu *c, b32_f80 v)
 {
-    unsigned t = (FPU->top - 1) & 7;
+    u32 t = (FPU->top - 1) & 7;
     if (!((FPU->empty >> t) & 1)) {
         if (stack_overflow(c)) return 0;
         v = f80_indefinite;
     }
-    FPU->top = (uint8_t)t;
+    FPU->top = (u8)t;
     FPU->st[t] = v;
-    FPU->empty &= (uint8_t)~(1u << t);
+    FPU->empty &= (u8)~(1u << t);
     return 1;
 }
 
-static void set_cc(b32_cpu *c, unsigned cc)
+static void set_cc(b32_cpu *c, u32 cc)
 {
-    FPU->sw = (uint16_t)((FPU->sw & ~SW_CC) | cc);
+    FPU->sw = (u16)((FPU->sw & ~SW_CC) | cc);
 }
 
 /* ---- memory operands ------------------------------------------------------ */
 
 enum { MF32 = 0, MI32 = 1, MF64 = 2, MI16 = 3 };   /* by opcode bits 2:1 of D8/DA/DC/DE */
 
-static int is_nan_class(int k) { return k == F80_QNAN || k == F80_SNAN || k == F80_UNSUPPORTED; }
+static b32 is_nan_class(int k) { return k == F80_QNAN || k == F80_SNAN || k == F80_UNSUPPORTED; }
 
-static b32_f80 load_mem(b32_cpu *c, const b32_insn *in, unsigned kind, f80_env *e)
+static b32_f80 load_mem(b32_cpu *c, const b32_insn *in, u32 kind, f80_env *e)
 {
-    uint32_t a = b32_ea(c, in);
+    u32 a = b32_ea(c, in);
     f80_env e2 = *e;
     b32_f80 v;
     int snan;
     e2.exc = 0;
     switch (kind) {
     case MF32: {
-        uint32_t x = b32_rd32(c, a);
+        u32 x = b32_rd32(c, a);
         v = f80_from_f32(&e2, x);
         snan = (x & 0x7F800000u) == 0x7F800000u && (x & 0x7FFFFFu) && !(x & 0x400000u);
         break;
     }
     case MF64: {
-        uint64_t x = b32_rd64(c, a);
+        u64 x = b32_rd64(c, a);
         v = f80_from_f64(&e2, x);
         snan = (x & 0x7FF0000000000000ull) == 0x7FF0000000000000ull &&
                (x & 0xFFFFFFFFFFFFFull) && !(x & 0x8000000000000ull);
         break;
     }
-    case MI32: return f80_from_i64((int32_t)b32_rd32(c, a));
-    default:   return f80_from_i64((int16_t)b32_rd16(c, a));
+    case MI32: return f80_from_i64((s32)b32_rd32(c, a));
+    default:   return f80_from_i64((s16)b32_rd16(c, a));
     }
     /* An SNaN operand stays signalling here: the operation raises IE, and
      * it takes part in picking the NaN result as an SNaN. */
     if (snan) {
         v.m &= ~0x4000000000000000ull;
-        e2.exc &= ~(unsigned)F80_IE;
+        e2.exc &= ~(u32)F80_IE;
     }
     e->exc |= e2.exc;
     return v;
 }
 
-static b32_f80 rd80(b32_cpu *c, uint32_t a)
+static b32_f80 rd80(b32_cpu *c, u32 a)
 {
     b32_f80 v;
     b32_probe_read(c, a, 10);
     v.m = b32_rd64(c, a);
-    v.se = (uint16_t)b32_rd16(c, a + 8);
+    v.se = (u16)b32_rd16(c, a + 8);
     return v;
 }
 
-static void wr80(b32_cpu *c, uint32_t a, b32_f80 v)
+static void wr80(b32_cpu *c, u32 a, b32_f80 v)
 {
     b32_probe_write(c, a, 10);
     b32_wr64(c, a, v.m);
@@ -212,20 +212,20 @@ static void wr80(b32_cpu *c, uint32_t a, b32_f80 v)
  * host, and is detected differently).
  */
 #if !B32_HOST_X87_ASM
-static unsigned b32_x87_fnstcw(void) { uint16_t v; __asm__ volatile("fnstcw %0" : "=m"(v)); return v; }
-static void b32_x87_fldcw(unsigned cw) { uint16_t v = (uint16_t)cw; __asm__ volatile("fldcw %0" : : "m"(v)); }
-static unsigned b32_x87_fnstsw(void) { uint16_t v; __asm__ volatile("fnstsw %0" : "=m"(v)); return v; }
+static u32 b32_x87_fnstcw(void) { u16 v; __asm__ volatile("fnstcw %0" : "=m"(v)); return v; }
+static void b32_x87_fldcw(u32 cw) { u16 v = (u16)cw; __asm__ volatile("fldcw %0" : : "m"(v)); }
+static u32 b32_x87_fnstsw(void) { u16 v; __asm__ volatile("fnstsw %0" : "=m"(v)); return v; }
 static void b32_x87_fnclex(void) { __asm__ volatile("fnclex"); }
 #endif
 
-static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f80 b, uint16_t cw)
+static b32_f80 host_arith(b32_cpu *c, f80_env *e, u32 op, b32_f80 a, b32_f80 b, u16 cw)
 {
     b32_f80 r;
-    uint16_t cur, sw;
+    u16 cur, sw;
     r.se = 0;
     /* fldcw is slow: the guest's control word stays loaded until the run
      * ends (b32_cpu_run puts the host's back) */
-    cur = (uint16_t)b32_x87_fnstcw();
+    cur = (u16)b32_x87_fnstcw();
     if (cur != cw) {
         if (!c->host_cw_saved) { c->host_cw = cur; c->host_cw_saved = 1; }
         b32_x87_fldcw(cw);
@@ -234,7 +234,7 @@ static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f8
      * they hold one the guest's status word lacks, or IE or ZE (which would
      * hide this operation's DE); otherwise what is left over is already in
      * the guest's status word. */
-    sw = (uint16_t)b32_x87_fnstsw();
+    sw = (u16)b32_x87_fnstsw();
     if (sw & (~c->fpu.sw | 0x05u) & 0x3Fu) b32_x87_fnclex();
 #if B32_HOST_X87_ASM
     b32_x87_op(op, &a, &b, &r, &sw);
@@ -260,7 +260,7 @@ static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f8
                               : [r] "=m"(r), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
     }
 #endif
-    e->exc |= (sw & 0x3Fu) | ((sw & 0x200u) ? (unsigned)F80_C1 : 0u);
+    e->exc |= (sw & 0x3Fu) | ((sw & 0x200u) ? (u32)F80_C1 : 0u);
     return r;
 }
 #endif
@@ -278,15 +278,15 @@ static b32_f80 host_arith(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f8
  */
 enum { HT_SIN, HT_COS, HT_SINCOS, HT_PTAN, HT_PATAN, HT_YL2X, HT_YL2XP1, HT_F2XM1 };
 
-static int host_trans_ok(b32_cpu *c) { return !c->soft_fp && (FPU->cw & 0x3F) == 0x3F; }
+static b32 host_trans_ok(b32_cpu *c) { return !c->soft_fp && (FPU->cw & 0x3F) == 0x3F; }
 
-static void host_trans(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f80 b, b32_f80 *r0, b32_f80 *r1)
+static void host_trans(b32_cpu *c, f80_env *e, u32 op, b32_f80 a, b32_f80 b, b32_f80 *r0, b32_f80 *r1)
 {
-    uint16_t cur, sw, cw = FPU->cw;
+    u16 cur, sw, cw = FPU->cw;
     b32_f80 x0, x1;
     x0.se = x1.se = 0;
     x0.m = x1.m = 0;
-    cur = (uint16_t)b32_x87_fnstcw();
+    cur = (u16)b32_x87_fnstcw();
     if (cur != cw) {
         if (!c->host_cw_saved) { c->host_cw = cur; c->host_cw_saved = 1; }
         b32_x87_fldcw(cw);
@@ -314,7 +314,7 @@ static void host_trans(b32_cpu *c, f80_env *e, unsigned op, b32_f80 a, b32_f80 b
                               : [r] "=m"(x0), [sw] "=m"(sw) : [a] "m"(a), [b] "m"(b) : "st", "st(1)"); break;
     }
 #endif
-    e->exc |= (sw & 0x3Fu) | ((sw & 0x200u) ? (unsigned)F80_C1 : 0u);
+    e->exc |= (sw & 0x3Fu) | ((sw & 0x200u) ? (u32)F80_C1 : 0u);
     *r0 = x0;
     if (r1) *r1 = x1;
 }
@@ -327,7 +327,7 @@ static int host_trans_arg(b32_f80 x)
 #endif
 
 /* op: 0 add 1 mul 2 com 3 comp 4 sub 5 subr 6 div 7 divr */
-static b32_f80 arith_soft(f80_env *e, unsigned op, b32_f80 a, b32_f80 b)
+static b32_f80 arith_soft(f80_env *e, u32 op, b32_f80 a, b32_f80 b)
 {
     switch (op) {
     case 0: return f80_add(e, a, b);
@@ -348,7 +348,7 @@ static b32_f80 arith_soft(f80_env *e, unsigned op, b32_f80 a, b32_f80 b)
 
 static void compare_cc(b32_cpu *c, int rel)
 {
-    static const unsigned cc[4] = { SW_C0, SW_C3, 0, SW_C3 | SW_C2 | SW_C0 };
+    static const u32 cc[4] = { SW_C0, SW_C3, 0, SW_C3 | SW_C2 | SW_C0 };
     set_cc(c, rel < 0 ? cc[0] : rel == 0 ? cc[1] : rel == 1 ? cc[2] : cc[3]);
 }
 
@@ -357,7 +357,7 @@ static void x_arith_mem(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
     b32_f80 src, r;
-    unsigned op = in->op;
+    u32 op = in->op;
     begin(c, in, &e);
     src = load_mem(c, in, in->imm, &e);
     if (is_empty(c, 0)) {
@@ -367,7 +367,7 @@ static void x_arith_mem(b32_cpu *c, const b32_insn *in)
         return;
     }
     /* a NaN in st0 hides the denormal operand exception of the load */
-    if (is_nan_class(f80_class(st(c, 0)))) e.exc &= ~(unsigned)F80_DE;
+    if (is_nan_class(f80_class(st(c, 0)))) e.exc &= ~(u32)F80_DE;
     if (op == 2 || op == 3) {
         int rel = f80_compare(&e, st(c, 0), src, 0);
         finish(c, &e, 1);
@@ -384,7 +384,7 @@ static void x_arith_mem(b32_cpu *c, const b32_insn *in)
 static void x_arith_reg(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
-    unsigned op = in->op, i = in->rm, to_i = in->imm & 1, popit = (in->imm >> 1) & 1;
+    u32 op = in->op, i = in->rm, to_i = in->imm & 1, popit = (in->imm >> 1) & 1;
     b32_f80 r;
     begin(c, in, &e);
     if (is_empty(c, 0) || is_empty(c, i)) {
@@ -414,7 +414,7 @@ static void x_arith_reg(b32_cpu *c, const b32_insn *in)
 static void x_fcom_misc(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
-    unsigned i = in->rm, n = in->imm;
+    u32 i = in->rm, n = in->imm;
     begin(c, in, &e);
     if (is_empty(c, 0) || is_empty(c, i)) {
         if (stack_underflow(c)) return;
@@ -431,7 +431,7 @@ static void x_fcom_misc(b32_cpu *c, const b32_insn *in)
 static void x_fcomi(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
-    unsigned i = in->rm;
+    u32 i = in->rm;
     int rel;
     begin(c, in, &e);
     if (is_empty(c, 0) || is_empty(c, i)) {
@@ -453,27 +453,27 @@ static void x_fld_mem(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
     b32_f80 v;
-    uint32_t a;
+    u32 a;
     begin(c, in, &e);
     a = b32_ea(c, in);
     switch (in->imm) {
     case 0: v = f80_from_f32(&e, b32_rd32(c, a)); break;
     case 1: v = f80_from_f64(&e, b32_rd64(c, a)); break;
     case 2: v = rd80(c, a); break;
-    case 3: v = f80_from_i64((int16_t)b32_rd16(c, a)); break;
-    case 4: v = f80_from_i64((int32_t)b32_rd32(c, a)); break;
-    case 5: v = f80_from_i64((int64_t)b32_rd64(c, a)); break;
+    case 3: v = f80_from_i64((s16)b32_rd16(c, a)); break;
+    case 4: v = f80_from_i64((s32)b32_rd32(c, a)); break;
+    case 5: v = f80_from_i64((s64)b32_rd64(c, a)); break;
     default: {
-        uint8_t bcd[10];
+        u8 bcd[10];
         b32_probe_read(c, a, 10);
-        { int k; for (k = 0; k < 10; k++) bcd[k] = (uint8_t)b32_rd8(c, a + (uint32_t)k); }
+        { int k; for (k = 0; k < 10; k++) bcd[k] = (u8)b32_rd8(c, a + (u32)k); }
         v = f80_from_bcd(bcd);
         break;
     }
     }
     if (!is_empty(c, 7)) {
         if (stack_overflow(c)) return;
-        e.exc &= ~(unsigned)(F80_IE | F80_DE);
+        e.exc &= ~(u32)(F80_IE | F80_DE);
         v = f80_indefinite;
     }
     if (finish(c, &e, 0)) return;
@@ -488,15 +488,15 @@ static void x_fld_st(b32_cpu *c, const b32_insn *in)
     if (is_empty(c, in->rm)) {
         /* the hardware reports the underflow alone, even when the push
          * would also overflow: C1 stays clear */
-        unsigned t = (FPU->top - 1) & 7;
+        u32 t = (FPU->top - 1) & 7;
         if (stack_underflow(c)) return;
-        FPU->top = (uint8_t)t;
+        FPU->top = (u8)t;
         FPU->st[t] = f80_indefinite;
-        FPU->empty &= (uint8_t)~(1u << t);
+        FPU->empty &= (u8)~(1u << t);
         return;
     }
     v = st(c, in->rm);
-    FPU->sw &= (uint16_t)~SW_C1;
+    FPU->sw &= (u16)~SW_C1;
     push(c, v);
 }
 
@@ -504,7 +504,7 @@ static void x_fld_st(b32_cpu *c, const b32_insn *in)
 static void x_fst_mem(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
-    uint32_t a;
+    u32 a;
     b32_f80 v;
     begin(c, in, &e);
     a = b32_ea(c, in);
@@ -514,14 +514,14 @@ static void x_fst_mem(b32_cpu *c, const b32_insn *in)
     } else v = st(c, 0);
     switch (in->imm) {
     case 0: {
-        uint32_t r = f80_to_f32(&e, v);
+        u32 r = f80_to_f32(&e, v);
         b32_probe_write(c, a, 4);
         if (finish(c, &e, 0)) return;
         b32_wr32(c, a, r);
         break;
     }
     case 1: {
-        uint64_t r = f80_to_f64(&e, v);
+        u64 r = f80_to_f64(&e, v);
         b32_probe_write(c, a, 8);
         if (finish(c, &e, 0)) return;
         b32_wr64(c, a, r);
@@ -529,7 +529,7 @@ static void x_fst_mem(b32_cpu *c, const b32_insn *in)
     }
     default:
         wr80(c, a, v);
-        FPU->sw &= (uint16_t)~SW_C1;
+        FPU->sw &= (u16)~SW_C1;
         break;
     }
     if (in->op) pop(c);
@@ -539,30 +539,30 @@ static void x_fst_mem(b32_cpu *c, const b32_insn *in)
 static void x_fist(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
-    uint32_t a;
-    int64_t v;
-    unsigned bits = in->imm;
+    u32 a;
+    s64 v;
+    u32 bits = in->imm;
     begin(c, in, &e);
     a = b32_ea(c, in);
     b32_probe_write(c, a, bits / 8);
     if (is_empty(c, 0)) {
         if (stack_underflow(c)) return;
-        v = -(int64_t)(1ull << (bits - 2)) * 2;
+        v = -(s64)(1ull << (bits - 2)) * 2;
     } else {
         v = f80_to_int(&e, st(c, 0), bits, (in->op >> 1) & 1);
         if (finish(c, &e, 0)) return;
     }
-    if (bits == 16) b32_wr16(c, a, (uint32_t)v);
-    else if (bits == 32) b32_wr32(c, a, (uint32_t)v);
-    else b32_wr64(c, a, (uint64_t)v);
+    if (bits == 16) b32_wr16(c, a, (u32)v);
+    else if (bits == 32) b32_wr32(c, a, (u32)v);
+    else b32_wr64(c, a, (u64)v);
     if (in->op & 1) pop(c);
 }
 
 static void x_fbstp(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
-    uint32_t a;
-    uint8_t bcd[10];
+    u32 a;
+    u8 bcd[10];
     int k;
     begin(c, in, &e);
     a = b32_ea(c, in);
@@ -575,7 +575,7 @@ static void x_fbstp(b32_cpu *c, const b32_insn *in)
         f80_to_bcd(&e, st(c, 0), bcd);
         if (finish(c, &e, 0)) return;
     }
-    for (k = 0; k < 10; k++) b32_wr8(c, a + (uint32_t)k, bcd[k]);
+    for (k = 0; k < 10; k++) b32_wr8(c, a + (u32)k, bcd[k]);
     pop(c);
 }
 
@@ -588,21 +588,21 @@ static void x_fst_st(b32_cpu *c, const b32_insn *in)
         if (stack_underflow(c)) return;
         set_st(c, in->rm, f80_indefinite);
     } else set_st(c, in->rm, st(c, 0));
-    FPU->sw &= (uint16_t)~SW_C1;
+    FPU->sw &= (u16)~SW_C1;
     if (in->op) pop(c);
 }
 
 static void x_fxch(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
-    unsigned i = in->rm;
+    u32 i = in->rm;
     b32_f80 a, b;
     begin(c, in, &e);
     if (is_empty(c, 0) || is_empty(c, i)) {
         if (stack_underflow(c)) return;
         if (is_empty(c, 0)) set_st(c, 0, f80_indefinite);
         if (is_empty(c, i)) set_st(c, i, f80_indefinite);
-    } else FPU->sw &= (uint16_t)~SW_C1;
+    } else FPU->sw &= (u16)~SW_C1;
     a = st(c, 0); b = st(c, i);
     set_st(c, 0, b);
     set_st(c, i, a);
@@ -627,7 +627,7 @@ static void x_fldconst(b32_cpu *c, const b32_insn *in)
     /* 64-bit significands rounded to nearest, and whether the next bits
      * were above (1: rounding down or toward zero gives one less) or below
      * (-1: rounding up gives one more) */
-    static const struct { uint64_t m; uint16_t se; int adj; } k[7] = {
+    static const struct { u64 m; u16 se; int adj; } k[7] = {
         { 0x8000000000000000ull, 0x3FFF, 0 },
         { 0xD49A784BCD1B8AFEull, 0x4000, -1 },
         { 0xB8AA3B295C17F0BCull, 0x3FFF, 1 },
@@ -643,7 +643,7 @@ static void x_fldconst(b32_cpu *c, const b32_insn *in)
     v.se = k[in->op].se;
     if (k[in->op].adj > 0 && (e.rc == F80_RD || e.rc == F80_RZ)) v.m--;
     if (k[in->op].adj < 0 && e.rc == F80_RU) v.m++;
-    FPU->sw &= (uint16_t)~SW_C1;
+    FPU->sw &= (u16)~SW_C1;
     push(c, v);
 }
 
@@ -656,14 +656,14 @@ enum { U_CHS, U_ABS, U_TST, U_XAM, U_SQRT, U_RNDINT, U_SIN, U_COS, U_F2XM1, U_TA
 /* Reduces |x| (below 2^63) modulo pi/2 the way the x87 does, with a 66-bit
  * pi/2, so that large arguments give the hardware's answers. Returns the
  * remainder in [-pi/4, pi/4] and sets *quad to the quotient modulo 4. */
-static double reduce_pi2(b32_f80 x, unsigned *quad)
+static f64 reduce_pi2(b32_f80 x, u32 *quad)
 {
     /* pi/2 = (P_HI:P_LO) * 2^-65, a 66-bit integer split 2 + 64 bits */
-    static const uint64_t P_HI = 3, P_LO = 0x243F6A8885A308D3ull;
-    uint64_t hi = 0, lo = x.m;
-    unsigned q = 0;
+    static const u64 P_HI = 3, P_LO = 0x243F6A8885A308D3ull;
+    u64 hi = 0, lo = x.m;
+    u32 q = 0;
     int s, exp = F80_EXP(x) ? (int)F80_EXP(x) : 1;
-    double d = fabs(f80_to_double(x));
+    f64 d = fabs(f80_to_double(x));
     if (d < 0.78539816339744830962) { *quad = 0; return d; }
     /* |x| = m * 2^(exp - 16383 - 63), so |x| / (pi/2) = m * 2^s / P */
     for (s = exp - 16383 - 63 + 65; s > 0; s--) {
@@ -678,21 +678,21 @@ static double reduce_pi2(b32_f80 x, unsigned *quad)
     }
     /* remainder above pi/4: take the next multiple instead */
     if (hi > 1 || (hi == 1 && lo > (P_LO >> 1 | (P_HI & 1) << 63))) {
-        uint64_t nh = P_HI - hi - (P_LO < lo), nl = P_LO - lo;
+        u64 nh = P_HI - hi - (P_LO < lo), nl = P_LO - lo;
         *quad = (q + 1) & 3;
-        return -ldexp(ldexp((double)nh, 64) + (double)nl, -65);
+        return -ldexp(ldexp((f64)nh, 64) + (f64)nl, -65);
     }
     *quad = q & 3;
-    return ldexp(ldexp((double)hi, 64) + (double)lo, -65);
+    return ldexp(ldexp((f64)hi, 64) + (f64)lo, -65);
 }
 
 /* sin, cos or tan (op U_SIN, U_COS or U_TAN) of x. Returns 0 when |x| is
  * 2^63 or more (out of range: C2 is set and nothing changes). */
-static int trig(f80_env *e, unsigned op, b32_f80 x, b32_f80 *out)
+static int trig(f80_env *e, u32 op, b32_f80 x, b32_f80 *out)
 {
     int k = f80_class(x), neg = F80_SIGN(x) != 0;
-    unsigned q;
-    double r, v;
+    u32 q;
+    f64 r, v;
     if (k == F80_ZERO) { *out = op == U_COS ? F_ONE : x; return 1; }
     if (k == F80_INF) { e->exc |= F80_IE; *out = f80_indefinite; return 1; }
     if (F80_EXP(x) >= 0x3FFF + 63) return 0;
@@ -742,7 +742,7 @@ static void x_unary(b32_cpu *c, const b32_insn *in)
     int k;
     begin(c, in, &e);
     host_cw_back(c);
-    if (in->op == U_SIN || in->op == U_COS) FPU->sw &= (uint16_t)~SW_C2;
+    if (in->op == U_SIN || in->op == U_COS) FPU->sw &= (u16)~SW_C2;
     if (is_empty(c, 0)) {
         if (in->op == U_XAM) { set_cc(c, SW_C3 | SW_C0 | ((st(c, 0).se >> 6) & SW_C1)); return; }
         if (stack_underflow(c)) return;
@@ -753,8 +753,8 @@ static void x_unary(b32_cpu *c, const b32_insn *in)
     x = st(c, 0);
     k = f80_class(x);
     switch (in->op) {
-    case U_CHS: x.se ^= 0x8000; set_st(c, 0, x); FPU->sw &= (uint16_t)~SW_C1; return;
-    case U_ABS: x.se &= 0x7FFF; set_st(c, 0, x); FPU->sw &= (uint16_t)~SW_C1; return;
+    case U_CHS: x.se ^= 0x8000; set_st(c, 0, x); FPU->sw &= (u16)~SW_C1; return;
+    case U_ABS: x.se &= 0x7FFF; set_st(c, 0, x); FPU->sw &= (u16)~SW_C1; return;
     case U_TST: {
         b32_f80 z = { 0, 0 };
         int rel = f80_compare(&e, x, z, 0);
@@ -763,7 +763,7 @@ static void x_unary(b32_cpu *c, const b32_insn *in)
         return;
     }
     case U_XAM: {
-        unsigned cc;
+        u32 cc;
         switch (k) {
         case F80_UNSUPPORTED: cc = 0; break;
         case F80_QNAN: case F80_SNAN: cc = SW_C0; break;
@@ -782,12 +782,12 @@ static void x_unary(b32_cpu *c, const b32_insn *in)
 #if B32_HOST_X87
         if (host_trans_ok(c) && host_trans_arg(x) && F80_EXP(x) < 0x3FFF + 63) {
             host_trans(c, &e, in->op == U_SIN ? HT_SIN : HT_COS, x, x, &r, NULL);
-            FPU->sw &= (uint16_t)~SW_C2;
+            FPU->sw &= (u16)~SW_C2;
             break;
         }
 #endif
         if (!trig(&e, in->op, x, &r)) { FPU->sw |= SW_C2; return; }
-        FPU->sw &= (uint16_t)~SW_C2;
+        FPU->sw &= (u16)~SW_C2;
         break;
     default: /* f2xm1 */
         if (f80_nan1(&e, x, &r)) break;
@@ -804,7 +804,7 @@ static void x_unary(b32_cpu *c, const b32_insn *in)
             f80_env e2 = e;
             e2.pc = 64;
             r = f80_mul(&e2, x, ln2);
-            e.exc |= e2.exc & ~(unsigned)F80_C1;
+            e.exc |= e2.exc & ~(u32)F80_C1;
         } else {
             r = f80_from_double(&e, expm1(f80_to_double(x) * 0.69314718055994530942));
         }
@@ -822,7 +822,7 @@ static void x_push2(b32_cpu *c, const b32_insn *in)
     int k;
     begin(c, in, &e);
     host_cw_back(c);
-    if (in->op != 2) FPU->sw &= (uint16_t)~SW_C2;
+    if (in->op != 2) FPU->sw &= (u16)~SW_C2;
     if (is_empty(c, 0)) {
         if (stack_underflow(c)) return;
         set_st(c, 0, f80_indefinite);
@@ -855,12 +855,12 @@ static void x_push2(b32_cpu *c, const b32_insn *in)
             trig(&e, U_TAN, x, &r0);
             r1 = F_ONE;
         }
-        FPU->sw &= (uint16_t)~SW_C2;
+        FPU->sw &= (u16)~SW_C2;
     } else {                                 /* fsincos: st0 = sin, push cos */
 #if B32_HOST_X87
         if (host_trans_ok(c) && host_trans_arg(x) && F80_EXP(x) < 0x3FFF + 63) {
             host_trans(c, &e, HT_SINCOS, x, x, &r0, &r1);
-            FPU->sw &= (uint16_t)~SW_C2;
+            FPU->sw &= (u16)~SW_C2;
             if (finish(c, &e, 0)) return;
             set_st(c, 0, r0);
             push(c, r1);
@@ -869,7 +869,7 @@ static void x_push2(b32_cpu *c, const b32_insn *in)
 #endif
         if (!trig(&e, U_SIN, x, &r0)) { FPU->sw |= SW_C2; return; }
         trig(&e, U_COS, x, &r1);
-        FPU->sw &= (uint16_t)~SW_C2;
+        FPU->sw &= (u16)~SW_C2;
     }
     if (finish(c, &e, 0)) return;
     set_st(c, 0, r0);
@@ -881,19 +881,19 @@ enum { B_YL2X, B_YL2XP1, B_PATAN, B_SCALE, B_PREM, B_PREM1 };
 
 /* The value of a finite x scaled by 2^-shift, as a double (inf or 0 when
  * out of range), and the exponent of x's top set bit. */
-static double scaled(b32_f80 x, int shift)
+static f64 scaled(b32_f80 x, int shift)
 {
     int ex = F80_EXP(x) ? (int)F80_EXP(x) : 1;
-    double d;
+    f64 d;
     if (f80_class(x) == F80_INF) d = INFINITY;
-    else d = ldexp((double)x.m, ex - 16383 - 63 - shift);
+    else d = ldexp((f64)x.m, ex - 16383 - 63 - shift);
     return F80_SIGN(x) ? -d : d;
 }
 
 static int top_exp(b32_f80 x)
 {
     int ex = F80_EXP(x) ? (int)F80_EXP(x) : 1, n = 0;
-    uint64_t m = x.m;
+    u64 m = x.m;
     if (!m) return -20000;
     while (!(m >> 63)) { m <<= 1; n++; }
     return ex - 16383 - n;
@@ -945,7 +945,7 @@ static b32_f80 log2_of(f80_env *e, b32_f80 x, int plus1, b32_f80 y)
             l = f80_sub(&e2, x, F_ONE);
             l = f80_from_double(e, log1p(f80_to_double(l)) * 1.44269504088896340736);
         } else {
-            l = f80_from_double(e, (double)ex + log2(scaled(x, ex)));
+            l = f80_from_double(e, (f64)ex + log2(scaled(x, ex)));
         }
     } else {
         if (kx == F80_ZERO) {
@@ -968,7 +968,7 @@ static b32_f80 log2_of(f80_env *e, b32_f80 x, int plus1, b32_f80 y)
             if (ex < -16000 && top_exp(y) > 0) return mul_inexact(e, mul_inexact(e, x, y), F_LOG2E);
             return mul_inexact(e, mul_inexact(e, x, F_LOG2E), y);
         }
-        if (ex > 60) l = f80_from_double(e, (double)ex + log2(scaled(x, ex)));
+        if (ex > 60) l = f80_from_double(e, (f64)ex + log2(scaled(x, ex)));
         else l = f80_from_double(e, log1p(scaled(x, 0)) * 1.44269504088896340736);
     }
     if (ky == F80_INF) return f80_make(F80_SIGN(y) ^ F80_SIGN(l), 0x7FFF, 0x8000000000000000ull);
@@ -992,7 +992,7 @@ static b32_f80 patan(f80_env *e, b32_f80 y, b32_f80 x)
         e2.pc = 64;
         e2.exc = 0;
         r = f80_div(&e2, y, x);
-        e->exc |= e2.exc & ~(unsigned)F80_C1;
+        e->exc |= e2.exc & ~(u32)F80_C1;
         if (F80_EXP(r) == 0 && r.m) e->exc |= F80_UE;
         return r;
     }
@@ -1010,7 +1010,7 @@ static void x_binary(b32_cpu *c, const b32_insn *in)
     b32_f80 x, y, r;
     begin(c, in, &e);
     host_cw_back(c);
-    if (in->op >= B_PREM) FPU->sw &= (uint16_t)~SW_C2;
+    if (in->op >= B_PREM) FPU->sw &= (u16)~SW_C2;
     if (is_empty(c, 0) || is_empty(c, 1)) {
         if (stack_underflow(c)) return;
         if (in->op <= B_PATAN) { set_st(c, 1, f80_indefinite); pop(c); }
@@ -1038,13 +1038,13 @@ static void x_binary(b32_cpu *c, const b32_insn *in)
         set_st(c, 0, r);
         return;
     default: {
-        unsigned q;
+        u32 q;
         int partial;
         r = f80_rem(&e, x, y, in->op == B_PREM1, &q, &partial);
         if (finish(c, &e, 1)) return;
         set_st(c, 0, r);
         /* a NaN result leaves C0 and C3 alone; a partial one clears them */
-        if (is_nan_class(f80_class(r))) FPU->sw &= (uint16_t)~(SW_C1 | SW_C2);
+        if (is_nan_class(f80_class(r))) FPU->sw &= (u16)~(SW_C1 | SW_C2);
         else if (partial) set_cc(c, SW_C2);
         else set_cc(c, ((q & 4) ? SW_C0 : 0) | ((q & 2) ? SW_C3 : 0) | ((q & 1) ? SW_C1 : 0));
         return;
@@ -1057,12 +1057,12 @@ static void x_binary(b32_cpu *c, const b32_insn *in)
 
 /* ---- control ----------------------------------------------------------------- */
 
-static uint16_t full_sw(const b32_cpu *c)
+static u16 full_sw(const b32_cpu *c)
 {
-    return (uint16_t)((FPU->sw & ~0x3800u) | ((unsigned)FPU->top << 11));
+    return (u16)((FPU->sw & ~0x3800u) | ((u32)FPU->top << 11));
 }
 
-static unsigned tag_of(const b32_cpu *c, unsigned p)
+static u32 tag_of(const b32_cpu *c, u32 p)
 {
     if ((FPU->empty >> p) & 1) return 3;
     switch (f80_class(FPU->st[p])) {
@@ -1072,35 +1072,35 @@ static unsigned tag_of(const b32_cpu *c, unsigned p)
     }
 }
 
-static uint16_t full_tw(const b32_cpu *c)
+static u16 full_tw(const b32_cpu *c)
 {
-    unsigned p, tw = 0;
+    u32 p, tw = 0;
     for (p = 0; p < 8; p++) tw |= tag_of(c, p) << (2 * p);
-    return (uint16_t)tw;
+    return (u16)tw;
 }
 
-static void set_sw(b32_cpu *c, uint16_t sw)
+static void set_sw(b32_cpu *c, u16 sw)
 {
-    FPU->top = (uint8_t)((sw >> 11) & 7);
-    FPU->sw = (uint16_t)(sw & ~0x3800u);
+    FPU->top = (u8)((sw >> 11) & 7);
+    FPU->sw = (u16)(sw & ~0x3800u);
 }
 
-static void set_tw(b32_cpu *c, uint16_t tw)
+static void set_tw(b32_cpu *c, u16 tw)
 {
-    unsigned p;
+    u32 p;
     FPU->empty = 0;
-    for (p = 0; p < 8; p++) if (((tw >> (2 * p)) & 3) == 3) FPU->empty |= (uint8_t)(1u << p);
+    for (p = 0; p < 8; p++) if (((tw >> (2 * p)) & 3) == 3) FPU->empty |= (u8)(1u << p);
 }
 
 static void x_fninit(b32_cpu *c, const b32_insn *in) { (void)in; fpu_init(c); }
-static void x_fnclex(b32_cpu *c, const b32_insn *in) { (void)in; FPU->sw &= (uint16_t)~(SW_EXC | SW_SF | SW_ES | SW_B); }
+static void x_fnclex(b32_cpu *c, const b32_insn *in) { (void)in; FPU->sw &= (u16)~(SW_EXC | SW_SF | SW_ES | SW_B); }
 static void x_fldcw(b32_cpu *c, const b32_insn *in)
 {
-    uint16_t cw = (uint16_t)b32_rd16(c, b32_ea(c, in));
+    u16 cw = (u16)b32_rd16(c, b32_ea(c, in));
     FPU->cw = CW_LOAD(cw);
     /* unmasking a pending exception makes it an error at the next insn */
     if (FPU->sw & ~FPU->cw & SW_EXC) FPU->sw |= SW_ES | SW_B;
-    else FPU->sw &= (uint16_t)~(SW_ES | SW_B);
+    else FPU->sw &= (u16)~(SW_ES | SW_B);
 }
 static void x_fnstcw(b32_cpu *c, const b32_insn *in) { b32_wr16(c, b32_ea(c, in), FPU->cw); }
 static void x_fnstsw(b32_cpu *c, const b32_insn *in) { b32_wr16(c, b32_ea(c, in), full_sw(c)); }
@@ -1111,7 +1111,7 @@ static void x_ffree(b32_cpu *c, const b32_insn *in)
     f80_env e;
     begin(c, in, &e);
     set_cc(c, 0);
-    FPU->empty |= (uint8_t)(1u << phys(c, in->rm));
+    FPU->empty |= (u8)(1u << phys(c, in->rm));
     if (in->op) pop(c);        /* ffreep */
 }
 
@@ -1119,8 +1119,8 @@ static void x_incdec(b32_cpu *c, const b32_insn *in)
 {
     f80_env e;
     begin(c, in, &e);
-    FPU->top = (uint8_t)((FPU->top + (in->op ? 1u : 7u)) & 7);
-    FPU->sw &= (uint16_t)~SW_C1;
+    FPU->top = (u8)((FPU->top + (in->op ? 1u : 7u)) & 7);
+    FPU->sw &= (u16)~SW_C1;
 }
 
 static void x_fnop(b32_cpu *c, const b32_insn *in) { f80_env e; begin(c, in, &e); }
@@ -1134,9 +1134,9 @@ const b32_handler b32_h_fwait = fwait_fn;
 
 /* fnstenv / fldenv / fnsave / frstor. in->osz selects the 16- or 32-bit
  * layout; in->op: 0 stenv 1 ldenv 2 save 3 rstor */
-static uint32_t env_size(const b32_insn *in) { return in->osz == 2 ? 14 : 28; }
+static u32 env_size(const b32_insn *in) { return in->osz == 2 ? 14 : 28; }
 
-static void store_env(b32_cpu *c, const b32_insn *in, uint32_t a)
+static void store_env(b32_cpu *c, const b32_insn *in, u32 a)
 {
     if (in->osz == 2) {
         b32_wr16(c, a + 0, FPU->cw);
@@ -1151,36 +1151,36 @@ static void store_env(b32_cpu *c, const b32_insn *in, uint32_t a)
         b32_wr32(c, a + 4, 0xFFFF0000u | full_sw(c));
         b32_wr32(c, a + 8, 0xFFFF0000u | full_tw(c));
         b32_wr32(c, a + 12, FPU->fip);
-        b32_wr32(c, a + 16, c->seg_sel[B32_CS] | ((uint32_t)(FPU->fop & 0x7FF) << 16));
+        b32_wr32(c, a + 16, c->seg_sel[B32_CS] | ((u32)(FPU->fop & 0x7FF) << 16));
         b32_wr32(c, a + 20, FPU->fdp);
         b32_wr32(c, a + 24, 0xFFFF0000u | c->seg_sel[B32_DS]);
     }
 }
 
-static void load_env(b32_cpu *c, const b32_insn *in, uint32_t a)
+static void load_env(b32_cpu *c, const b32_insn *in, u32 a)
 {
     if (in->osz == 2) {
         FPU->cw = CW_LOAD(b32_rd16(c, a));
-        set_sw(c, (uint16_t)b32_rd16(c, a + 2));
-        set_tw(c, (uint16_t)b32_rd16(c, a + 4));
+        set_sw(c, (u16)b32_rd16(c, a + 2));
+        set_tw(c, (u16)b32_rd16(c, a + 4));
         FPU->fip = b32_rd16(c, a + 6);
         FPU->fdp = b32_rd16(c, a + 10);
         FPU->fop = 0;
     } else {
         FPU->cw = CW_LOAD(b32_rd16(c, a));
-        set_sw(c, (uint16_t)b32_rd16(c, a + 4));
-        set_tw(c, (uint16_t)b32_rd16(c, a + 8));
+        set_sw(c, (u16)b32_rd16(c, a + 4));
+        set_tw(c, (u16)b32_rd16(c, a + 8));
         FPU->fip = b32_rd32(c, a + 12);
-        FPU->fop = (uint16_t)((b32_rd32(c, a + 16) >> 16) & 0x7FF);
+        FPU->fop = (u16)((b32_rd32(c, a + 16) >> 16) & 0x7FF);
         FPU->fdp = b32_rd32(c, a + 20);
     }
     if (FPU->sw & ~FPU->cw & SW_EXC) FPU->sw |= SW_ES | SW_B;
-    else FPU->sw &= (uint16_t)~(SW_ES | SW_B);
+    else FPU->sw &= (u16)~(SW_ES | SW_B);
 }
 
 static void x_env(b32_cpu *c, const b32_insn *in)
 {
-    uint32_t a = b32_ea(c, in), n = env_size(in), i;
+    u32 a = b32_ea(c, in), n = env_size(in), i;
     switch (in->op) {
     case 0:
         b32_probe_write(c, a, n);
@@ -1206,7 +1206,7 @@ static void x_env(b32_cpu *c, const b32_insn *in)
         b32_probe_read(c, a, n + 80);
         for (i = 0; i < 8; i++) {
             regs[i].m = b32_rd64(c, a + n + 10 * i);
-            regs[i].se = (uint16_t)b32_rd16(c, a + n + 10 * i + 8);
+            regs[i].se = (u16)b32_rd16(c, a + n + 10 * i + 8);
         }
         load_env(c, in, a);
         for (i = 0; i < 8; i++) FPU->st[phys(c, i)] = regs[i];
@@ -1218,22 +1218,22 @@ static void x_env(b32_cpu *c, const b32_insn *in)
 /* fxsave / fxrstor (0F AE /0, /1) and ldmxcsr / stmxcsr (/2, /3) */
 #define MXCSR_MASK 0xFFFFu
 
-static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
-static void put32(uint8_t *p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
-static void put64(uint8_t *p, uint64_t v) { put32(p, (uint32_t)v); put32(p + 4, (uint32_t)(v >> 32)); }
-static uint32_t get16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
-static uint32_t get32(const uint8_t *p) { return get16(p) | get16(p + 2) << 16; }
-static uint64_t get64(const uint8_t *p) { return get32(p) | (uint64_t)get32(p + 4) << 32; }
+static void put16(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
+static void put32(u8 *p, u32 v) { put16(p, v); put16(p + 2, v >> 16); }
+static void put64(u8 *p, u64 v) { put32(p, (u32)v); put32(p + 4, (u32)(v >> 32)); }
+static u32 get16(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8; }
+static u32 get32(const u8 *p) { return get16(p) | get16(p + 2) << 16; }
+static u64 get64(const u8 *p) { return get32(p) | (u64)get32(p + 4) << 32; }
 
-void b32_cpu_get_fxstate(const b32_cpu *c, uint8_t out[512])
+void b32_cpu_get_fxstate(const b32_cpu *c, u8 out[512])
 {
-    unsigned i, abridged = 0;
+    u32 i, abridged = 0;
     b32_jit_unpark((b32_cpu *)(uintptr_t)c);
     memset(out, 0, 512);
     for (i = 0; i < 8; i++) if (!((FPU->empty >> i) & 1)) abridged |= 1u << i;
     put16(out + 0, FPU->cw);
     put16(out + 2, full_sw(c));
-    out[4] = (uint8_t)abridged;
+    out[4] = (u8)abridged;
     put16(out + 6, FPU->fop);
     put32(out + 8, FPU->fip);
     put32(out + 12, c->seg_sel[B32_CS]);
@@ -1249,35 +1249,35 @@ void b32_cpu_get_fxstate(const b32_cpu *c, uint8_t out[512])
     for (i = 0; i < 8; i++) memcpy(out + 160 + 16 * i, c->xmm[i].b, 16);
 }
 
-b32_status b32_cpu_set_fxstate(b32_cpu *c, const uint8_t in[512])
+b32_status b32_cpu_set_fxstate(b32_cpu *c, const u8 in[512])
 {
-    unsigned i;
-    uint32_t mx = get32(in + 24);
+    u32 i;
+    u32 mx = get32(in + 24);
     b32_jit_unpark(c);
     if (mx & ~MXCSR_MASK) return B32_ERR_INVAL;
     FPU->cw = CW_LOAD(get16(in));
-    set_sw(c, (uint16_t)get16(in + 2));
-    FPU->empty = (uint8_t)~in[4];
-    FPU->fop = (uint16_t)(get16(in + 6) & 0x7FF);
+    set_sw(c, (u16)get16(in + 2));
+    FPU->empty = (u8)~in[4];
+    FPU->fop = (u16)(get16(in + 6) & 0x7FF);
     FPU->fip = get32(in + 8);
     FPU->fdp = get32(in + 16);
     c->mxcsr = mx;
     for (i = 0; i < 8; i++) {
         b32_f80 v;
         v.m = get64(in + 32 + 16 * i);
-        v.se = (uint16_t)get16(in + 40 + 16 * i);
+        v.se = (u16)get16(in + 40 + 16 * i);
         FPU->st[phys(c, i)] = v;
     }
     for (i = 0; i < 8; i++) memcpy(c->xmm[i].b, in + 160 + 16 * i, 16);
     if (FPU->sw & ~FPU->cw & SW_EXC) FPU->sw |= SW_ES | SW_B;
-    else FPU->sw &= (uint16_t)~(SW_ES | SW_B);
+    else FPU->sw &= (u16)~(SW_ES | SW_B);
     return B32_OK;
 }
 
 static void fxsave_fn(b32_cpu *c, const b32_insn *in)
 {
-    uint32_t a = b32_ea(c, in), i;
-    uint8_t buf[512];
+    u32 a = b32_ea(c, in), i;
+    u8 buf[512];
     if (a & 15) b32_raise(c, B32_EXIT_GP);
     b32_probe_write(c, a, 512);
     b32_cpu_get_fxstate(c, buf);
@@ -1286,8 +1286,8 @@ static void fxsave_fn(b32_cpu *c, const b32_insn *in)
 
 static void fxrstor_fn(b32_cpu *c, const b32_insn *in)
 {
-    uint32_t a = b32_ea(c, in), i;
-    uint8_t buf[512];
+    u32 a = b32_ea(c, in), i;
+    u8 buf[512];
     if (a & 15) b32_raise(c, B32_EXIT_GP);
     b32_probe_read(c, a, 512);
     for (i = 0; i < 512; i += 4) put32(buf + i, b32_rd32(c, a + i));
@@ -1296,7 +1296,7 @@ static void fxrstor_fn(b32_cpu *c, const b32_insn *in)
 
 static void ldmxcsr_fn(b32_cpu *c, const b32_insn *in)
 {
-    uint32_t v = b32_rd32(c, b32_ea(c, in));
+    u32 v = b32_rd32(c, b32_ea(c, in));
     if (v & ~MXCSR_MASK) b32_raise(c, B32_EXIT_GP);
     c->mxcsr = v;
 }
@@ -1307,11 +1307,11 @@ const b32_handler b32_h_fxsave = fxsave_fn, b32_h_fxrstor = fxrstor_fn,
 
 /* ---- decoding ------------------------------------------------------------------- */
 
-#define SEL(f, o, i) do { in->fn = (f); in->op = (uint8_t)(o); in->imm = (i); } while (0)
+#define SEL(f, o, i) do { in->fn = (f); in->op = (u8)(o); in->imm = (i); } while (0)
 
-void b32_x87_select(b32_insn *in, unsigned opcode, unsigned m)
+void b32_x87_select(b32_insn *in, u32 opcode, u32 m)
 {
-    unsigned x = opcode & 7, r = (m >> 3) & 7, i = m & 7;
+    u32 x = opcode & 7, r = (m >> 3) & 7, i = m & 7;
     in->imm2 = (x << 8) | m;
     in->fn = b32_h_ud;
     if (in->mem) {
@@ -1365,7 +1365,7 @@ void b32_x87_select(b32_insn *in, unsigned opcode, unsigned m)
             }
         }
     }
-    in->rm = (uint8_t)i;
+    in->rm = (u8)i;
     switch (x) {
     case 0: SEL(x_arith_reg, r, 0); return;
     case 4:
@@ -1417,13 +1417,13 @@ void b32_x87_select(b32_insn *in, unsigned opcode, unsigned m)
             }
         }
     case 2: {
-        static const uint8_t cc[4] = { 2, 4, 6, 0xA };            /* b e be u */
+        static const u8 cc[4] = { 2, 4, 6, 0xA };                 /* b e be u */
         if (r < 4) { SEL(x_fcmov, cc[r], 0); return; }
         if (r == 5 && i == 1) { SEL(x_fcom_misc, 1, 2); return; }   /* fucompp */
         return;
     }
     case 3: {
-        static const uint8_t cc[4] = { 3, 5, 7, 0xB };            /* nb ne nbe nu */
+        static const u8 cc[4] = { 3, 5, 7, 0xB };                 /* nb ne nbe nu */
         if (r < 4) { SEL(x_fcmov, cc[r], 0); return; }
         if (r == 4) {
             if (i == 2) SEL(x_fnclex, 0, 0);
@@ -1466,15 +1466,15 @@ void b32_x87_select(b32_insn *in, unsigned opcode, unsigned m)
  * handlers here. 0: leave it to the handler. Otherwise B32_X87J_* bits,
  * with the memory operand's size in bits 8..15. BCD, fisttp (SSE3), finit
  * and the environment instructions stay with the handlers. */
-unsigned b32_x87_jit_class(const b32_insn *in)
+u32 b32_x87_jit_class(const b32_insn *in)
 {
-    static const uint8_t amem[4] = { 4, 4, 8, 2 };          /* by MF32 MI32 MF64 MI16 */
-    static const uint8_t ld[6] = { 4, 8, 10, 2, 4, 8 };
+    static const u8 amem[4] = { 4, 4, 8, 2 };               /* by MF32 MI32 MF64 MI16 */
+    static const u8 ld[6] = { 4, 8, 10, 2, 4, 8 };
     b32_handler f = in->fn;
     if (f == b32_h_fwait) return B32_X87J_CTRL;
-    if (f == x_arith_mem) return B32_X87J_RD | (unsigned)amem[in->imm & 3] << 8;
-    if (f == x_fld_mem) return in->imm < 6 ? B32_X87J_RD | (unsigned)ld[in->imm] << 8 : 0;
-    if (f == x_fst_mem) return B32_X87J_WR | (unsigned)ld[in->imm] << 8;
+    if (f == x_arith_mem) return B32_X87J_RD | (u32)amem[in->imm & 3] << 8;
+    if (f == x_fld_mem) return in->imm < 6 ? B32_X87J_RD | (u32)ld[in->imm] << 8 : 0;
+    if (f == x_fst_mem) return B32_X87J_WR | (u32)ld[in->imm] << 8;
     if (f == x_fist) return (in->op & 2) ? 0 : B32_X87J_WR | (in->imm / 8) << 8;
     if (f == x_arith_reg || f == x_fcom_misc || f == x_fld_st || f == x_fst_st || f == x_fxch ||
         f == x_fldconst || f == x_ffree || f == x_incdec || f == x_fnop)
@@ -1497,9 +1497,9 @@ unsigned b32_x87_jit_class(const b32_insn *in)
  * status and tag words, instruction and operand pointers, then st(0) to
  * st(7) in stack order). Returns 0, building nothing, when the host must
  * not run this state: an exception unmasked or one pending. */
-int b32_x87_to_image(b32_cpu *c, uint8_t img[108])
+int b32_x87_to_image(b32_cpu *c, u8 img[108])
 {
-    unsigned i;
+    u32 i;
     if ((FPU->cw & SW_EXC) != SW_EXC || (FPU->sw & SW_ES)) return 0;
     memset(img, 0, 28);
     put32(img, 0xFFFF0000u | FPU->cw);
@@ -1515,16 +1515,16 @@ int b32_x87_to_image(b32_cpu *c, uint8_t img[108])
 
 /* Reads back what fnsave stored. fip, fop and fdp are not taken: the host's
  * are host addresses, and translated code keeps the guest's up to date. */
-void b32_x87_from_image(b32_cpu *c, const uint8_t img[108])
+void b32_x87_from_image(b32_cpu *c, const u8 img[108])
 {
-    unsigned i;
-    FPU->cw = (uint16_t)get16(img);
-    set_sw(c, (uint16_t)get16(img + 4));
-    set_tw(c, (uint16_t)get16(img + 8));
+    u32 i;
+    FPU->cw = (u16)get16(img);
+    set_sw(c, (u16)get16(img + 4));
+    set_tw(c, (u16)get16(img + 8));
     for (i = 0; i < 8; i++) {
         b32_f80 v;
         v.m = get64(img + 28 + 10 * i);
-        v.se = (uint16_t)get16(img + 36 + 10 * i);
+        v.se = (u16)get16(img + 36 + 10 * i);
         FPU->st[phys(c, i)] = v;
     }
 }
@@ -1545,12 +1545,12 @@ b32_f80 b32_fpu_pop80(b32_cpu *c)
     return v;
 }
 
-b32_f80 b32_fpu_st80(const b32_cpu *c, unsigned i)
+b32_f80 b32_fpu_st80(const b32_cpu *c, u32 i)
 {
     return is_empty(c, i & 7) ? f80_indefinite : st(c, i & 7);
 }
 
-void b32_cpu_fpu_push(b32_cpu *c, double d)
+void b32_cpu_fpu_push(b32_cpu *c, f64 d)
 {
     f80_env e;
     e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
@@ -1558,4 +1558,4 @@ void b32_cpu_fpu_push(b32_cpu *c, double d)
     push(c, f80_from_double(&e, d));
 }
 
-double b32_cpu_fpu_pop(b32_cpu *c) { b32_jit_unpark(c); return f80_to_double(b32_fpu_pop80(c)); }
+f64 b32_cpu_fpu_pop(b32_cpu *c) { b32_jit_unpark(c); return f80_to_double(b32_fpu_pop80(c)); }

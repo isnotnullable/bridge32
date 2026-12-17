@@ -29,9 +29,9 @@ const b32_f80 f80_indefinite = { 0xC000000000000000ull, 0xFFFF };
 
 /* ---- 64/128-bit helpers -------------------------------------------------- */
 
-typedef struct { uint64_t hi, lo; } u128;
+typedef struct { u64 hi, lo; } u128;
 
-static int clz64(uint64_t v)
+static int clz64(u64 v)
 {
     int n = 0;
     if (!v) return 64;
@@ -45,39 +45,39 @@ static int clz64(uint64_t v)
     return n;
 }
 
-static u128 mul64(uint64_t a, uint64_t b)
+static u128 mul64(u64 a, u64 b)
 {
     u128 r;
 #if defined(__SIZEOF_INT128__)
     unsigned __int128 p = (unsigned __int128)a * b;
-    r.hi = (uint64_t)(p >> 64);
-    r.lo = (uint64_t)p;
+    r.hi = (u64)(p >> 64);
+    r.lo = (u64)p;
 #elif defined(_MSC_VER) && defined(_M_X64)
     r.lo = _umul128(a, b, &r.hi);
 #else
-    uint64_t al = (uint32_t)a, ah = a >> 32, bl = (uint32_t)b, bh = b >> 32;
-    uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
-    uint64_t mid = (ll >> 32) + (uint32_t)lh + (uint32_t)hl;
-    r.lo = (mid << 32) | (uint32_t)ll;
+    u64 al = (u32)a, ah = a >> 32, bl = (u32)b, bh = b >> 32;
+    u64 ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+    u64 mid = (ll >> 32) + (u32)lh + (u32)hl;
+    r.lo = (mid << 32) | (u32)ll;
     r.hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
 #endif
     return r;
 }
 
 /* (hi:lo) / d with hi < d. */
-static uint64_t div128(uint64_t hi, uint64_t lo, uint64_t d, uint64_t *rem)
+static u64 div128(u64 hi, u64 lo, u64 d, u64 *rem)
 {
 #if defined(__SIZEOF_INT128__)
     unsigned __int128 n = ((unsigned __int128)hi << 64) | lo;
-    *rem = (uint64_t)(n % d);
-    return (uint64_t)(n / d);
+    *rem = (u64)(n % d);
+    return (u64)(n / d);
 #elif defined(_MSC_VER) && defined(_M_X64) && _MSC_VER >= 1920
     return _udiv128(hi, lo, d, rem);
 #else
-    uint64_t q = 0;
+    u64 q = 0;
     int i;
     for (i = 0; i < 64; i++) {
-        uint64_t top = hi >> 63;
+        u64 top = hi >> 63;
         hi = (hi << 1) | (lo >> 63);
         lo <<= 1;
         q <<= 1;
@@ -89,7 +89,7 @@ static uint64_t div128(uint64_t hi, uint64_t lo, uint64_t d, uint64_t *rem)
 }
 
 /* Shifts right by n, ORing every bit shifted out into bit 0. */
-static u128 shr_jam(u128 v, uint32_t n)
+static u128 shr_jam(u128 v, u32 n)
 {
     u128 r;
     if (n == 0) return v;
@@ -113,7 +113,7 @@ static u128 shr_jam(u128 v, uint32_t n)
 
 int f80_class(b32_f80 a)
 {
-    unsigned e = F80_EXP(a);
+    u32 e = F80_EXP(a);
     if (e == EXP_MAX) {
         if (!(a.m & JBIT)) return F80_UNSUPPORTED;
         if ((a.m << 1) == 0) return F80_INF;
@@ -123,11 +123,11 @@ int f80_class(b32_f80 a)
     return (a.m & JBIT) ? F80_NORMAL : F80_UNSUPPORTED;
 }
 
-b32_f80 f80_make(int sign, int32_t exp, uint64_t m)
+b32_f80 f80_make(int sign, s32 exp, u64 m)
 {
     b32_f80 r;
     r.m = m;
-    r.se = (uint16_t)((sign ? 0x8000 : 0) | (exp & 0x7FFF));
+    r.se = (u16)((sign ? 0x8000 : 0) | (exp & 0x7FFF));
     return r;
 }
 
@@ -136,10 +136,10 @@ static b32_f80 inf(int sign) { return f80_make(sign, EXP_MAX, JBIT); }
 
 /* Unpacks a finite nonzero operand (normal, denormal or pseudo-denormal)
  * into a normalised significand. */
-static void unpack(b32_f80 a, int32_t *e, uint64_t *m)
+static void unpack(b32_f80 a, s32 *e, u64 *m)
 {
-    int32_t ex = F80_EXP(a);
-    uint64_t sig = a.m;
+    s32 ex = F80_EXP(a);
+    u64 sig = a.m;
     if (ex == 0) {
         int s = clz64(sig);
         ex = 1 - s;
@@ -149,24 +149,24 @@ static void unpack(b32_f80 a, int32_t *e, uint64_t *m)
     *m = sig;
 }
 
-typedef struct { unsigned p; int32_t emin, emax; } fmt_t;
+typedef struct { u32 p; s32 emin, emax; } fmt_t;
 static const fmt_t FMT_EXT = { 64, 1, EXP_MAX - 1 };
 static const fmt_t FMT_DBL = { 53, BIAS - 1022, BIAS + 1023 };
 static const fmt_t FMT_SGL = { 24, BIAS - 126, BIAS + 127 };
 
 /* Rounds sig:extra to k = 64 - p bits dropped. Returns the increment
  * decision; *inexact is set when anything was dropped. */
-static int round_bits(const f80_env *e, int sign, uint64_t *sig, uint64_t extra, unsigned p, int *inexact)
+static int round_bits(const f80_env *e, int sign, u64 *sig, u64 extra, u32 p, int *inexact)
 {
-    unsigned k = 64 - p;
-    uint64_t lsb_bit, disc, half, rest;
+    u32 k = 64 - p;
+    u64 lsb_bit, disc, half, rest;
     int round, sticky, inc;
     if (k == 0) {
         round = (int)(extra >> 63);
         sticky = (extra << 1) != 0;
         lsb_bit = 1;
     } else {
-        uint64_t mask = (1ull << k) - 1;
+        u64 mask = (1ull << k) - 1;
         disc = *sig & mask;
         half = 1ull << (k - 1);
         rest = disc & (half - 1);
@@ -189,16 +189,16 @@ static int round_bits(const f80_env *e, int sign, uint64_t *sig, uint64_t extra,
  * sig.extra * 2^(exp - BIAS - 63). The result keeps the extended exponent
  * bias; a result below the format's normal range comes back with exponent
  * f->emin and bit 63 clear (the packers turn that into a denormal). */
-static b32_f80 round_pack(f80_env *e, int sign, int32_t exp, uint64_t sig, uint64_t extra, const fmt_t *f)
+static b32_f80 round_pack(f80_env *e, int sign, s32 exp, u64 sig, u64 extra, const fmt_t *f)
 {
     int inexact = 0, tiny = 0, inc;
-    uint64_t lsb = f->p == 64 ? 1 : 1ull << (64 - f->p);
+    u64 lsb = f->p == 64 ? 1 : 1ull << (64 - f->p);
 
     if (exp < f->emin) {
         /* tininess is detected after rounding, as on x86 */
-        uint64_t s2 = sig;
+        u64 s2 = sig;
         int ix;
-        int32_t e2 = exp;
+        s32 e2 = exp;
         if (round_bits(e, sign, &s2, extra, f->p, &ix)) {
             s2 += lsb;
             if (s2 == 0) e2++;
@@ -208,7 +208,7 @@ static b32_f80 round_pack(f80_env *e, int sign, int32_t exp, uint64_t sig, uint6
         {
             u128 v;
             v.hi = sig; v.lo = extra;
-            v = shr_jam(v, (uint32_t)(f->emin - exp));
+            v = shr_jam(v, (u32)(f->emin - exp));
             sig = v.hi; extra = v.lo;
             exp = f->emin;
         }
@@ -235,7 +235,7 @@ static b32_f80 round_pack(f80_env *e, int sign, int32_t exp, uint64_t sig, uint6
         default:     to_inf = 0; break;
         }
         if (to_inf) { e->exc |= F80_C1; return inf(sign); }
-        e->exc &= ~(unsigned)F80_C1;
+        e->exc &= ~(u32)F80_C1;
         return f80_make(sign, f->emax, f->p == 64 ? ~0ull : ~(lsb - 1));
     }
     if (sig == 0) return zero(sign);
@@ -249,7 +249,7 @@ static b32_f80 fix_ext(b32_f80 r)
     return r;
 }
 
-static b32_f80 round_ext(f80_env *e, int sign, int32_t exp, uint64_t sig, uint64_t extra, unsigned p)
+static b32_f80 round_ext(f80_env *e, int sign, s32 exp, u64 sig, u64 extra, u32 p)
 {
     fmt_t f = FMT_EXT;
     if (e->fmt) return round_pack(e, sign, exp, sig, extra, e->fmt == F80_FMT_SGL ? &FMT_SGL : &FMT_DBL);
@@ -280,7 +280,7 @@ int f80_nan2(f80_env *e, b32_f80 a, b32_f80 b, b32_f80 *out)
     if (na && nb) {
         if (ca != cb) *out = ca == F80_QNAN ? a : b;   /* the QNaN wins */
         else {
-            uint64_t ma = a.m | QBIT, mb = b.m | QBIT;
+            u64 ma = a.m | QBIT, mb = b.m | QBIT;
             *out = ma > mb ? a : mb > ma ? b : (F80_SIGN(a) ? b : a);
         }
     } else {
@@ -300,8 +300,8 @@ static void denormal_check(f80_env *e, b32_f80 a)
 static b32_f80 addsub(f80_env *e, b32_f80 a, b32_f80 b, int negate_b)
 {
     int ca, cb, sa, sb;
-    int32_t ea, eb;
-    uint64_t ma, mb;
+    s32 ea, eb;
+    u64 ma, mb;
     b32_f80 r;
     if (f80_nan2(e, a, b, &r)) return r;
     ca = f80_class(a); cb = f80_class(b);
@@ -321,7 +321,7 @@ static b32_f80 addsub(f80_env *e, b32_f80 a, b32_f80 b, int negate_b)
     unpack(b, &eb, &mb);
     /* make a the larger magnitude */
     if (eb > ea || (eb == ea && mb > ma)) {
-        int32_t te = ea; uint64_t tm = ma; int ts = sa;
+        s32 te = ea; u64 tm = ma; int ts = sa;
         ea = eb; ma = mb; sa = sb;
         eb = te; mb = tm; sb = ts;
     }
@@ -329,10 +329,10 @@ static b32_f80 addsub(f80_env *e, b32_f80 a, b32_f80 b, int negate_b)
         u128 x, y;
         x.hi = ma; x.lo = 0;
         y.hi = mb; y.lo = 0;
-        y = shr_jam(y, (uint32_t)(ea - eb));
+        y = shr_jam(y, (u32)(ea - eb));
         if (sa == sb) {
-            uint64_t lo = x.lo + y.lo;
-            uint64_t hi = x.hi + y.hi + (lo < x.lo);
+            u64 lo = x.lo + y.lo;
+            u64 hi = x.hi + y.hi + (lo < x.lo);
             if (hi < x.hi) {          /* carry out: shift right one */
                 u128 t;
                 t.hi = hi; t.lo = lo;
@@ -343,8 +343,8 @@ static b32_f80 addsub(f80_env *e, b32_f80 a, b32_f80 b, int negate_b)
             }
             return round_ext(e, sa, ea, hi, lo, e->pc);
         } else {
-            uint64_t lo = x.lo - y.lo;
-            uint64_t hi = x.hi - y.hi - (x.lo < y.lo);
+            u64 lo = x.lo - y.lo;
+            u64 hi = x.hi - y.hi - (x.lo < y.lo);
             int s;
             if (hi == 0 && lo == 0) return zero(e->rc == F80_RD);
             s = hi ? clz64(hi) : 64 + clz64(lo);
@@ -364,8 +364,8 @@ static b32_f80 f80_sub_i(f80_env *e, b32_f80 a, b32_f80 b) { return addsub(e, a,
 static b32_f80 f80_mul_i(f80_env *e, b32_f80 a, b32_f80 b)
 {
     int ca, cb, s;
-    int32_t ea, eb, er;
-    uint64_t ma, mb;
+    s32 ea, eb, er;
+    u64 ma, mb;
     u128 p;
     b32_f80 r;
     if (f80_nan2(e, a, b, &r)) return r;
@@ -393,8 +393,8 @@ static b32_f80 f80_mul_i(f80_env *e, b32_f80 a, b32_f80 b)
 static b32_f80 f80_div_i(f80_env *e, b32_f80 a, b32_f80 b)
 {
     int ca, cb, s;
-    int32_t ea, eb, er;
-    uint64_t ma, mb, q, q2, rem;
+    s32 ea, eb, er;
+    u64 ma, mb, q, q2, rem;
     b32_f80 r;
     if (f80_nan2(e, a, b, &r)) return r;
     ca = f80_class(a); cb = f80_class(b);
@@ -428,11 +428,11 @@ static b32_f80 f80_div_i(f80_env *e, b32_f80 a, b32_f80 b)
 
 /* Integer square root of the 128-bit n (n < 2^128): floor(sqrt(n)) and
  * the remainder n - root^2. */
-static uint64_t isqrt128(u128 n, u128 *remainder)
+static u64 isqrt128(u128 n, u128 *remainder)
 {
     /* digit by digit, two bits of n per result bit */
     u128 rem = { 0, 0 };
-    uint64_t root = 0;
+    u64 root = 0;
     int i;
     for (i = 0; i < 64; i++) {
         u128 t;
@@ -446,7 +446,7 @@ static uint64_t isqrt128(u128 n, u128 *remainder)
         t.lo = (root << 2) | 1;
         root <<= 1;
         if (rem.hi > t.hi || (rem.hi == t.hi && rem.lo >= t.lo)) {
-            uint64_t lo = rem.lo - t.lo;
+            u64 lo = rem.lo - t.lo;
             rem.hi = rem.hi - t.hi - (rem.lo < t.lo);
             rem.lo = lo;
             root |= 1;
@@ -459,8 +459,8 @@ static uint64_t isqrt128(u128 n, u128 *remainder)
 static b32_f80 f80_sqrt_i(f80_env *e, b32_f80 a)
 {
     int c;
-    int32_t ea, x;
-    uint64_t ma, root, extra;
+    s32 ea, x;
+    u64 ma, root, extra;
     u128 n, rem;
     b32_f80 r;
     if (f80_nan1(e, a, &r)) return r;
@@ -484,7 +484,7 @@ static b32_f80 f80_sqrt_i(f80_env *e, b32_f80 a)
 
 /* ---- integers ------------------------------------------------------------ */
 
-static b32_f80 from_u64(int sign, uint64_t v)
+static b32_f80 from_u64(int sign, u64 v)
 {
     int s;
     if (v == 0) return zero(sign);
@@ -492,17 +492,17 @@ static b32_f80 from_u64(int sign, uint64_t v)
     return f80_make(sign, BIAS + 63 - s, v << s);
 }
 
-b32_f80 f80_from_i64(int64_t v)
+b32_f80 f80_from_i64(s64 v)
 {
-    return v < 0 ? from_u64(1, 0 - (uint64_t)v) : from_u64(0, (uint64_t)v);
+    return v < 0 ? from_u64(1, 0 - (u64)v) : from_u64(0, (u64)v);
 }
 
 /* Rounds a finite value to an integer magnitude. Returns the magnitude, or
  * sets *big when it does not fit in 64 bits. */
-static uint64_t to_integer(f80_env *e, b32_f80 a, int trunc, int *big)
+static u64 to_integer(f80_env *e, b32_f80 a, int trunc, int *big)
 {
-    int32_t ex, sh;
-    uint64_t m, i, disc_hi;
+    s32 ex, sh;
+    u64 m, i, disc_hi;
     int sign = F80_SIGN(a), round, sticky, inc;
     *big = 0;
     if (f80_class(a) == F80_ZERO) return 0;
@@ -537,14 +537,14 @@ static uint64_t to_integer(f80_env *e, b32_f80 a, int trunc, int *big)
 static b32_f80 f80_round_int_i(f80_env *e, b32_f80 a)
 {
     int c, big;
-    uint64_t i;
+    u64 i;
     b32_f80 r;
     if (f80_nan1(e, a, &r)) return r;
     c = f80_class(a);
     if (c == F80_ZERO || c == F80_INF) return a;
     denormal_check(e, a);
     {
-        int32_t ex; uint64_t m;
+        s32 ex; u64 m;
         unpack(a, &ex, &m);
         if (ex - BIAS >= 63) return a;
     }
@@ -553,32 +553,32 @@ static b32_f80 f80_round_int_i(f80_env *e, b32_f80 a)
     return from_u64(F80_SIGN(a), i);
 }
 
-int64_t f80_to_int(f80_env *e, b32_f80 a, unsigned bits, int trunc)
+s64 f80_to_int(f80_env *e, b32_f80 a, u32 bits, int trunc)
 {
     int c = f80_class(a), big, sign = F80_SIGN(a);
-    uint64_t i, lim = 1ull << (bits - 1);
-    unsigned saved = e->exc;
+    u64 i, lim = 1ull << (bits - 1);
+    u32 saved = e->exc;
     if (c == F80_QNAN || c == F80_SNAN || c == F80_INF || c == F80_UNSUPPORTED) {
         e->exc |= F80_IE;
-        return -(int64_t)(lim - 1) - 1;
+        return -(s64)(lim - 1) - 1;
     }
     i = to_integer(e, a, trunc, &big);
     if (big || (sign ? i > lim : i >= lim)) {
         e->exc = saved | F80_IE;
-        return -(int64_t)(lim - 1) - 1;
+        return -(s64)(lim - 1) - 1;
     }
-    return sign ? (int64_t)(0 - i) : (int64_t)i;
+    return sign ? (s64)(0 - i) : (s64)i;
 }
 
 /* ---- single and double precision ------------------------------------------ */
 
-static b32_f80 from_ieee(f80_env *e, uint64_t bits, int ebits, int mbits)
+static b32_f80 from_ieee(f80_env *e, u64 bits, int ebits, int mbits)
 {
     int sign = (int)(bits >> (ebits + mbits)) & 1;
-    uint32_t emax = (1u << ebits) - 1;
-    uint32_t ex = (uint32_t)(bits >> mbits) & emax;
-    uint64_t man = bits & ((1ull << mbits) - 1);
-    int32_t bias = (int32_t)(emax >> 1);
+    u32 emax = (1u << ebits) - 1;
+    u32 ex = (u32)(bits >> mbits) & emax;
+    u64 man = bits & ((1ull << mbits) - 1);
+    s32 bias = (s32)(emax >> 1);
     if (ex == emax) {
         if (man == 0) return inf(sign);
         {
@@ -595,19 +595,19 @@ static b32_f80 from_ieee(f80_env *e, uint64_t bits, int ebits, int mbits)
         /* value = man * 2^(1 - bias - mbits) */
         return f80_make(sign, BIAS + 1 - bias - mbits + 63 - s, man << s);
     }
-    return f80_make(sign, (int32_t)ex - bias + BIAS, JBIT | (man << (63 - mbits)));
+    return f80_make(sign, (s32)ex - bias + BIAS, JBIT | (man << (63 - mbits)));
 }
 
-b32_f80 f80_from_f32(f80_env *e, uint32_t bits) { return from_ieee(e, bits, 8, 23); }
-b32_f80 f80_from_f64(f80_env *e, uint64_t bits) { return from_ieee(e, bits, 11, 52); }
+b32_f80 f80_from_f32(f80_env *e, u32 bits) { return from_ieee(e, bits, 8, 23); }
+b32_f80 f80_from_f64(f80_env *e, u64 bits) { return from_ieee(e, bits, 11, 52); }
 
-static uint64_t to_ieee(f80_env *e, b32_f80 a, const fmt_t *f, int ebits, int mbits)
+static u64 to_ieee(f80_env *e, b32_f80 a, const fmt_t *f, int ebits, int mbits)
 {
     int c = f80_class(a), sign = F80_SIGN(a);
-    uint64_t sbit = (uint64_t)sign << (ebits + mbits), emax = (1ull << ebits) - 1;
-    int32_t bias = (int32_t)(emax >> 1);
-    int32_t ex;
-    uint64_t m;
+    u64 sbit = (u64)sign << (ebits + mbits), emax = (1ull << ebits) - 1;
+    s32 bias = (s32)(emax >> 1);
+    s32 ex;
+    u64 m;
     b32_f80 r;
     switch (c) {
     case F80_ZERO: return sbit;
@@ -628,27 +628,27 @@ static uint64_t to_ieee(f80_env *e, b32_f80 a, const fmt_t *f, int ebits, int mb
     if (f80_class(r) == F80_INF) return sbit | (emax << mbits);
     if (r.m == 0) return sbit;
     if (!(r.m & JBIT)) return sbit | (r.m >> (63 - mbits));             /* denormal */
-    return sbit | ((uint64_t)(F80_EXP(r) - BIAS + bias) << mbits) | ((r.m >> (63 - mbits)) & ((1ull << mbits) - 1));
+    return sbit | ((u64)(F80_EXP(r) - BIAS + bias) << mbits) | ((r.m >> (63 - mbits)) & ((1ull << mbits) - 1));
 }
 
-uint32_t f80_to_f32(f80_env *e, b32_f80 a) { return (uint32_t)to_ieee(e, a, &FMT_SGL, 8, 23); }
-uint64_t f80_to_f64(f80_env *e, b32_f80 a) { return to_ieee(e, a, &FMT_DBL, 11, 52); }
+u32 f80_to_f32(f80_env *e, b32_f80 a) { return (u32)to_ieee(e, a, &FMT_SGL, 8, 23); }
+u64 f80_to_f64(f80_env *e, b32_f80 a) { return to_ieee(e, a, &FMT_DBL, 11, 52); }
 
-double f80_to_double(b32_f80 a)
+f64 f80_to_double(b32_f80 a)
 {
     f80_env e;
-    uint64_t bits;
-    double d;
+    u64 bits;
+    f64 d;
     e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
     bits = f80_to_f64(&e, a);
     memcpy(&d, &bits, 8);
     return d;
 }
 
-b32_f80 f80_from_double(f80_env *e, double d)
+b32_f80 f80_from_double(f80_env *e, f64 d)
 {
-    uint64_t bits;
-    unsigned saved = e->exc;
+    u64 bits;
+    u32 saved = e->exc;
     b32_f80 r;
     memcpy(&bits, &d, 8);
     r = f80_from_f64(e, bits);
@@ -658,31 +658,31 @@ b32_f80 f80_from_double(f80_env *e, double d)
 
 /* ---- packed BCD ------------------------------------------------------------ */
 
-b32_f80 f80_from_bcd(const uint8_t bcd[10])
+b32_f80 f80_from_bcd(const u8 bcd[10])
 {
-    uint64_t v = 0;
+    u64 v = 0;
     int i;
-    for (i = 8; i >= 0; i--) v = v * 100 + (uint64_t)(bcd[i] >> 4) * 10 + (bcd[i] & 15);
+    for (i = 8; i >= 0; i--) v = v * 100 + (u64)(bcd[i] >> 4) * 10 + (bcd[i] & 15);
     return from_u64((bcd[9] >> 7) & 1, v);
 }
 
-void f80_to_bcd(f80_env *e, b32_f80 a, uint8_t bcd[10])
+void f80_to_bcd(f80_env *e, b32_f80 a, u8 bcd[10])
 {
     int c = f80_class(a), big, i;
-    uint64_t v;
+    u64 v;
     memset(bcd, 0, 10);
     if (c == F80_QNAN || c == F80_SNAN || c == F80_INF || c == F80_UNSUPPORTED) goto indefinite;
     {
-        unsigned saved = e->exc;
+        u32 saved = e->exc;
         v = to_integer(e, a, 0, &big);
         if (big || v > 999999999999999999ull) { e->exc = saved; goto indefinite; }
     }
     for (i = 0; i < 9; i++) {
-        unsigned lo = (unsigned)(v % 10); v /= 10;
-        unsigned hi = (unsigned)(v % 10); v /= 10;
-        bcd[i] = (uint8_t)(hi << 4 | lo);
+        u32 lo = (u32)(v % 10); v /= 10;
+        u32 hi = (u32)(v % 10); v /= 10;
+        bcd[i] = (u8)(hi << 4 | lo);
     }
-    bcd[9] = (uint8_t)(F80_SIGN(a) << 7);
+    bcd[9] = (u8)(F80_SIGN(a) << 7);
     return;
 indefinite:
     e->exc |= F80_IE;
@@ -694,8 +694,8 @@ indefinite:
 static int f80_compare_i(f80_env *e, b32_f80 a, b32_f80 b, int quiet_cmp)
 {
     int ca = f80_class(a), cb = f80_class(b), sa, sb;
-    int32_t ea, eb;
-    uint64_t ma, mb;
+    s32 ea, eb;
+    u64 ma, mb;
     if (ca == F80_UNSUPPORTED || cb == F80_UNSUPPORTED) { e->exc |= F80_IE; return 2; }
     if (ca == F80_SNAN || cb == F80_SNAN) { e->exc |= F80_IE; return 2; }
     if (ca == F80_QNAN || cb == F80_QNAN) { if (!quiet_cmp) e->exc |= F80_IE; return 2; }
@@ -737,15 +737,15 @@ static b32_f80 f80_scale_i(f80_env *e, b32_f80 a, b32_f80 b)
     }
     if (ca == F80_ZERO || ca == F80_INF) return a;
     {
-        int32_t ea, eb, n;
-        uint64_t ma, mb;
+        s32 ea, eb, n;
+        u64 ma, mb;
         unpack(a, &ea, &ma);
         if (cb == F80_ZERO) n = 0;
         else {
             unpack(b, &eb, &mb);
             if (eb - BIAS > 20) n = 1 << 20;
             else if (eb - BIAS < 0) n = 0;
-            else n = (int32_t)(mb >> (63 - (eb - BIAS)));
+            else n = (s32)(mb >> (63 - (eb - BIAS)));
             if (F80_SIGN(b)) n = -n;
         }
         return round_ext(e, F80_SIGN(a), ea + n, ma, 0, 64);
@@ -766,18 +766,18 @@ static void f80_extract_i(f80_env *e, b32_f80 a, b32_f80 *exp_out, b32_f80 *sig_
     if (c == F80_INF) { *exp_out = inf(0); *sig_out = a; return; }
     denormal_check(e, a);
     {
-        int32_t ex; uint64_t m;
+        s32 ex; u64 m;
         unpack(a, &ex, &m);
         *exp_out = f80_from_i64(ex - BIAS);
         *sig_out = f80_make(F80_SIGN(a), BIAS, m);
     }
 }
 
-static b32_f80 f80_rem_i(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q, int *partial)
+static b32_f80 f80_rem_i(f80_env *e, b32_f80 a, b32_f80 b, int ieee, u32 *q, int *partial)
 {
     int ca, cb, sa;
-    int32_t ea, eb, d;
-    uint64_t ma, mb, quo, r;
+    s32 ea, eb, d;
+    u64 ma, mb, quo, r;
     b32_f80 res;
     *q = 0; *partial = 0;
     if (f80_nan2(e, a, b, &res)) return res;
@@ -801,7 +801,7 @@ static b32_f80 f80_rem_i(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q
             y = shr_jam(y, 1);
             r = x.hi - y.hi - (x.lo < y.lo);
             {
-                uint64_t lo = x.lo - y.lo;
+                u64 lo = x.lo - y.lo;
                 if (r == 0 && lo == 0) return zero(sa);
                 s = r ? clz64(r) : 64 + clz64(lo);
                 if (s >= 64) { r = lo << (s - 64); lo = 0; }
@@ -814,8 +814,8 @@ static b32_f80 f80_rem_i(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q
     if (d >= 64) {
         /* partial remainder: a step of N = 32 + (d mod 32) quotient bits,
          * which is what Intel CPUs do (the SDM allows any N in 32..63) */
-        int32_t sh = 32 + (d & 31);
-        int32_t eb2 = eb + (d - sh);
+        s32 sh = 32 + (d & 31);
+        s32 eb2 = eb + (d - sh);
         quo = div128(ma >> (64 - sh), ma << sh, mb, &r);
         (void)quo;
         *partial = 1;
@@ -840,7 +840,7 @@ static b32_f80 f80_rem_i(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q
             sa = !sa;
         }
     }
-    *q = (unsigned)(quo & 7);
+    *q = (u32)(quo & 7);
     if (r == 0) return zero(F80_SIGN(a));
     {
         int s = clz64(r);
@@ -853,10 +853,10 @@ static b32_f80 f80_rem_i(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q
  * a denormal operand. And a pseudo-denormal that passes through unchanged
  * comes out with its exponent fixed to 1. */
 
-static unsigned enter(f80_env *e) { unsigned s = e->exc; e->exc = 0; return s; }
-static void leave(f80_env *e, unsigned saved)
+static u32 enter(f80_env *e) { u32 s = e->exc; e->exc = 0; return s; }
+static void leave(f80_env *e, u32 saved)
 {
-    if (e->exc & (F80_IE | F80_ZE)) e->exc &= ~(unsigned)F80_DE;
+    if (e->exc & (F80_IE | F80_ZE)) e->exc &= ~(u32)F80_DE;
     e->exc |= saved;
 }
 static b32_f80 canon(b32_f80 r)
@@ -866,9 +866,9 @@ static b32_f80 canon(b32_f80 r)
 }
 
 #define WRAP2(name) b32_f80 name(f80_env *e, b32_f80 a, b32_f80 b) \
-    { unsigned s = enter(e); b32_f80 r = canon(name##_i(e, a, b)); leave(e, s); return r; }
+    { u32 s = enter(e); b32_f80 r = canon(name##_i(e, a, b)); leave(e, s); return r; }
 #define WRAP1(name) b32_f80 name(f80_env *e, b32_f80 a) \
-    { unsigned s = enter(e); b32_f80 r = canon(name##_i(e, a)); leave(e, s); return r; }
+    { u32 s = enter(e); b32_f80 r = canon(name##_i(e, a)); leave(e, s); return r; }
 WRAP2(f80_add)
 WRAP2(f80_sub)
 WRAP2(f80_mul)
@@ -877,9 +877,9 @@ WRAP2(f80_scale)
 WRAP1(f80_sqrt)
 WRAP1(f80_round_int)
 
-b32_f80 f80_rem(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q, int *partial)
+b32_f80 f80_rem(f80_env *e, b32_f80 a, b32_f80 b, int ieee, u32 *q, int *partial)
 {
-    unsigned s = enter(e);
+    u32 s = enter(e);
     b32_f80 r = canon(f80_rem_i(e, a, b, ieee, q, partial));
     leave(e, s);
     return r;
@@ -887,7 +887,7 @@ b32_f80 f80_rem(f80_env *e, b32_f80 a, b32_f80 b, int ieee, unsigned *q, int *pa
 
 int f80_compare(f80_env *e, b32_f80 a, b32_f80 b, int quiet_cmp)
 {
-    unsigned s = enter(e);
+    u32 s = enter(e);
     int r = f80_compare_i(e, a, b, quiet_cmp);
     leave(e, s);
     return r;
@@ -895,7 +895,7 @@ int f80_compare(f80_env *e, b32_f80 a, b32_f80 b, int quiet_cmp)
 
 void f80_extract(f80_env *e, b32_f80 a, b32_f80 *exp_out, b32_f80 *sig_out)
 {
-    unsigned s = enter(e);
+    u32 s = enter(e);
     f80_extract_i(e, a, exp_out, sig_out);
     *exp_out = canon(*exp_out);
     *sig_out = canon(*sig_out);

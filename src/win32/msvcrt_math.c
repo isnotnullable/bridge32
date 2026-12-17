@@ -21,16 +21,16 @@
 
 enum { E_DOM = 33, E_RANGE = 34 };
 
-static double indefinite(void)
+static f64 indefinite(void)
 {
-    uint64_t bits = 0xFFF8000000000000ull;
-    double d;
+    u64 bits = 0xFFF8000000000000ull;
+    f64 d;
     memcpy(&d, &bits, 8);
     return d;
 }
 
 /* errno and msvcrt's NaN for a result computed from finite-or-not inputs */
-static double check(b32_win32 *w, double res, double x, double y)
+static f64 check(b32_win32 *w, f64 res, f64 x, f64 y)
 {
     if (isnan(res) && !isnan(x) && !isnan(y)) { w32_set_errno(w, E_DOM); return indefinite(); }
     if (isinf(res) && isfinite(x) && isfinite(y)) w32_set_errno(w, E_RANGE);
@@ -42,9 +42,9 @@ static double check(b32_win32 *w, double res, double x, double y)
  * the host's x87 (leaf_sse_names in win32.c). */
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
-static double sse_sqrt(double x) { __m128d v = _mm_set_sd(x); return _mm_cvtsd_f64(_mm_sqrt_sd(v, v)); }
+static f64 sse_sqrt(f64 x) { __m128d v = _mm_set_sd(x); return _mm_cvtsd_f64(_mm_sqrt_sd(v, v)); }
 #else
-static double sse_sqrt(double x) { return sqrt(x); }
+static f64 sse_sqrt(f64 x) { return sqrt(x); }
 #endif
 
 /* The host's math functions. On a MinGW host the compiler's own library
@@ -56,27 +56,27 @@ static double sse_sqrt(double x) { return sqrt(x); }
  * them really leave the x87 alone. */
 #if defined(__MINGW32__) && defined(__x86_64__)
 #define B32_CRT_MATH 1
-extern double (*__imp_sin)(double);
-extern double (*__imp_cos)(double);
-extern double (*__imp_tan)(double);
-extern double (*__imp_asin)(double);
-extern double (*__imp_acos)(double);
-extern double (*__imp_atan)(double);
-extern double (*__imp_sinh)(double);
-extern double (*__imp_cosh)(double);
-extern double (*__imp_tanh)(double);
-extern double (*__imp_exp)(double);
-extern double (*__imp_log)(double);
-extern double (*__imp_log10)(double);
-extern double (*__imp_floor)(double);
-extern double (*__imp_ceil)(double);
-extern double (*__imp_atan2)(double, double);
-extern double (*__imp_pow)(double, double);
-extern double (*__imp_fmod)(double, double);
-extern double (*__imp__hypot)(double, double);
-extern double (*__imp_ldexp)(double, int);
-extern double (*__imp_frexp)(double, int *);
-extern double (*__imp_modf)(double, double *);
+extern f64 (*__imp_sin)(f64);
+extern f64 (*__imp_cos)(f64);
+extern f64 (*__imp_tan)(f64);
+extern f64 (*__imp_asin)(f64);
+extern f64 (*__imp_acos)(f64);
+extern f64 (*__imp_atan)(f64);
+extern f64 (*__imp_sinh)(f64);
+extern f64 (*__imp_cosh)(f64);
+extern f64 (*__imp_tanh)(f64);
+extern f64 (*__imp_exp)(f64);
+extern f64 (*__imp_log)(f64);
+extern f64 (*__imp_log10)(f64);
+extern f64 (*__imp_floor)(f64);
+extern f64 (*__imp_ceil)(f64);
+extern f64 (*__imp_atan2)(f64, f64);
+extern f64 (*__imp_pow)(f64, f64);
+extern f64 (*__imp_fmod)(f64, f64);
+extern f64 (*__imp__hypot)(f64, f64);
+extern f64 (*__imp_ldexp)(f64, int);
+extern f64 (*__imp_frexp)(f64, int *);
+extern f64 (*__imp_modf)(f64, f64 *);
 #define h_sin (*__imp_sin)
 #define h_cos (*__imp_cos)
 #define h_tan (*__imp_tan)
@@ -104,18 +104,18 @@ extern double (*__imp_modf)(double, double *);
  * status word's error bits come back untouched. */
 static int x87_kept(const char *name)
 {
-    static const double arg[] = { 0.5, -3.25, 0.0, 1.0, 1e-310, 1e300, 123456.789, -1e-5, 30.0 };
-    double in[8], out[8];
-    volatile double sink = 0;
-    uint16_t cw = 0, sw = 0;
+    static const f64 arg[] = { 0.5, -3.25, 0.0, 1.0, 1e-310, 1e300, 123456.789, -1e-5, 30.0 };
+    f64 in[8], out[8];
+    volatile f64 sink = 0;
+    u16 cw = 0, sw = 0;
     int e = 0;
     size_t i, k, n = sizeof arg / sizeof arg[0];
-    for (i = 0; i < 8; i++) in[i] = 1.5 + (double)i;
+    for (i = 0; i < 8; i++) in[i] = 1.5 + (f64)i;
     __asm__ volatile("fnstcw %0" : "=m"(cw));
     __asm__ volatile("fninit");
     for (i = 0; i < 8; i++) __asm__ volatile("fldl %0" : : "m"(in[i]));
     for (i = 0; i < n; i++) {
-        double x = arg[i], y = arg[(i + 4) % n], ip = 0;
+        f64 x = arg[i], y = arg[(i + 4) % n], ip = 0;
         if (!strcmp(name, "sin")) sink += h_sin(x);
         else if (!strcmp(name, "cos")) sink += h_cos(x);
         else if (!strcmp(name, "tan")) sink += h_tan(x);
@@ -182,8 +182,8 @@ int w32_math_keeps_x87(const char *name)
 #define h_modf modf
 #endif
 
-#define MATH1(name, expr) FN(m_##name) { double x; USE; x = a[0].d; r->d = check(w, (expr), x, 0); }
-#define MATH2(name, expr) FN(m_##name) { double x, y; USE; x = a[0].d; y = a[1].d; r->d = check(w, (expr), x, y); }
+#define MATH1(name, expr) FN(m_##name) { f64 x; USE; x = a[0].d; r->d = check(w, (expr), x, 0); }
+#define MATH2(name, expr) FN(m_##name) { f64 x, y; USE; x = a[0].d; y = a[1].d; r->d = check(w, (expr), x, y); }
 MATH1(sin, h_sin(x))
 MATH1(cos, h_cos(x))
 MATH1(tan, h_tan(x))
@@ -211,11 +211,11 @@ MATH2(nextafter, nextafter(x, y))
 FN(m_chgsign) { USE; r->d = -a[0].d; }
 FN(m_ldexp) { USE; r->d = check(w, h_ldexp(a[0].d, a[1].i), a[0].d, 0); }
 FN(m_scalb) { USE; r->d = check(w, ldexp(a[0].d, a[1].i), a[0].d, 0); }
-FN(m_frexp) { int e = 0; USE; r->d = h_frexp(a[0].d, &e); w32_wr32(w, a[1].p, (uint32_t)e); }
+FN(m_frexp) { int e = 0; USE; r->d = h_frexp(a[0].d, &e); w32_wr32(w, a[1].p, (u32)e); }
 FN(m_modf)
 {
-    double ip = 0;
-    uint8_t *q;
+    f64 ip = 0;
+    u8 *q;
     USE;
     r->d = h_modf(a[0].d, &ip);
     q = w32_wr(w, a[1].p, 8);
@@ -226,9 +226,9 @@ FN(m_finite) { USE; r->i = isfinite(a[0].d) ? 1 : 0; }
 /* _fpclass bits */
 FN(m_fpclass)
 {
-    double d;
-    uint64_t bits;
-    int neg;
+    f64 d;
+    u64 bits;
+    b32 neg;
     USE;
     d = a[0].d;
     memcpy(&bits, &d, 8);
@@ -243,17 +243,17 @@ FN(m_fabsf) { USE; r->f = fabsf(a[0].f); }
 
 /* ---- _CI helpers: arguments on the x87 stack, result in st(0) ---------------------- */
 
-static double pop_d(b32_cpu *c) { return f80_to_double(b32_fpu_pop80(c)); }
-static void push_d(b32_cpu *c, double d)
+static f64 pop_d(b32_cpu *c) { return f80_to_double(b32_fpu_pop80(c)); }
+static void push_d(b32_cpu *c, f64 d)
 {
     f80_env e;
     e.rc = F80_RN; e.pc = 64; e.exc = 0; e.fmt = 0;
     b32_fpu_push80(c, f80_from_double(&e, d));
 }
 
-#define CI1(name, expr) static void ci_##name(b32_cpu *c, void *u) { b32_win32 *w = (b32_win32 *)u; double x = pop_d(c); push_d(c, check(w, (expr), x, 0)); }
+#define CI1(name, expr) static void ci_##name(b32_cpu *c, void *u) { b32_win32 *w = (b32_win32 *)u; f64 x = pop_d(c); push_d(c, check(w, (expr), x, 0)); }
 /* the first C argument was pushed first, so it is st(1) */
-#define CI2(name, expr) static void ci_##name(b32_cpu *c, void *u) { b32_win32 *w = (b32_win32 *)u; double y = pop_d(c), x = pop_d(c); push_d(c, check(w, (expr), x, y)); }
+#define CI2(name, expr) static void ci_##name(b32_cpu *c, void *u) { b32_win32 *w = (b32_win32 *)u; f64 y = pop_d(c), x = pop_d(c); push_d(c, check(w, (expr), x, y)); }
 CI1(sin, h_sin(x))
 CI1(cos, h_cos(x))
 CI1(tan, h_tan(x))
@@ -276,20 +276,20 @@ CI2(fmod, h_fmod(x, y))
 static void ci_ftol(b32_cpu *c, void *u)
 {
     f80_env e;
-    int64_t v;
+    s64 v;
     (void)u;
     e.rc = F80_RZ; e.pc = 64; e.exc = 0; e.fmt = 0;
     v = f80_to_int(&e, b32_fpu_pop80(c), 64, 1);
-    c->r[B32_EAX] = (uint32_t)(uint64_t)v;
-    c->r[B32_EDX] = (uint32_t)((uint64_t)v >> 32);
+    c->r[B32_EAX] = (u32)(u64)v;
+    c->r[B32_EDX] = (u32)((u64)v >> 32);
 }
 
 /* ---- floating-point control ---------------------------------------------------------- */
 
 /* msvcrt's abstract control word <-> the x87 control word */
-static uint32_t abstract_cw(uint16_t cw)
+static u32 abstract_cw(u16 cw)
 {
-    uint32_t a = 0;
+    u32 a = 0;
     if (cw & 0x01) a |= 0x10;       /* _EM_INVALID */
     if (cw & 0x02) a |= 0x80000;    /* _EM_DENORMAL */
     if (cw & 0x04) a |= 0x08;       /* _EM_ZERODIVIDE */
@@ -302,25 +302,25 @@ static uint32_t abstract_cw(uint16_t cw)
     return a;
 }
 
-static uint16_t x87_cw(uint32_t a)
+static u16 x87_cw(u32 a)
 {
-    uint16_t cw = 0x40;    /* reserved bit 6 reads as 1 */
+    u16 cw = 0x40;         /* reserved bit 6 reads as 1 */
     if (a & 0x10) cw |= 0x01;
     if (a & 0x80000) cw |= 0x02;
     if (a & 0x08) cw |= 0x04;
     if (a & 0x04) cw |= 0x08;
     if (a & 0x02) cw |= 0x10;
     if (a & 0x01) cw |= 0x20;
-    cw |= (uint16_t)((a & 0x300) << 2);
+    cw |= (u16)((a & 0x300) << 2);
     switch (a & 0x30000) { case 0x20000: break; case 0x10000: cw |= 0x200; break; default: cw |= 0x300; break; }
     if (a & 0x40000) cw |= 0x1000;
     return cw;
 }
 
-static uint32_t set_control(b32_cpu *c, uint32_t nw, uint32_t mask)
+static u32 set_control(b32_cpu *c, u32 nw, u32 mask)
 {
-    uint32_t cur = abstract_cw(c->fpu.cw), v = (cur & ~mask) | (nw & mask);
-    uint32_t mx = c->mxcsr & ~0x7F80u;
+    u32 cur = abstract_cw(c->fpu.cw), v = (cur & ~mask) | (nw & mask);
+    u32 mx = c->mxcsr & ~0x7F80u;
     c->fpu.cw = x87_cw(v);
     /* SSE gets the same masks and rounding */
     if (v & 0x10) mx |= 0x80;
@@ -339,16 +339,16 @@ FN(m_controlfp) { USE; r->u = set_control(p->cpu, a[0].u, a[1].u & ~0x80000u); }
 FN(m_control87) { USE; r->u = set_control(p->cpu, a[0].u, a[1].u); }
 FN(m_controlfp_s)
 {
-    uint32_t v;
+    u32 v;
     USE;
     v = set_control(p->cpu, a[1].u, a[2].u & ~0x80000u);
     if (a[0].p) w32_wr32(w, a[0].p, v);
     r->i = 0;
 }
 
-static uint32_t abstract_sw(b32_cpu *c)
+static u32 abstract_sw(b32_cpu *c)
 {
-    uint32_t s = (c->fpu.sw & 0x3F) | (c->mxcsr & 0x3F), a = 0;
+    u32 s = (c->fpu.sw & 0x3F) | (c->mxcsr & 0x3F), a = 0;
     if (s & 0x01) a |= 0x10;
     if (s & 0x02) a |= 0x80000;
     if (s & 0x04) a |= 0x08;
@@ -362,7 +362,7 @@ FN(m_clearfp)
 {
     USE;
     r->u = abstract_sw(p->cpu);
-    p->cpu->fpu.sw = (uint16_t)(p->cpu->fpu.sw & 0x7F00u);
+    p->cpu->fpu.sw = (u16)(p->cpu->fpu.sw & 0x7F00u);
     p->cpu->mxcsr &= ~0x3Fu;
 }
 FN(m_fpreset)
@@ -381,7 +381,7 @@ FN(m_fpreset)
 static void sj_setjmp(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t sp = c->r[B32_ESP], buf = b32_hle_arg(c, 0), v[9];
+    u32 sp = c->r[B32_ESP], buf = b32_hle_arg(c, 0), v[9];
     v[0] = c->r[B32_EBP];
     v[1] = c->r[B32_EBX];
     v[2] = c->r[B32_EDI];
@@ -392,7 +392,7 @@ static void sj_setjmp(b32_cpu *c, void *u)
     v[7] = 0xFFFFFFFFu;
     v[8] = 0x56433230u;                    /* "VC20" */
     {
-        uint8_t *q = w32_wr(w, buf, sizeof v);
+        u8 *q = w32_wr(w, buf, sizeof v);
         if (q) memcpy(q, v, sizeof v);
     }
     c->r[B32_EAX] = 0;
@@ -401,8 +401,8 @@ static void sj_setjmp(b32_cpu *c, void *u)
 static void sj_longjmp(b32_cpu *c, void *u)
 {
     b32_win32 *w = (b32_win32 *)u;
-    uint32_t buf = b32_hle_arg(c, 0), val = b32_hle_arg(c, 1), v[7];
-    uint8_t *q = w32_rd(w, buf, sizeof v);
+    u32 buf = b32_hle_arg(c, 0), val = b32_hle_arg(c, 1), v[7];
+    u8 *q = w32_rd(w, buf, sizeof v);
     if (!q) return;
     memcpy(v, q, sizeof v);
     if (v[4] >= w->p->cur->call_floor) {

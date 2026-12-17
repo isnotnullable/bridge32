@@ -46,11 +46,11 @@ void b32_norm_dll(const char *in, char *out)
     size_t n, i;
     for (q = in; *q; q++) if (*q == '/' || *q == '\\' || *q == ':') s = q + 1;
     n = strlen(s);
-    if (n >= 4 && (s[n - 4] == '.') && tolower((unsigned char)s[n - 3]) == 'd' &&
-        tolower((unsigned char)s[n - 2]) == 'l' && tolower((unsigned char)s[n - 1]) == 'l')
+    if (n >= 4 && (s[n - 4] == '.') && tolower((u8)s[n - 3]) == 'd' &&
+        tolower((u8)s[n - 2]) == 'l' && tolower((u8)s[n - 1]) == 'l')
         n -= 4;
     if (n > 255) n = 255;
-    for (i = 0; i < n; i++) out[i] = (char)tolower((unsigned char)s[i]);
+    for (i = 0; i < n; i++) out[i] = (char)tolower((u8)s[i]);
     out[n] = 0;
 }
 
@@ -64,32 +64,32 @@ static char *dupstr(const char *s)
 
 /* ---- guest memory helpers ------------------------------------------------ */
 
-static uint32_t map_anywhere(b32_mem *m, uint32_t hint, uint32_t size, int prot)
+static u32 map_anywhere(b32_mem *m, u32 hint, u32 size, int prot)
 {
-    uint32_t a = b32_mem_find_free(m, hint, size);
+    u32 a = b32_mem_find_free(m, hint, size);
     if (!a || b32_mem_map(m, a, size, prot) != B32_OK) return 0;
     return a;
 }
 
-static void wr32(b32_process *p, uint32_t a, uint32_t v) { b32_mem_write(p->mem, a, &v, 4); }
+static void wr32(b32_process *p, u32 a, u32 v) { b32_mem_write(p->mem, a, &v, 4); }
 
-uint32_t b32_proc_alloc(b32_process *p, uint32_t size, uint32_t align)
+u32 b32_proc_alloc(b32_process *p, u32 size, u32 align)
 {
-    uint32_t a;
+    u32 a;
     if (align < 4) align = 4;
     a = (p->heap_base + p->heap_used + align - 1) & ~(align - 1);
     if (a + size > p->heap_base + p->heap_size || a + size < a) {
-        b32_proc_error(p, "loader heap exhausted (%u bytes requested)", (unsigned)size);
+        b32_proc_error(p, "loader heap exhausted (%u bytes requested)", (u32)size);
         return 0;
     }
     p->heap_used = a + size - p->heap_base;
     return a;
 }
 
-uint32_t b32_proc_new_thunk(b32_process *p, int hle_index, uint16_t pop_bytes)
+u32 b32_proc_new_thunk(b32_process *p, int hle_index, u16 pop_bytes)
 {
-    uint8_t code[THUNK_SLOT];
-    uint32_t a;
+    u8 code[THUNK_SLOT];
+    u32 a;
     if (p->thunk_used + THUNK_SLOT > p->thunk_size) {
         b32_proc_error(p, "out of import thunks");
         return 0;
@@ -107,7 +107,7 @@ uint32_t b32_proc_new_thunk(b32_process *p, int hle_index, uint16_t pop_bytes)
 b32_process *b32_process_create(const b32_process_config *cfg)
 {
     b32_process *p = (b32_process *)calloc(1, sizeof *p);
-    uint32_t teb = B32_TEB_ADDR, peb = B32_PEB_ADDR;
+    u32 teb = B32_TEB_ADDR, peb = B32_PEB_ADDR;
     if (!p) return NULL;
     if (cfg) p->cfg = *cfg;
     if (!p->cfg.stack_size) p->cfg.stack_size = 1u << 20;
@@ -217,8 +217,8 @@ b32_mem *b32_process_mem(b32_process *p) { return p->mem; }
 
 /* ---- import registry ----------------------------------------------------- */
 
-b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, uint16_t ordinal,
-                             b32_raw_fn fn, void *user, uint16_t pop_bytes)
+b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name, u16 ordinal,
+                             b32_raw_fn fn, void *user, u16 pop_bytes)
 {
     b32_import_entry *e;
     char key[256];
@@ -245,14 +245,14 @@ b32_status b32_proc_add_import(b32_process *p, const char *dll, const char *name
 }
 
 b32_status b32_process_add_import(b32_process *p, const char *dll, const char *name,
-                                  b32_raw_fn fn, void *user, uint16_t pop_bytes)
+                                  b32_raw_fn fn, void *user, u16 pop_bytes)
 {
     if (!name || !fn) return B32_ERR_INVAL;
     return b32_proc_add_import(p, dll, name, 0, fn, user, pop_bytes);
 }
 
-b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, uint16_t ordinal,
-                                          b32_raw_fn fn, void *user, uint16_t pop_bytes)
+b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, u16 ordinal,
+                                          b32_raw_fn fn, void *user, u16 pop_bytes)
 {
     if (!fn) return B32_ERR_INVAL;
     return b32_proc_add_import(p, dll, NULL, ordinal, fn, user, pop_bytes);
@@ -265,7 +265,7 @@ static int dll_has_imports(const b32_process *p, const char *key)
     return 0;
 }
 
-static b32_import_entry *find_import(b32_process *p, const char *key, const char *name, uint16_t ordinal)
+static b32_import_entry *find_import(b32_process *p, const char *key, const char *name, u16 ordinal)
 {
     int i;
     /* the latest registration wins, so a host can override a built-in */
@@ -280,7 +280,7 @@ static b32_import_entry *find_import(b32_process *p, const char *key, const char
 
 void b32_proc_last_import_park(b32_process *p, int park)
 {
-    if (p && p->nimports > 0) p->imports[p->nimports - 1].park = (uint8_t)park;
+    if (p && p->nimports > 0) p->imports[p->nimports - 1].park = (u8)park;
 }
 
 void b32_proc_last_import_leaf(b32_process *p, int kind)
@@ -295,7 +295,7 @@ void b32_proc_last_import_makes_threads(b32_process *p)
 
 /* The guest address of a registered import: its thunk, built on first use,
  * or the address of a data import. */
-static uint32_t import_addr(b32_process *p, b32_import_entry *e)
+static u32 import_addr(b32_process *p, b32_import_entry *e)
 {
     if (e->makes_threads) p->may_thread = 1;
     if (!e->thunk && e->fn) {
@@ -319,7 +319,7 @@ static void missing_called(b32_cpu *cpu, void *user)
     b32_cpu_request_exit(cpu, B32_EXIT_UNIMPLEMENTED);
 }
 
-static uint32_t missing_stub(b32_process *p, const char *dll, const char *name, uint16_t ordinal)
+static u32 missing_stub(b32_process *p, const char *dll, const char *name, u16 ordinal)
 {
     missing_import *mi = (missing_import *)calloc(1, sizeof *mi);
     int idx;
@@ -328,7 +328,7 @@ static uint32_t missing_stub(b32_process *p, const char *dll, const char *name, 
     mi->next = p->missing;
     p->missing = mi;
     if (name) snprintf(mi->what, sizeof mi->what, "%s!%s", dll, name);
-    else snprintf(mi->what, sizeof mi->what, "%s!#%u", dll, (unsigned)ordinal);
+    else snprintf(mi->what, sizeof mi->what, "%s!#%u", dll, (u32)ordinal);
     idx = b32_cpu_add_hle(p->cpu, missing_called, mi);
     if (idx < 0) return 0;
     b32_proc_log(p, B32_LOG_WARN, "unresolved import %s (stubbed)", mi->what);
@@ -347,7 +347,7 @@ b32_module *b32_process_find_module(b32_process *p, const char *name)
     return NULL;
 }
 
-uint32_t b32_proc_resolve(b32_process *p, const char *dll, const char *name, uint16_t ordinal, int depth)
+u32 b32_proc_resolve(b32_process *p, const char *dll, const char *name, u16 ordinal, int depth)
 {
     char key[256];
     b32_module *m;
@@ -370,7 +370,7 @@ uint32_t b32_proc_resolve(b32_process *p, const char *dll, const char *name, uin
         }
     }
     if (m) {
-        uint32_t a = name ? b32_module_export_depth(m, name, depth + 1)
+        u32 a = name ? b32_module_export_depth(m, name, depth + 1)
                           : b32_module_export_ordinal_depth(m, ordinal, depth + 1);
         if (a) return a;
     }
@@ -380,7 +380,7 @@ uint32_t b32_proc_resolve(b32_process *p, const char *dll, const char *name, uin
     return missing_stub(p, dll, name, ordinal);
 }
 
-uint32_t b32_proc_lookup(b32_process *p, const char *dll, const char *name, uint16_t ordinal)
+u32 b32_proc_lookup(b32_process *p, const char *dll, const char *name, u16 ordinal)
 {
     char key[256];
     b32_module *m;
@@ -388,7 +388,7 @@ uint32_t b32_proc_lookup(b32_process *p, const char *dll, const char *name, uint
     b32_norm_dll(dll, key);
     m = b32_process_find_module(p, key);
     if (m) {
-        uint32_t a = name ? b32_module_export(m, name) : b32_module_export_ordinal(m, ordinal);
+        u32 a = name ? b32_module_export(m, name) : b32_module_export_ordinal(m, ordinal);
         if (a) return a;
     }
     e = find_import(p, key, name, ordinal);
@@ -397,7 +397,7 @@ uint32_t b32_proc_lookup(b32_process *p, const char *dll, const char *name, uint
 
 int b32_proc_has_dll(const b32_process *p, const char *key) { return dll_has_imports(p, key); }
 
-b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char *name, uint32_t addr)
+b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char *name, u32 addr)
 {
     b32_status s = b32_proc_add_import(p, dll, name, 0, NULL, NULL, 0);
     if (s == B32_OK) p->imports[p->nimports - 1].thunk = addr;
@@ -406,12 +406,12 @@ b32_status b32_proc_add_import_data(b32_process *p, const char *dll, const char 
 
 /* ---- host-to-guest calls ------------------------------------------------- */
 
-b32_exit b32_proc_run_call(b32_process *p, uint32_t ret_slot, b32_exit_info *info)
+b32_exit b32_proc_run_call(b32_process *p, u32 ret_slot, b32_exit_info *info)
 {
     /* other threads get their turns inside b32_cpu_run (see thread.c), but
      * whenever this one runs, cur is t again */
     b32_thread *t = p->cur;
-    uint32_t saved = t->call_floor, chain = 0;
+    u32 saved = t->call_floor, chain = 0;
     b32_exit r;
     b32_mem_read(p->mem, t->teb, &chain, 4);
     t->call_floor = ret_slot;
@@ -429,15 +429,15 @@ b32_exit b32_proc_run_call(b32_process *p, uint32_t ret_slot, b32_exit_info *inf
     return r;
 }
 
-b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
-                          const uint32_t *args, unsigned nargs,
-                          uint32_t *ret, b32_exit_info *info)
+b32_exit b32_process_call(b32_process *p, u32 fn, b32_callconv cc,
+                          const u32 *args, u32 nargs,
+                          u32 *ret, b32_exit_info *info)
 {
     b32_cpu *c;
-    uint32_t saved_r[8], saved_eip, saved_flags, sp;
+    u32 saved_r[8], saved_eip, saved_flags, sp;
     b32_exit_info local;
     b32_exit r;
-    unsigned i;
+    u32 i;
     (void)cc;   /* both conventions: the caller's esp is restored either way */
 
     b32_proc_enter(p);
@@ -454,7 +454,7 @@ b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
     }
     sp -= 4;
     {
-        uint32_t ra = B32_SENTINEL_PAGE;
+        u32 ra = B32_SENTINEL_PAGE;
         if (b32_mem_write(p->mem, sp, &ra, 4) != B32_OK) goto bad_stack;
     }
     b32_cpu_set_reg(c, B32_ESP, sp);
@@ -467,7 +467,7 @@ b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
         local.reason = B32_EXIT_NONE;
     } else if (!p->cur->exiting && !p->dying) {
         b32_proc_log(p, B32_LOG_ERROR, "call to %08x stopped: exit %d at eip %08x",
-                     (unsigned)fn, (int)r, (unsigned)local.eip);
+                     (u32)fn, (int)r, (u32)local.eip);
     }
     if (info) *info = local;
 

@@ -37,11 +37,11 @@ void b32_hcond_init(b32_hcond *c) { InitializeConditionVariable((PCONDITION_VARI
 void b32_hcond_destroy(b32_hcond *c) { (void)c; }
 void b32_hcond_wake_all(b32_hcond *c) { WakeAllConditionVariable((PCONDITION_VARIABLE)c); }
 
-int b32_hcond_wait(b32_hcond *c, b32_hlock *l, uint64_t us)
+int b32_hcond_wait(b32_hcond *c, b32_hlock *l, u64 us)
 {
     DWORD ms = INFINITE;
     if (us != B32_FOREVER) {
-        uint64_t m = (us + 999) / 1000;
+        u64 m = (us + 999) / 1000;
         ms = m > 0x7FFFFFFFu ? 0x7FFFFFFFu : (DWORD)m;
     }
     return SleepConditionVariableSRW((PCONDITION_VARIABLE)c, (PSRWLOCK)l, ms, 0) != 0;
@@ -68,28 +68,28 @@ int b32_hthread_start(void (*fn)(void *), void *arg, size_t stack_size)
     return 1;
 }
 
-void b32_hsleep(uint64_t us)
+void b32_hsleep(u64 us)
 {
     if (us == 0) SwitchToThread();
     else Sleep((DWORD)((us + 999) / 1000));
 }
 
-uint64_t b32_hclock_us(void)
+u64 b32_hclock_us(void)
 {
     LARGE_INTEGER f, n;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&n);
-    return (uint64_t)(n.QuadPart / f.QuadPart) * 1000000u +
-           (uint64_t)(n.QuadPart % f.QuadPart) * 1000000u / (uint64_t)f.QuadPart;
+    return (u64)(n.QuadPart / f.QuadPart) * 1000000u +
+           (u64)(n.QuadPart % f.QuadPart) * 1000000u / (u64)f.QuadPart;
 }
 
 void b32_hrandom(void *buf, size_t n)
 {
-    uint8_t *b = (uint8_t *)buf;
+    u8 *b = (u8 *)buf;
     while (n) {
-        unsigned v = 0;
+        u32 v = 0;
         size_t k = n < sizeof v ? n : sizeof v;
-        if (rand_s(&v) != 0) v = (unsigned)b32_hclock_us() * 2654435761u;
+        if (rand_s(&v) != 0) v = (u32)b32_hclock_us() * 2654435761u;
         memcpy(b, &v, k);
         b += k;
         n -= k;
@@ -112,7 +112,7 @@ void b32_hcond_init(b32_hcond *c) { pthread_cond_init(&c->c, NULL); }
 void b32_hcond_destroy(b32_hcond *c) { pthread_cond_destroy(&c->c); }
 void b32_hcond_wake_all(b32_hcond *c) { pthread_cond_broadcast(&c->c); }
 
-int b32_hcond_wait(b32_hcond *c, b32_hlock *l, uint64_t us)
+int b32_hcond_wait(b32_hcond *c, b32_hlock *l, u64 us)
 {
     struct timespec ts;
     if (us == B32_FOREVER) return pthread_cond_wait(&c->c, &l->m) == 0;
@@ -140,7 +140,7 @@ int b32_hthread_start(void (*fn)(void *), void *arg, size_t stack_size)
     start_info *s = (start_info *)malloc(sizeof *s);
     pthread_attr_t at;
     pthread_t th;
-    int ok;
+    b32 ok;
     if (!s) return 0;
     s->fn = fn;
     s->arg = arg;
@@ -153,7 +153,7 @@ int b32_hthread_start(void (*fn)(void *), void *arg, size_t stack_size)
     return ok;
 }
 
-void b32_hsleep(uint64_t us)
+void b32_hsleep(u64 us)
 {
     struct timespec ts;
     if (us == 0) { sched_yield(); return; }
@@ -162,11 +162,11 @@ void b32_hsleep(uint64_t us)
     while (nanosleep(&ts, &ts) != 0 && errno == EINTR) { }
 }
 
-uint64_t b32_hclock_us(void)
+u64 b32_hclock_us(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+    return (u64)ts.tv_sec * 1000000u + (u64)ts.tv_nsec / 1000u;
 }
 
 void b32_hrandom(void *buf, size_t n)
@@ -176,11 +176,11 @@ void b32_hrandom(void *buf, size_t n)
     if (f) fclose(f);
     if (got < n) {
         /* no /dev/urandom: the clock, stirred; not for real secrets */
-        uint64_t x = b32_hclock_us() ^ (uint64_t)(uintptr_t)buf;
-        uint8_t *b = (uint8_t *)buf;
+        u64 x = b32_hclock_us() ^ (u64)(uintptr_t)buf;
+        u8 *b = (u8 *)buf;
         for (; got < n; got++) {
             x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-            b[got] = (uint8_t)(x >> 24);
+            b[got] = (u8)(x >> 24);
         }
     }
 }

@@ -36,14 +36,14 @@ struct b32_sched {
     b32_hcond ev;         /* b32_proc_notify */
     int held;             /* some thread holds the process */
     int waiters;          /* threads that want it */
-    unsigned switches;    /* times it was taken */
+    u32 switches;         /* times it was taken */
     int live;             /* threads the guest made whose host thread still runs */
 };
 
 /* ---- which guest thread the calling host thread is -------------------------------- */
 
 #define MAX_ATTACH 16
-static B32_THREAD_LOCAL struct { uint64_t uid; b32_thread *t; } tl_att[MAX_ATTACH];
+static B32_THREAD_LOCAL struct { u64 uid; b32_thread *t; } tl_att[MAX_ATTACH];
 
 static b32_thread *tl_find(const b32_process *p)
 {
@@ -121,7 +121,7 @@ static void yield(b32_process *p)
     b32_thread *t = p->cur;
     b32_hlock_lock(&s->m);
     if (s->waiters) {
-        unsigned sw = s->switches;
+        u32 sw = s->switches;
         s->held = 0;
         b32_hcond_wake_all(&s->turn);
         /* until one of them has it: this thread must not win it back */
@@ -144,7 +144,7 @@ void b32_proc_leave_mt(b32_process *p)
     if (--t->depth == 0) drop(p);
 }
 
-int b32_proc_block(b32_process *p, uint64_t us)
+int b32_proc_block(b32_process *p, u64 us)
 {
     struct b32_sched *s = p->sched;
     b32_thread *t = p->cur;
@@ -167,7 +167,7 @@ void b32_proc_notify(b32_process *p)
     b32_hlock_unlock(&p->sched->m);
 }
 
-void b32_proc_sleep(b32_process *p, uint64_t us)
+void b32_proc_sleep(b32_process *p, u64 us)
 {
     b32_thread *t = p->cur;
     if (!p->mt) return;
@@ -229,11 +229,11 @@ int b32_process_is_threaded(const b32_process *p) { return p ? p->mt : 0; }
 
 /* ---- a thread's memory and CPU ---------------------------------------------------- */
 
-static void wr32(b32_process *p, uint32_t a, uint32_t v) { b32_mem_write(p->mem, a, &v, 4); }
+static void wr32(b32_process *p, u32 a, u32 v) { b32_mem_write(p->mem, a, &v, 4); }
 
-static uint32_t map_at(b32_process *p, uint32_t hint, uint32_t size)
+static u32 map_at(b32_process *p, u32 hint, u32 size)
 {
-    uint32_t a = b32_mem_find_free(p->mem, hint, size);
+    u32 a = b32_mem_find_free(p->mem, hint, size);
     if (!a || b32_mem_map(p->mem, a, size, B32_PROT_RW) != B32_OK) return 0;
     return a;
 }
@@ -244,8 +244,8 @@ static void thread_teardown(b32_process *p, b32_thread *t)
     if (t->tls_array && t->tls_heap) {
         int i;
         for (i = 0; i < p->tls_count; i++) {
-            uint32_t blk = 0;
-            b32_mem_read(p->mem, t->tls_array + 4 * (uint32_t)i, &blk, 4);
+            u32 blk = 0;
+            b32_mem_read(p->mem, t->tls_array + 4 * (u32)i, &blk, 4);
             if (blk) b32_heap_free(p, blk);
         }
         b32_heap_free(p, t->tls_array);
@@ -262,9 +262,9 @@ static void thread_teardown(b32_process *p, b32_thread *t)
 }
 
 /* The caller holds the process. */
-static int thread_setup(b32_process *p, b32_thread *t, uint32_t stack_size)
+static int thread_setup(b32_process *p, b32_thread *t, u32 stack_size)
 {
-    uint32_t pid = 0;
+    u32 pid = 0;
     t->proc = p;
     t->call_floor = 0xFFFFFFFFu;
     t->cpu = b32_cpu_create_sibling(p->main_thread.cpu);
@@ -325,7 +325,7 @@ static void thread_main(void *arg)
     b32_proc_enter(p);
     while (t->suspend > 0 && !(t->cpu->stop_req & B32_STOP_DEAD)) b32_proc_block(p, B32_FOREVER);
     if (!(t->cpu->stop_req & B32_STOP_DEAD)) {
-        uint32_t ret = 0;
+        u32 ret = 0;
         b32_exit_info info;
         b32_exit r;
         t->state = B32_THREAD_RUNNING;
@@ -334,7 +334,7 @@ static void thread_main(void *arg)
         if (r == B32_EXIT_NONE) {
             t->exit_code = ret;
         } else if (!t->exiting && !p->dying) {
-            b32_proc_error(p, "thread %u stopped: exit %d at eip %08x", (unsigned)t->tid, (int)r, (unsigned)info.eip);
+            b32_proc_error(p, "thread %u stopped: exit %d at eip %08x", (u32)t->tid, (int)r, (u32)info.eip);
             t->exit_code = 0xC0000005u;
         }
         /* a thread that ended itself still tells the modules; one that was
@@ -358,7 +358,7 @@ static void thread_main(void *arg)
     b32_hlock_unlock(&s->m);
 }
 
-b32_thread *b32_proc_thread_create(b32_process *p, uint32_t start, uint32_t arg, uint32_t stack_size,
+b32_thread *b32_proc_thread_create(b32_process *p, u32 start, u32 arg, u32 stack_size,
                                    int suspended, int cdecl_start)
 {
     b32_thread *t = (b32_thread *)calloc(1, sizeof *t);
@@ -396,7 +396,7 @@ int b32_proc_thread_resume(b32_process *p, b32_thread *t)
     return was;
 }
 
-int b32_proc_thread_exit(b32_process *p, uint32_t code)
+int b32_proc_thread_exit(b32_process *p, u32 code)
 {
     b32_thread *t = p->cur;
     if (t->kind != 1) return 0;
@@ -408,7 +408,7 @@ int b32_proc_thread_exit(b32_process *p, uint32_t code)
     return 1;
 }
 
-void b32_proc_thread_kill(b32_process *p, b32_thread *t, uint32_t code)
+void b32_proc_thread_kill(b32_process *p, b32_thread *t, u32 code)
 {
     if (t->state == B32_THREAD_DONE || !t->cpu) return;
     t->exiting = 2;
@@ -489,7 +489,7 @@ void b32_process_thread_detach(b32_process *p)
 /* ---- the process's start and end -------------------------------------------------- */
 
 static b32_hlock uid_lock = B32_HLOCK_INIT;
-static uint64_t last_uid;
+static u64 last_uid;
 
 void b32_sched_create(b32_process *p)
 {

@@ -27,26 +27,26 @@
 
 /* ---- checked guest memory ----------------------------------------------------- */
 
-void w32_fault(b32_win32 *w, uint32_t a, int write) { b32_process_raise_fault(w->p, a, write); }
+void w32_fault(b32_win32 *w, u32 a, b32 write) { b32_process_raise_fault(w->p, a, write); }
 
-static uint8_t *check(b32_win32 *w, uint32_t a, uint32_t n, int write) { return b32_proc_check(w->p, a, n, write); }
+static u8 *check(b32_win32 *w, u32 a, u32 n, b32 write) { return b32_proc_check(w->p, a, n, write); }
 
-uint8_t *w32_rd(b32_win32 *w, uint32_t a, uint32_t n) { return check(w, a, n, 0); }
-uint8_t *w32_wr(b32_win32 *w, uint32_t a, uint32_t n) { return check(w, a, n, 1); }
+u8 *w32_rd(b32_win32 *w, u32 a, u32 n) { return check(w, a, n, 0); }
+u8 *w32_wr(b32_win32 *w, u32 a, u32 n) { return check(w, a, n, 1); }
 
-long w32_strlen(b32_win32 *w, uint32_t a, int wide)
+long w32_strlen(b32_win32 *w, u32 a, b32 wide)
 {
     b32_mem *m = w->p->mem;
-    uint32_t at = a, ok_page = 0xFFFFFFFFu, step = wide ? 2u : 1u;
+    u32 at = a, ok_page = 0xFFFFFFFFu, step = wide ? 2u : 1u;
     long n = 0;
     if (!wide) {
         /* a page at a time */
         for (;;) {
-            uint8_t f = m->pflags[at >> 12];
-            uint32_t k = 0x1000u - (at & 0xFFFu);
-            const uint8_t *q = m->base + at, *z;
+            u8 f = m->pflags[at >> 12];
+            u32 k = 0x1000u - (at & 0xFFFu);
+            const u8 *q = m->base + at, *z;
             if (!(f & B32_PF_MAPPED) || !(f & B32_PF_R)) { w32_fault(w, at, 0); return -1; }
-            z = (const uint8_t *)memchr(q, 0, k);
+            z = (const u8 *)memchr(q, 0, k);
             if (z) return n + (long)(z - q);
             n += (long)k;
             at += k;
@@ -54,11 +54,11 @@ long w32_strlen(b32_win32 *w, uint32_t a, int wide)
         }
     }
     for (;;) {
-        uint32_t pg0 = at >> 12, pg1 = (uint32_t)((uint64_t)at + step - 1) >> 12, pg;
-        const uint8_t *q;
+        u32 pg0 = at >> 12, pg1 = (u32)((u64)at + step - 1) >> 12, pg;
+        const u8 *q;
         for (pg = pg0;; pg++) {
             if (pg != ok_page) {
-                uint8_t f = m->pflags[pg & 0xFFFFFu];
+                u8 f = m->pflags[pg & 0xFFFFFu];
                 if (!(f & B32_PF_MAPPED) || !(f & B32_PF_R) || pg > 0xFFFFFu) {
                     w32_fault(w, pg == pg0 ? at : pg << 12, 0);
                     return -1;
@@ -75,64 +75,64 @@ long w32_strlen(b32_win32 *w, uint32_t a, int wide)
     }
 }
 
-const char *w32_str(b32_win32 *w, uint32_t a)
+const char *w32_str(b32_win32 *w, u32 a)
 {
     if (w32_strlen(w, a, 0) < 0) return NULL;
     return (const char *)w->p->mem->base + a;
 }
 
-int w32_wstr(b32_win32 *w, uint32_t a, char *out, size_t size)
+int w32_wstr(b32_win32 *w, u32 a, char *out, size_t size)
 {
     long n = w32_strlen(w, a, 1), i;
-    const uint8_t *q;
+    const u8 *q;
     if (n < 0) return 0;
     q = w->p->mem->base + a;
     for (i = 0; i < n && (size_t)i + 1 < size; i++) {
-        unsigned ch = q[2 * i] | q[2 * i + 1] << 8;
+        u32 ch = q[2 * i] | q[2 * i + 1] << 8;
         out[i] = (char)(ch < 0x100 ? ch : '?');
     }
     if (size) out[(size_t)i < size ? (size_t)i : size - 1] = 0;
     return 1;
 }
 
-int w32_put_wstr(b32_win32 *w, uint32_t a, uint32_t n, const char *s)
+int w32_put_wstr(b32_win32 *w, u32 a, u32 n, const char *s)
 {
     size_t len = strlen(s), i;
-    uint8_t *q;
+    u8 *q;
     if (!n) return 1;
     if (len + 1 > n) len = n - 1;
-    q = w32_wr(w, a, (uint32_t)(2 * (len + 1)));
+    q = w32_wr(w, a, (u32)(2 * (len + 1)));
     if (!q) return 0;
     for (i = 0; i <= len; i++) {
-        unsigned ch = i < len ? (uint8_t)s[i] : 0;
-        q[2 * i] = (uint8_t)ch;
+        u32 ch = i < len ? (u8)s[i] : 0;
+        q[2 * i] = (u8)ch;
         q[2 * i + 1] = 0;
     }
     return 1;
 }
 
-uint32_t w32_rd32(b32_win32 *w, uint32_t a)
+u32 w32_rd32(b32_win32 *w, u32 a)
 {
-    uint8_t *q = w32_rd(w, a, 4);
-    uint32_t v = 0;
+    u8 *q = w32_rd(w, a, 4);
+    u32 v = 0;
     if (q) memcpy(&v, q, 4);
     return v;
 }
 
-void w32_wr32(b32_win32 *w, uint32_t a, uint32_t v)
+void w32_wr32(b32_win32 *w, u32 a, u32 v)
 {
-    uint8_t *q = w32_wr(w, a, 4);
+    u8 *q = w32_wr(w, a, 4);
     if (q) memcpy(q, &v, 4);
 }
 
-void w32_set_last_error(b32_win32 *w, uint32_t e)
+void w32_set_last_error(b32_win32 *w, u32 e)
 {
     b32_mem_write(w->p->mem, w->p->teb + TEB_LAST_ERROR, &e, 4);
 }
 
 /* errno, with _doserrno after it: the first thread's are in the CRT's data
  * page, every other thread's in a block of its own, made on first use. */
-uint32_t w32_errno_addr(b32_win32 *w)
+u32 w32_errno_addr(b32_win32 *w)
 {
     b32_thread *t = w->p->cur;
     if (t == &w->p->main_thread) return w->errno_addr;
@@ -142,7 +142,7 @@ uint32_t w32_errno_addr(b32_win32 *w)
 
 void w32_set_errno(b32_win32 *w, int e)
 {
-    uint32_t v = (uint32_t)e;
+    u32 v = (u32)e;
     b32_mem_write(w->p->mem, w32_errno_addr(w), &v, 4);
 }
 
@@ -223,7 +223,7 @@ static const char *const leaf_sse_names[] = {
 /* 0: not a leaf; 1: a leaf; 2: a leaf that leaves the x87 alone. A leaf
  * of kind 1 that goes through the call bridge is registered as kind 3: all
  * it does with the guest's x87 is push its result. */
-static int is_leaf(const char *name)
+static b32 is_leaf(const char *name)
 {
     size_t i;
     for (i = 0; i < sizeof leaf_fp_names / sizeof leaf_fp_names[0]; i++)
@@ -233,7 +233,7 @@ static int is_leaf(const char *name)
     return 0;
 }
 
-static int is_sse_leaf(const char *name)
+static b32 is_sse_leaf(const char *name)
 {
     size_t i;
     for (i = 0; i < sizeof leaf_sse_names / sizeof leaf_sse_names[0]; i++)
@@ -267,29 +267,29 @@ void w32_register_raw(b32_win32 *w, const char *dll, const w32_raw *t, size_t n)
             b32_proc_last_import_leaf(w->p, is_leaf(t[i].name));
 }
 
-void w32_register_data(b32_win32 *w, const char *dll, const char *name, uint32_t addr)
+void w32_register_data(b32_win32 *w, const char *dll, const char *name, u32 addr)
 {
     b32_proc_add_import_data(w->p, dll, name, addr);
 }
 
 /* ---- clocks ------------------------------------------------------------------------- */
 
-uint64_t w32_now_us(b32_win32 *w)
+u64 w32_now_us(b32_win32 *w)
 {
     if (w->cfg.now_us) return w->cfg.now_us(w->cfg.user);
 #ifdef _WIN32
     {
         FILETIME ft;
-        uint64_t t;
+        u64 t;
         GetSystemTimeAsFileTime(&ft);
-        t = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        t = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
         return t / 10 - 11644473600000000ull;
     }
 #else
     {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
-        return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+        return (u64)ts.tv_sec * 1000000u + (u64)ts.tv_nsec / 1000u;
     }
 #endif
 }
@@ -300,7 +300,7 @@ static int ieq_prefix(const char *s, const char *prefix)
 {
     for (; *prefix; s++, prefix++) {
         char a = *s == '/' ? '\\' : *s, b = *prefix == '/' ? '\\' : *prefix;
-        if (tolower((unsigned char)a) != tolower((unsigned char)b)) return 0;
+        if (tolower((u8)a) != tolower((u8)b)) return 0;
     }
     return 1;
 }
@@ -311,11 +311,11 @@ static int match_case(const char *dir, char *name)
 {
     DIR *d = opendir(*dir ? dir : ".");
     struct dirent *e;
-    int found = 0;
+    b32 found = 0;
     if (!d) return 0;
     while ((e = readdir(d)) != NULL) {
         const char *a = e->d_name, *b = name;
-        while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; }
+        while (*a && tolower((u8)*a) == tolower((u8)*b)) { a++; b++; }
         if (!*a && !*b) {
             strcpy(name, e->d_name);    /* same length */
             found = 1;
@@ -327,7 +327,7 @@ static int match_case(const char *dir, char *name)
 }
 #endif
 
-int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, int write)
+int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, b32 write)
 {
     const char *rel = guest;
     size_t len, n;
@@ -337,7 +337,7 @@ int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, int w
     if (write && w->cfg.read_only) { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }
     if (!guest[0]) { w32_set_last_error(w, W32_ERROR_PATH_NOT_FOUND); return 0; }
     /* absolute: must be under guest_dir */
-    if ((isalpha((unsigned char)guest[0]) && guest[1] == ':') || guest[0] == '\\' || guest[0] == '/') {
+    if ((isalpha((u8)guest[0]) && guest[1] == ':') || guest[0] == '\\' || guest[0] == '/') {
         const char *gd = w->guest_dir;
         const char *g = guest;
         if (g[0] == '\\' || g[0] == '/') {
@@ -458,9 +458,9 @@ size_t w32_file_read(w32_file *f, void *buf, size_t n)
 
 #define HANDLE_BASE 0x100u
 
-uint32_t w32_handle_new(b32_win32 *w, w32_htype t)
+u32 w32_handle_new(b32_win32 *w, w32_htype t)
 {
-    unsigned i;
+    u32 i;
     for (i = 1; i < W32_MAX_HANDLES; i++) {
         if (w->handles[i].type == H_FREE) {
             memset(&w->handles[i], 0, sizeof w->handles[i]);
@@ -471,9 +471,9 @@ uint32_t w32_handle_new(b32_win32 *w, w32_htype t)
     return 0;
 }
 
-w32_handle *w32_handle_get(b32_win32 *w, uint32_t h, w32_htype t)
+w32_handle *w32_handle_get(b32_win32 *w, u32 h, w32_htype t)
 {
-    uint32_t i;
+    u32 i;
     if (h < HANDLE_BASE || (h & 3)) return NULL;
     i = (h - HANDLE_BASE) / 4;
     if (i >= W32_MAX_HANDLES || w->handles[i].type == H_FREE) return NULL;
@@ -483,7 +483,7 @@ w32_handle *w32_handle_get(b32_win32 *w, uint32_t h, w32_htype t)
 
 void w32_find_free(w32_find *f);
 
-void w32_handle_close(b32_win32 *w, uint32_t h)
+void w32_handle_close(b32_win32 *w, u32 h)
 {
     w32_handle *e = w32_handle_get(w, h, H_FREE);
     if (!e) return;
@@ -504,9 +504,9 @@ void w32_handle_close(b32_win32 *w, uint32_t h)
 
 /* ---- handles for add-on modules (include/bridge32/win32.h) ----------------------------------- */
 
-uint32_t b32_win32_handle_new(b32_process *p, const b32_win32_handle_type *type, void *obj)
+u32 b32_win32_handle_new(b32_process *p, const b32_win32_handle_type *type, void *obj)
 {
-    uint32_t h;
+    u32 h;
     w32_handle *e;
     if (!p || !p->win32 || !type) return 0;
     h = w32_handle_new(p->win32, H_CUSTOM);
@@ -517,7 +517,7 @@ uint32_t b32_win32_handle_new(b32_process *p, const b32_win32_handle_type *type,
     return h;
 }
 
-void *b32_win32_handle_get(b32_process *p, uint32_t h, const b32_win32_handle_type *type)
+void *b32_win32_handle_get(b32_process *p, u32 h, const b32_win32_handle_type *type)
 {
     w32_handle *e;
     if (!p || !p->win32 || !type) return NULL;
@@ -525,7 +525,7 @@ void *b32_win32_handle_get(b32_process *p, uint32_t h, const b32_win32_handle_ty
     return e && e->u.custom.type == type ? e->u.custom.obj : NULL;
 }
 
-b32_status b32_win32_handle_close(b32_process *p, uint32_t h)
+b32_status b32_win32_handle_close(b32_process *p, u32 h)
 {
     if (!p) return B32_ERR_INVAL;
     if (!p->win32) return B32_ERR_UNSUPPORTED;
@@ -534,9 +534,9 @@ b32_status b32_win32_handle_close(b32_process *p, uint32_t h)
     return B32_OK;
 }
 
-uint32_t b32_win32_event_new(b32_process *p, int manual_reset, int initially_set)
+u32 b32_win32_event_new(b32_process *p, int manual_reset, int initially_set)
 {
-    uint32_t h;
+    u32 h;
     w32_handle *e;
     if (!p || !p->win32) return 0;
     h = w32_handle_new(p->win32, H_EVENT);
@@ -547,7 +547,7 @@ uint32_t b32_win32_event_new(b32_process *p, int manual_reset, int initially_set
     return h;
 }
 
-static b32_status event_put(b32_process *p, uint32_t h, int set)
+static b32_status event_put(b32_process *p, u32 h, int set)
 {
     w32_handle *e;
     if (!p) return B32_ERR_INVAL;
@@ -558,18 +558,18 @@ static b32_status event_put(b32_process *p, uint32_t h, int set)
     if (set) b32_proc_notify(p);
     return B32_OK;
 }
-b32_status b32_win32_event_set(b32_process *p, uint32_t h) { return event_put(p, h, 1); }
-b32_status b32_win32_event_reset(b32_process *p, uint32_t h) { return event_put(p, h, 0); }
+b32_status b32_win32_event_set(b32_process *p, u32 h) { return event_put(p, h, 1); }
+b32_status b32_win32_event_reset(b32_process *p, u32 h) { return event_put(p, h, 0); }
 
 /* ---- modules ------------------------------------------------------------------------------- */
 
 /* A built-in DLL gets a small image (one page of headers, no sections), so
  * a handle to it looks like a module to code that inspects it. */
-static uint32_t fake_module(b32_win32 *w, const char *key)
+static u32 fake_module(b32_win32 *w, const char *key)
 {
     w32_fakemod *f;
-    uint8_t page[512];
-    uint32_t base;
+    u8 page[512];
+    u32 base;
     for (f = w->fakemods; f; f = f->next) if (!strcmp(f->key, key)) return f->base;
     base = b32_mem_find_free(w->p->mem, 0x77000000u, 0x10000);
     if (!base || b32_mem_map(w->p->mem, base, 0x1000, B32_PROT_READ) != B32_OK) return 0;
@@ -597,7 +597,7 @@ static uint32_t fake_module(b32_win32 *w, const char *key)
     return base;
 }
 
-uint32_t w32_module_handle(b32_win32 *w, const char *name)
+u32 w32_module_handle(b32_win32 *w, const char *name)
 {
     char key[256];
     b32_module *m;
@@ -608,7 +608,7 @@ uint32_t w32_module_handle(b32_win32 *w, const char *name)
     return 0;
 }
 
-uint32_t w32_proc_address(b32_win32 *w, uint32_t module, const char *name, uint16_t ordinal)
+u32 w32_proc_address(b32_win32 *w, u32 module, const char *name, u16 ordinal)
 {
     b32_module *m;
     w32_fakemod *f;
@@ -625,7 +625,7 @@ uint32_t w32_proc_address(b32_win32 *w, uint32_t module, const char *name, uint1
 void b32_win32_destroy(b32_process *p)
 {
     b32_win32 *w = p->win32;
-    unsigned i;
+    u32 i;
     if (!w) return;
     for (i = 0; i < W32_MAX_HANDLES; i++) if (w->handles[i].type != H_FREE) w32_handle_close(w, HANDLE_BASE + 4 * i);
     w32_stdio_destroy(w);

@@ -6,11 +6,20 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 ## Unreleased
 
+### PR #50: Short type names in the library's code (branch `claude/project-thread-zywbfs`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of main (PR #49) into the branch; CHANGES, with PR #49's hashes |
+| 44ff096 | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with PR #48's hashes |
+| 6689cd7 | 2026-12-17 | isnotnullable (Opus 5.5) | `src/b32_types.h`: `u8`..`u64`, `s8`..`s64`, `f32`, `f64` and `b32` (a 32-bit truth value) as the `<stdint.h>` types; `src/` and the Winsock add-on use them, and int flags and predicates are `b32`; the public headers keep the `<stdint.h>` names; the ABI is unchanged |
+
 ### PR #49: Docs: performance accepted for 1.0 (branch `claude/project-thread-h9xkl4`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | ROADMAP, README and PERFORMANCE: the owner accepts the performance figures for 1.0; what is left of the 1.1x goal for Lua and integer code moves to the work on guest threads in parallel, after 1.0; CHANGES, with PR #48's hashes |
+| 1edb56a | 2026-12-17 03:09 | isnotnullable (Opus 5.5) | Merge PR #49 into main |
+| f9bfd30 | 2026-12-17 | isnotnullable (Opus 5.5) | ROADMAP, README and PERFORMANCE: the owner accepts the performance figures for 1.0; what is left of the 1.1x goal for Lua and integer code moves to the work on guest threads in parallel, after 1.0; CHANGES, with PR #48's hashes |
 
 ### PR #48: Translator: MMX instructions on the host's MMX unit (branch `claude/project-thread-iadqss`)
 
