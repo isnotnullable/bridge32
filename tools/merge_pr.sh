@@ -18,8 +18,9 @@ state=$(gh api "repos/$repo/pulls/$n" --jq .state)
 
 TZ=UTC
 export TZ
-git fetch origin main "pull/$n/head"
+git fetch origin "pull/$n/head"
 head=$(git rev-parse FETCH_HEAD)
+git fetch origin main
 git checkout -B main origin/main
 git merge --no-ff -m "Merge PR #$n: $title" "$head"
 git log -1 --format='%h %ad / %cd %s' --date=iso
