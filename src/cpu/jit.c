@@ -8,12 +8,13 @@
  * Microsoft's x64 ABI documentation (calling convention, unwind data).
  *
  *   - A decoded block (b32_insn records, cpu.c) becomes one run of host
- *     code. Integer, SSE and x87 instructions are translated inline; every
+ *     code. Integer, x87, MMX and SSE instructions are translated inline; every
  *     other record calls the interpreter's handler, so coverage is complete
  *     and both paths share one definition of each instruction.
- *   - Guest SSE and x87 arithmetic runs on the host's own units, with the
- *     guest's MXCSR and x87 state loaded while host code runs, and only
- *     while the guest masks every exception.
+ *   - Guest SSE, MMX and x87 arithmetic runs on the host's own units, with
+ *     the guest's MXCSR and x87 state loaded while host code runs, and only
+ *     while the guest masks every exception. The mm registers are the x87
+ *     registers, on the host as on the guest.
  *   - The guest registers live in host registers while host code runs:
  *     eax..edi in r8 r9 r10 r11 rsi rdi r14 r15. rbx holds the b32_cpu,
  *     r12 the instruction count (see below), r13 the host address of guest
@@ -217,6 +218,9 @@ typedef struct jc {
      * (x87k) and the host's MXCSR the guest's (mxk). fpend is the last x87
      * record whose fip and fop are not yet stored, or -1. */
     int x87k, mxk, fpend;
+    /* mm0: an MMX instruction earlier in the block left the host's TOP at
+     * 0, and no x87 record or handler has run since (see emit_sse) */
+    int mm0;
     /* fipin: the address of an x87 record of an earlier block of the unit
      * whose fip is not stored yet (0: none), until this block runs an x87
      * record of its own; kfip: the same for the code the terminator being
@@ -1159,8 +1163,15 @@ static void need_live(jc *j, int type, int32_t off, int *known)
  * exception (otherwise the handler must produce the exact fault). */
 static void need_mx(jc *j) { need_live(j, ST_MX, OFF(jit_mx_live), &j->mxk); }
 
-/* Runs the guest's SSE instruction itself: the guest's xmm registers are
- * the host's, so only general registers and the memory operand change. */
+static void need_x87(jc *j);
+
+/* Runs the guest's MMX, SSE or SSE2 instruction itself: the guest's xmm
+ * registers are the host's, and so are its mm registers, which are its
+ * x87 registers (see need_x87): only general registers and the memory
+ * operand change. The host's MMX instructions do to the host's x87 what
+ * the guest's do to the guest's (TOP 0, every tag valid, the exponent of
+ * a register written all ones; emms empties the tags), so the x87 state
+ * stays exact. */
 static int emit_sse(jc *j, const b32_insn *in)
 {
     unsigned k = b32_simd_jit_class(in), n = (k >> 8) & 0xFF;
@@ -1174,16 +1185,40 @@ static int emit_sse(jc *j, const b32_insn *in)
         mov_mr(j, 4, GMEM(RDX), G[in->reg]);
         return 1;
     }
-    if (!k || ((k & B32_SIMDJ_FP) && j->c->soft_fp)) return 0;
+    /* soft_fp: the x87 state never goes to the host's either */
+    if (!k || ((k & (B32_SIMDJ_FP | B32_SIMDJ_MM)) && j->c->soft_fp)) return 0;
+    if (k & B32_SIMDJ_MM) need_x87(j);    /* first: loading it calls into C */
+    if (in->opcode == 0x77) {             /* emms: no ModRM */
+        eb(j, 0x0F); eb(j, 0x77);
+        j->mm0 = 1;
+        return 1;
+    }
+    if ((k & (B32_SIMDJ_MM | B32_SIMDJ_WR)) == (B32_SIMDJ_MM | B32_SIMDJ_WR) && in->mem && j->fast && !j->mm0) {
+        /* An MMX store that faults has set TOP to 0 already (an Intel
+         * host does; the tags stay), where the guest's fault leaves the
+         * x87 state alone. Where TOP is not known to be 0, the handler
+         * does the store unless it is 0. No host flags are touched:
+         * ecx = TOP, from the status word. */
+        int slow = slow_label(j);
+        eb(j, 0xDF); eb(j, 0xE0);                              /* fnstsw ax           */
+        O(j, 4, 0x0FB6, 2, RCX, RAX + 4, NULL, F_NOREX);       /* movzx ecx, ah       */
+        lea(j, 4, RCX, MX(-1, RCX, 2, 0));                     /* TOP at bits 5..7    */
+        movzx_rr(j, RCX, RCX, 1);                              /* movzx ecx, cl       */
+        lea(j, 4, RCX, MX(-1, RCX, 3, 0));                     /* TOP at bits 8..10   */
+        O(j, 4, 0x0FB6, 2, RCX, RCX + 4, NULL, F_NOREX);       /* movzx ecx, ch       */
+        eb(j, 0x67); eb(j, 0xE3); eb(j, 5);                    /* jecxz: TOP is 0     */
+        jmp_l(j, slow);
+    }
     if (in->mem) {
         ea(j, in);
         guard_x(j, RDX, (int)n, (k & B32_SIMDJ_WR) ? GW : GR, (k & B32_SIMDJ_AL) != 0);
     }
-    need_mx(j);
+    if (k & B32_SIMDJ_X) need_mx(j);
     if (in->mem) { mop m = GMEM(RDX); sse(j, pfx, in->opcode, reg, -1, &m, 0); }
     else sse(j, pfx, in->opcode, reg, (k & B32_SIMDJ_GRM) ? G[in->rm] : in->rm, NULL, 0);
     if (b32_simd_has_imm8(in->opcode)) eb(j, in->imm & 0xFF);
     if (k & B32_SIMDJ_FLAGS) fl_set(j);
+    if (k & B32_SIMDJ_MM) j->mm0 = 1;
     return 1;
 }
 
@@ -1236,6 +1271,7 @@ static void need_x87(jc *j) { need_live(j, ST_X87, OFF(jit_x87_live), &j->x87k);
 static int emit_x87(jc *j, const b32_insn *in)
 {
     unsigned k, n, x = (in->imm2 >> 8) & 7, mrm = in->imm2 & 0xFF;
+    j->mm0 = 0;
     if (j->c->soft_fp) return 0;
     k = b32_x87_jit_class(in);
     if (!k) return 0;
@@ -2344,7 +2380,7 @@ static void run_handler(jc *j, int i)
     j->hf = 0;
     j->sk = -1;
     j->mxk = 0;                    /* call_fn took them back */
-    if (!nx) j->x87k = 0;
+    if (!nx) j->x87k = j->mm0 = 0;
 }
 
 /* leaves for the run loop after record i */
@@ -2482,6 +2518,7 @@ static void emit_body(jc *j, uint32_t jn)
     j->spd = 0;
     j->spkeep = 0;
     j->dpend = 0;
+    j->mm0 = 0;
     j->retired = 0;
     j->off = 0;
     j->polled = 0;
@@ -2502,7 +2539,7 @@ static void emit_body(jc *j, uint32_t jn)
             emit_term(j, in);
         } else if (early && i == n - 2 && (term_tick(j, &b->insn[n - 1]) || !acc_ok(j))) {
             uint8_t *p0 = j->p;
-            int hf = j->hf, fmem = j->fmem, sk = j->sk, fpend = j->fpend, dpend = j->dpend;
+            int hf = j->hf, fmem = j->fmem, sk = j->sk, fpend = j->fpend, dpend = j->dpend, mm0 = j->mm0;
             int nlab = j->nlab, nfix = j->nfix, nstub = j->nstub, nsite = j->nsite;
             int tick = term_tick(j, &b->insn[n - 1]), ok, at = -1, lab = -1;
             uint32_t fipin = j->fipin, kf = 0;
@@ -2538,7 +2575,7 @@ static void emit_body(jc *j, uint32_t jn)
                 if (ok && (!ahead || pos(j) - (at + 1) + 11 <= 127)) break;
                 j->p = p0;
                 j->acc = acc0;
-                j->fpend = fpend; j->dpend = dpend; j->fipin = fipin;
+                j->fpend = fpend; j->dpend = dpend; j->fipin = fipin; j->mm0 = mm0;
                 j->hf = hf; j->fmem = fmem; j->sk = sk;
                 j->nlab = nlab; j->nfix = nfix; j->nstub = nstub; j->nsite = nsite;
                 j->slow[0] = j->slow[1] = -1;
