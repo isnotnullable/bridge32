@@ -22,10 +22,10 @@
 #define FN(name) static void name(b32_process *p, void *u, const b32_val *a, b32_val *r)
 #define USE b32_win32 *w = (b32_win32 *)u; (void)p; (void)a; (void)r; (void)w
 
-uint64_t w32_ticks_us(b32_win32 *w);
-void w32_civil(int64_t days, int *y, int *m, int *d);
-int64_t w32_days(int y, int m, int d);
-long w32_tz_offset(int64_t t);
+u64 w32_ticks_us(b32_win32 *w);
+void w32_civil(s64 days, int *y, int *m, int *d);
+s64 w32_days(int y, int m, int d);
+long w32_tz_offset(s64 t);
 
 /* msvcrt errno values */
 enum { E_PERM = 1, E_NOENT = 2, E_BADF = 9, E_NOMEM = 12, E_ACCES = 13, E_EXIST = 17, E_INVAL = 22,
@@ -36,9 +36,9 @@ enum { E_PERM = 1, E_NOENT = 2, E_BADF = 9, E_NOMEM = 12, E_ACCES = 13, E_EXIST 
 enum { C_UPPER = 0x1, C_LOWER = 0x2, C_DIGIT = 0x4, C_SPACE = 0x8, C_PUNCT = 0x10,
        C_CONTROL = 0x20, C_BLANK = 0x40, C_HEX = 0x80, C_ALPHA = 0x100 };
 
-static uint16_t cclass(int c)
+static u16 cclass(int c)
 {
-    uint16_t t = 0;
+    u16 t = 0;
     if (c < 0 || c > 127) return 0;
     if (c >= 'A' && c <= 'Z') t |= C_UPPER | C_ALPHA;
     if (c >= 'a' && c <= 'z') t |= C_LOWER | C_ALPHA;
@@ -51,8 +51,8 @@ static uint16_t cclass(int c)
     return t;
 }
 
-uint16_t w32_cclass(int c);
-uint16_t w32_cclass(int c) { return cclass(c); }
+u16 w32_cclass(int c);
+u16 w32_cclass(int c) { return cclass(c); }
 
 #define CTYPE_FN(name, mask) FN(c_##name) { USE; r->i = (a[0].i >= -1 && a[0].i <= 255) ? (cclass(a[0].i) & (mask)) : 0; }
 CTYPE_FN(isalpha, C_ALPHA)
@@ -67,7 +67,7 @@ CTYPE_FN(isprint, C_ALPHA | C_DIGIT | C_PUNCT | C_BLANK)
 CTYPE_FN(isgraph, C_ALPHA | C_DIGIT | C_PUNCT)
 CTYPE_FN(iscntrl, C_CONTROL)
 FN(c_isctype) { USE; r->i = (a[0].i >= -1 && a[0].i <= 255) ? (cclass(a[0].i) & a[1].i) : 0; }
-FN(c_isascii) { USE; r->i = (unsigned)a[0].i < 0x80; }
+FN(c_isascii) { USE; r->i = (u32)a[0].i < 0x80; }
 FN(c_toupper) { USE; r->i = (a[0].i >= 'a' && a[0].i <= 'z') ? a[0].i - 32 : a[0].i; }
 FN(c_tolower) { USE; r->i = (a[0].i >= 'A' && a[0].i <= 'Z') ? a[0].i + 32 : a[0].i; }
 FN(c_toupper_raw) { USE; r->i = a[0].i - 32; }
@@ -80,7 +80,7 @@ FN(c_p_mb_cur_max) { USE; r->u = w->mb_cur_max; }
 
 FN(c_memcpy)
 {
-    uint8_t *s, *d;
+    u8 *s, *d;
     USE;
     r->u = a[0].p;
     s = w32_rd(w, a[1].p, a[2].u);
@@ -88,10 +88,10 @@ FN(c_memcpy)
     d = w32_wr(w, a[0].p, a[2].u);
     if (d) memmove(d, s, a[2].u);    /* overlapping copies behave as old msvcrt's did */
 }
-FN(c_memset) { uint8_t *d; USE; r->u = a[0].p; d = w32_wr(w, a[0].p, a[2].u); if (d) memset(d, a[1].i, a[2].u); }
+FN(c_memset) { u8 *d; USE; r->u = a[0].p; d = w32_wr(w, a[0].p, a[2].u); if (d) memset(d, a[1].i, a[2].u); }
 FN(c_memcmp)
 {
-    uint8_t *x, *y;
+    u8 *x, *y;
     USE;
     x = w32_rd(w, a[0].p, a[2].u);
     y = x ? w32_rd(w, a[1].p, a[2].u) : NULL;
@@ -99,8 +99,8 @@ FN(c_memcmp)
 }
 FN(c_memicmp)
 {
-    uint8_t *x, *y;
-    uint32_t i;
+    u8 *x, *y;
+    u32 i;
     USE;
     x = w32_rd(w, a[0].p, a[2].u);
     y = x ? w32_rd(w, a[1].p, a[2].u) : NULL;
@@ -112,19 +112,19 @@ FN(c_memicmp)
 }
 FN(c_memchr)
 {
-    uint8_t *x, *f;
+    u8 *x, *f;
     USE;
     x = w32_rd(w, a[0].p, a[2].u);
     if (!x) return;
-    f = (uint8_t *)memchr(x, a[1].i & 0xFF, a[2].u);
-    r->u = f ? a[0].p + (uint32_t)(f - x) : 0;
+    f = (u8 *)memchr(x, a[1].i & 0xFF, a[2].u);
+    r->u = f ? a[0].p + (u32)(f - x) : 0;
 }
-FN(c_strlen) { long n; USE; n = w32_strlen(w, a[0].p, 0); r->u = n < 0 ? 0 : (uint32_t)n; }
-FN(c_wcslen) { long n; USE; n = w32_strlen(w, a[0].p, 1); r->u = n < 0 ? 0 : (uint32_t)n; }
+FN(c_strlen) { long n; USE; n = w32_strlen(w, a[0].p, 0); r->u = n < 0 ? 0 : (u32)n; }
+FN(c_wcslen) { long n; USE; n = w32_strlen(w, a[0].p, 1); r->u = n < 0 ? 0 : (u32)n; }
 
-static int put_str(b32_win32 *w, uint32_t dst, const char *s, size_t n)
+static int put_str(b32_win32 *w, u32 dst, const char *s, size_t n)
 {
-    uint8_t *d = w32_wr(w, dst, (uint32_t)n);
+    u8 *d = w32_wr(w, dst, (u32)n);
     if (!d) return 0;
     memmove(d, s, n);
     return 1;
@@ -141,16 +141,16 @@ FN(c_strcpy)
 FN(c_strncpy)
 {
     long n;
-    uint8_t *d;
+    u8 *d;
     USE;
     r->u = a[0].p;
     n = w32_strlen(w, a[1].p, 0);
     if (n < 0) return;
-    if ((uint32_t)n > a[2].u) n = (long)a[2].u;
+    if ((u32)n > a[2].u) n = (long)a[2].u;
     d = w32_wr(w, a[0].p, a[2].u);
     if (!d) return;
     memmove(d, p->mem->base + a[1].p, (size_t)n);
-    memset(d + n, 0, a[2].u - (uint32_t)n);
+    memset(d + n, 0, a[2].u - (u32)n);
 }
 FN(c_strcat)
 {
@@ -159,31 +159,31 @@ FN(c_strcat)
     r->u = a[0].p;
     n1 = w32_strlen(w, a[0].p, 0);
     n2 = n1 < 0 ? -1 : w32_strlen(w, a[1].p, 0);
-    if (n2 >= 0) put_str(w, a[0].p + (uint32_t)n1, (const char *)p->mem->base + a[1].p, (size_t)n2 + 1);
+    if (n2 >= 0) put_str(w, a[0].p + (u32)n1, (const char *)p->mem->base + a[1].p, (size_t)n2 + 1);
 }
 FN(c_strncat)
 {
     long n1, n2;
-    uint8_t *d;
+    u8 *d;
     USE;
     r->u = a[0].p;
     n1 = w32_strlen(w, a[0].p, 0);
     n2 = n1 < 0 ? -1 : w32_strlen(w, a[1].p, 0);
     if (n2 < 0) return;
-    if ((uint32_t)n2 > a[2].u) n2 = (long)a[2].u;
-    d = w32_wr(w, a[0].p + (uint32_t)n1, (uint32_t)n2 + 1);
+    if ((u32)n2 > a[2].u) n2 = (long)a[2].u;
+    d = w32_wr(w, a[0].p + (u32)n1, (u32)n2 + 1);
     if (!d) return;
     memmove(d, p->mem->base + a[1].p, (size_t)n2);
     d[n2] = 0;
 }
 
-static int cmp_n(b32_win32 *w, uint32_t x, uint32_t y, uint32_t n, int icase)
+static int cmp_n(b32_win32 *w, u32 x, u32 y, u32 n, int icase)
 {
-    uint32_t i = 0;
-    const uint8_t *base = w->p->mem->base, *pf = w->p->mem->pflags;
+    u32 i = 0;
+    const u8 *base = w->p->mem->base, *pf = w->p->mem->pflags;
     while (i < n) {
         /* the bytes up to the nearer page end of either string */
-        uint32_t ax = x + i, ay = y + i, k = n - i, kx = 0x1000u - (ax & 0xFFFu), ky = 0x1000u - (ay & 0xFFFu);
+        u32 ax = x + i, ay = y + i, k = n - i, kx = 0x1000u - (ax & 0xFFFu), ky = 0x1000u - (ay & 0xFFFu);
         if (!((pf[ax >> 12] & pf[ay >> 12]) & B32_PF_R) && (!w32_rd(w, ax, 1) || !w32_rd(w, ay, 1))) return 0;
         if (k > kx) k = kx;
         if (k > ky) k = ky;
@@ -204,26 +204,26 @@ FN(c_strnicmp) { USE; r->i = cmp_n(w, a[0].p, a[1].p, a[2].u, 1); }
 FN(c_strchr)
 {
     long n, i;
-    const uint8_t *s;
+    const u8 *s;
     int ch;
     USE;
     n = w32_strlen(w, a[0].p, 0);
     if (n < 0) return;
     s = p->mem->base + a[0].p;
     ch = a[1].i & 0xFF;
-    for (i = 0; i <= n; i++) if (s[i] == ch) { r->u = a[0].p + (uint32_t)i; return; }
+    for (i = 0; i <= n; i++) if (s[i] == ch) { r->u = a[0].p + (u32)i; return; }
 }
 FN(c_strrchr)
 {
     long n, i;
-    const uint8_t *s;
+    const u8 *s;
     int ch;
     USE;
     n = w32_strlen(w, a[0].p, 0);
     if (n < 0) return;
     s = p->mem->base + a[0].p;
     ch = a[1].i & 0xFF;
-    for (i = n; i >= 0; i--) if (s[i] == ch) { r->u = a[0].p + (uint32_t)i; return; }
+    for (i = n; i >= 0; i--) if (s[i] == ch) { r->u = a[0].p + (u32)i; return; }
 }
 FN(c_strstr)
 {
@@ -233,10 +233,10 @@ FN(c_strstr)
     n = h ? w32_str(w, a[1].p) : NULL;
     if (!n) return;
     f = strstr(h, n);
-    r->u = f ? a[0].p + (uint32_t)(f - h) : 0;
+    r->u = f ? a[0].p + (u32)(f - h) : 0;
 }
-FN(c_strspn) { const char *s, *c; USE; s = w32_str(w, a[0].p); c = s ? w32_str(w, a[1].p) : NULL; if (c) r->u = (uint32_t)strspn(s, c); }
-FN(c_strcspn) { const char *s, *c; USE; s = w32_str(w, a[0].p); c = s ? w32_str(w, a[1].p) : NULL; if (c) r->u = (uint32_t)strcspn(s, c); }
+FN(c_strspn) { const char *s, *c; USE; s = w32_str(w, a[0].p); c = s ? w32_str(w, a[1].p) : NULL; if (c) r->u = (u32)strspn(s, c); }
+FN(c_strcspn) { const char *s, *c; USE; s = w32_str(w, a[0].p); c = s ? w32_str(w, a[1].p) : NULL; if (c) r->u = (u32)strcspn(s, c); }
 FN(c_strpbrk)
 {
     const char *s, *c, *f;
@@ -245,11 +245,11 @@ FN(c_strpbrk)
     c = s ? w32_str(w, a[1].p) : NULL;
     if (!c) return;
     f = strpbrk(s, c);
-    r->u = f ? a[0].p + (uint32_t)(f - s) : 0;
+    r->u = f ? a[0].p + (u32)(f - s) : 0;
 }
 FN(c_strtok)
 {
-    uint32_t s;
+    u32 s;
     const char *str, *delim;
     size_t skip, len;
     USE;
@@ -261,11 +261,11 @@ FN(c_strtok)
     skip = strspn(str, delim);
     if (!str[skip]) { p->cur->strtok_next = 0; return; }
     len = strcspn(str + skip, delim);
-    r->u = s + (uint32_t)skip;
+    r->u = s + (u32)skip;
     if (str[skip + len]) {
-        uint8_t *q = w32_wr(w, s + (uint32_t)(skip + len), 1);
+        u8 *q = w32_wr(w, s + (u32)(skip + len), 1);
         if (q) *q = 0;
-        p->cur->strtok_next = s + (uint32_t)(skip + len + 1);
+        p->cur->strtok_next = s + (u32)(skip + len + 1);
     } else {
         p->cur->strtok_next = 0;
     }
@@ -277,20 +277,20 @@ FN(c_strdup)
     if (!a[0].p) return;
     n = w32_strlen(w, a[0].p, 0);
     if (n < 0) return;
-    r->u = b32_heap_alloc(p, (uint32_t)n + 1, 0, 0);
+    r->u = b32_heap_alloc(p, (u32)n + 1, 0, 0);
     if (r->u) b32_mem_write(p->mem, r->u, p->mem->base + a[0].p, (size_t)n + 1);
 }
-static void map_case(b32_win32 *w, uint32_t at, int upper, b32_val *r)
+static void map_case(b32_win32 *w, u32 at, b32 upper, b32_val *r)
 {
     long n = w32_strlen(w, at, 0), i;
-    uint8_t *q;
+    u8 *q;
     r->u = at;
     if (n < 0) return;
-    q = w32_wr(w, at, (uint32_t)n);
+    q = w32_wr(w, at, (u32)n);
     if (!q) return;
     for (i = 0; i < n; i++) {
-        if (upper && q[i] >= 'a' && q[i] <= 'z') q[i] = (uint8_t)(q[i] - 32);
-        if (!upper && q[i] >= 'A' && q[i] <= 'Z') q[i] = (uint8_t)(q[i] + 32);
+        if (upper && q[i] >= 'a' && q[i] <= 'z') q[i] = (u8)(q[i] - 32);
+        if (!upper && q[i] >= 'A' && q[i] <= 'Z') q[i] = (u8)(q[i] + 32);
     }
 }
 FN(c_strlwr) { USE; map_case(w, a[0].p, 0, r); }
@@ -298,13 +298,13 @@ FN(c_strupr) { USE; map_case(w, a[0].p, 1, r); }
 FN(c_strrev)
 {
     long n, i;
-    uint8_t *q;
+    u8 *q;
     USE;
     r->u = a[0].p;
     n = w32_strlen(w, a[0].p, 0);
-    q = n > 0 ? w32_wr(w, a[0].p, (uint32_t)n) : NULL;
+    q = n > 0 ? w32_wr(w, a[0].p, (u32)n) : NULL;
     if (!q) return;
-    for (i = 0; i < n / 2; i++) { uint8_t t = q[i]; q[i] = q[n - 1 - i]; q[n - 1 - i] = t; }
+    for (i = 0; i < n / 2; i++) { u8 t = q[i]; q[i] = q[n - 1 - i]; q[n - 1 - i] = t; }
 }
 FN(c_strerror)
 {
@@ -335,7 +335,7 @@ FN(c_wcscpy)
 }
 FN(c_wcscmp)
 {
-    const uint8_t *x, *y;
+    const u8 *x, *y;
     long n1, n2, i;
     USE;
     n1 = w32_strlen(w, a[0].p, 1);
@@ -344,8 +344,8 @@ FN(c_wcscmp)
     x = p->mem->base + a[0].p;
     y = p->mem->base + a[1].p;
     for (i = 0;; i++) {
-        unsigned c1 = i < n1 ? (unsigned)(x[2 * i] | x[2 * i + 1] << 8) : 0;
-        unsigned c2 = i < n2 ? (unsigned)(y[2 * i] | y[2 * i + 1] << 8) : 0;
+        u32 c1 = i < n1 ? (u32)(x[2 * i] | x[2 * i + 1] << 8) : 0;
+        u32 c2 = i < n2 ? (u32)(y[2 * i] | y[2 * i + 1] << 8) : 0;
         if (c1 != c2) { r->i = c1 < c2 ? -1 : 1; return; }
         if (!c1) return;
     }
@@ -354,39 +354,39 @@ FN(c_wcscmp)
 FN(c_wcstombs)
 {
     long n, i, k;
-    const uint8_t *s;
+    const u8 *s;
     USE;
     n = w32_strlen(w, a[1].p, 1);
     if (n < 0) return;
     s = p->mem->base + a[1].p;
     for (i = 0; i < n; i++) if (s[2 * i + 1]) { w32_set_errno(w, 42); r->u = 0xFFFFFFFFu; return; }
-    if (!a[0].p) { r->u = (uint32_t)n; return; }
+    if (!a[0].p) { r->u = (u32)n; return; }
     k = n < (long)a[2].u ? n : (long)a[2].u;
     {
-        uint8_t *d = w32_wr(w, a[0].p, (uint32_t)(k < (long)a[2].u ? k + 1 : k));
+        u8 *d = w32_wr(w, a[0].p, (u32)(k < (long)a[2].u ? k + 1 : k));
         if (!d) return;
         for (i = 0; i < k; i++) d[i] = s[2 * i];
         if (k < (long)a[2].u) d[k] = 0;
     }
-    r->u = (uint32_t)k;
+    r->u = (u32)k;
 }
 FN(c_mbstowcs)
 {
     long n, i, k;
-    const uint8_t *s;
+    const u8 *s;
     USE;
     n = w32_strlen(w, a[1].p, 0);
     if (n < 0) return;
     s = p->mem->base + a[1].p;
-    if (!a[0].p) { r->u = (uint32_t)n; return; }
+    if (!a[0].p) { r->u = (u32)n; return; }
     k = n < (long)a[2].u ? n : (long)a[2].u;
     {
-        uint8_t *d = w32_wr(w, a[0].p, 2u * (uint32_t)(k < (long)a[2].u ? k + 1 : k));
+        u8 *d = w32_wr(w, a[0].p, 2u * (u32)(k < (long)a[2].u ? k + 1 : k));
         if (!d) return;
         for (i = 0; i < k; i++) { d[2 * i] = s[i]; d[2 * i + 1] = 0; }
         if (k < (long)a[2].u) { d[2 * k] = 0; d[2 * k + 1] = 0; }
     }
-    r->u = (uint32_t)k;
+    r->u = (u32)k;
 }
 
 /* ---- heap ------------------------------------------------------------------------------- */
@@ -394,11 +394,11 @@ FN(c_mbstowcs)
 FN(c_malloc) { USE; r->u = b32_heap_alloc(p, a[0].u ? a[0].u : 1, 0, 0); if (!r->u) w32_set_errno(w, E_NOMEM); }
 FN(c_calloc)
 {
-    uint64_t n;
+    u64 n;
     USE;
-    n = (uint64_t)a[0].u * a[1].u;
+    n = (u64)a[0].u * a[1].u;
     if (n > 0xF0000000u) { w32_set_errno(w, E_NOMEM); return; }
-    r->u = b32_heap_alloc(p, n ? (uint32_t)n : 1, 0, 1);
+    r->u = b32_heap_alloc(p, n ? (u32)n : 1, 0, 1);
     if (!r->u) w32_set_errno(w, E_NOMEM);
 }
 FN(c_realloc)
@@ -409,12 +409,12 @@ FN(c_realloc)
     if (!r->u) w32_set_errno(w, E_NOMEM);
 }
 FN(c_free) { USE; b32_heap_free(p, a[0].p); }
-FN(c_msize) { long long n; USE; n = b32_heap_size(p, a[0].p); r->u = n < 0 ? 0xFFFFFFFFu : (uint32_t)n; }
+FN(c_msize) { s64 n; USE; n = b32_heap_size(p, a[0].p); r->u = n < 0 ? 0xFFFFFFFFu : (u32)n; }
 /* _aligned_malloc(size, alignment): a block from the heap with the
  * address it came from kept in the four bytes in front of the aligned one */
 FN(c_aligned_malloc)
 {
-    uint32_t align = a[1].u, raw, at;
+    u32 align = a[1].u, raw, at;
     USE;
     if (!align || (align & (align - 1))) { w32_set_errno(w, 22); return; }   /* EINVAL */
     if (align < 4) align = 4;
@@ -426,24 +426,24 @@ FN(c_aligned_malloc)
     r->u = at;
 }
 FN(c_aligned_free) { USE; if (a[0].p) b32_heap_free(p, w32_rd32(w, a[0].p - 4)); }
-FN(c_expand) { long long n; USE; n = b32_heap_size(p, a[0].p); r->u = n >= 0 && (uint64_t)n >= a[1].u ? a[0].p : 0; }
+FN(c_expand) { s64 n; USE; n = b32_heap_size(p, a[0].p); r->u = n >= 0 && (u64)n >= a[1].u ? a[0].p : 0; }
 
 /* ---- number conversions ----------------------------------------------------------------- */
 
-static uint64_t parse_int(const char *s, const char **end, int base, int *neg, int *overflow, int *any)
+static u64 parse_int(const char *s, const char **end, int base, b32 *neg, b32 *overflow, b32 *any)
 {
-    uint64_t v = 0;
+    u64 v = 0;
     *neg = 0; *overflow = 0; *any = 0;
     while (*s == ' ' || (*s >= 9 && *s <= 13)) s++;
     if (*s == '-' || *s == '+') *neg = *s++ == '-';
-    if ((base == 0 || base == 16) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && isxdigit((unsigned char)s[2])) { s += 2; base = 16; }
+    if ((base == 0 || base == 16) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && isxdigit((u8)s[2])) { s += 2; base = 16; }
     else if (base == 0) base = s[0] == '0' ? 8 : 10;
     if (base < 2 || base > 36) { *end = NULL; return 0; }
     for (;; s++) {
-        int d = isdigit((unsigned char)*s) ? *s - '0' : isalpha((unsigned char)*s) ? tolower((unsigned char)*s) - 'a' + 10 : 99;
+        int d = isdigit((u8)*s) ? *s - '0' : isalpha((u8)*s) ? tolower((u8)*s) - 'a' + 10 : 99;
         if (d >= base) break;
-        if (v > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) *overflow = 1;
-        else v = v * (uint64_t)base + (uint64_t)d;
+        if (v > (UINT64_MAX - (u64)d) / (u64)base) *overflow = 1;
+        else v = v * (u64)base + (u64)d;
         *any = 1;
     }
     *end = s;
@@ -454,21 +454,21 @@ static uint64_t parse_int(const char *s, const char **end, int base, int *neg, i
 static void strto(b32_win32 *w, const b32_val *a, b32_val *r, int bits, int sgn)
 {
     const char *s = w32_str(w, a[0].p), *end;
-    int neg, of, any;
-    uint64_t v, lim;
+    b32 neg, of, any;
+    u64 v, lim;
     if (!s) return;
     v = parse_int(s, &end, a[2].i, &neg, &of, &any);
     if (!end || !any) { if (a[1].p) w32_wr32(w, a[1].p, a[0].p); r->ul = 0; return; }
-    if (a[1].p) w32_wr32(w, a[1].p, a[0].p + (uint32_t)(end - s));
+    if (a[1].p) w32_wr32(w, a[1].p, a[0].p + (u32)(end - s));
     if (sgn) {
         lim = bits == 32 ? (neg ? 0x80000000ull : 0x7FFFFFFFull) : (neg ? 0x8000000000000000ull : 0x7FFFFFFFFFFFFFFFull);
         if (of || v > lim) { w32_set_errno(w, E_RANGE); v = lim; }
-        r->ul = neg ? (uint64_t)(-(int64_t)(v - 1) - 1) : v;
+        r->ul = neg ? (u64)(-(s64)(v - 1) - 1) : v;
         if (bits == 32) r->ul &= 0xFFFFFFFFu;
     } else {
         lim = bits == 32 ? 0xFFFFFFFFull : UINT64_MAX;
         if (of || v > lim) { w32_set_errno(w, E_RANGE); r->ul = lim; return; }
-        r->ul = (neg ? (uint64_t)0 - v : v) & lim;
+        r->ul = (neg ? (u64)0 - v : v) & lim;
     }
 }
 FN(c_strtol) { USE; strto(w, a, r, 32, 1); }
@@ -477,29 +477,29 @@ FN(c_strtoi64) { USE; strto(w, a, r, 64, 1); }
 FN(c_strtoui64) { USE; strto(w, a, r, 64, 0); }
 
 /* atoi: no overflow checks, wraps like msvcrt's */
-static int64_t atoi_(b32_win32 *w, uint32_t at)
+static s64 atoi_(b32_win32 *w, u32 at)
 {
     const char *s = w32_str(w, at), *end;
-    int neg, of, any;
-    uint64_t v;
+    b32 neg, of, any;
+    u64 v;
     if (!s) return 0;
     v = parse_int(s, &end, 10, &neg, &of, &any);
-    return neg ? -(int64_t)v : (int64_t)v;
+    return neg ? -(s64)v : (s64)v;
 }
-FN(c_atoi) { USE; r->i = (int32_t)(uint32_t)atoi_(w, a[0].p); }
+FN(c_atoi) { USE; r->i = (s32)(u32)atoi_(w, a[0].p); }
 FN(c_atoi64) { USE; r->l = atoi_(w, a[0].p); }
 
-double w32_strtod(const char *s, const char **end);
-double w32_strtod(const char *s, const char **end)
+f64 w32_strtod(const char *s, const char **end);
+f64 w32_strtod(const char *s, const char **end)
 {
     /* the host's strtod, limited to what msvcrt accepts: no hex floats,
      * no "inf"/"nan" words */
     const char *t = s;
     char *e;
-    double d;
+    f64 d;
     while (*t == ' ' || (*t >= 9 && *t <= 13)) t++;
     if (*t == '+' || *t == '-') t++;
-    if (!isdigit((unsigned char)*t) && !(*t == '.' && isdigit((unsigned char)t[1]))) { *end = s; return 0; }
+    if (!isdigit((u8)*t) && !(*t == '.' && isdigit((u8)t[1]))) { *end = s; return 0; }
     if (t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) {
         *end = t + 1;
         return 0;
@@ -517,35 +517,35 @@ FN(c_strtod)
     errno = 0;
     r->d = w32_strtod(s, &end);
     if (errno == ERANGE) w32_set_errno(w, E_RANGE);
-    if (a[1].p) w32_wr32(w, a[1].p, a[0].p + (uint32_t)(end - s));
+    if (a[1].p) w32_wr32(w, a[1].p, a[0].p + (u32)(end - s));
 }
 FN(c_atof) { const char *s, *end; USE; s = w32_str(w, a[0].p); if (s) r->d = w32_strtod(s, &end); }
 
-static void itoa_(b32_win32 *w, uint64_t v, int neg, uint32_t dst, int radix, b32_val *r)
+static void itoa_(b32_win32 *w, u64 v, b32 neg, u32 dst, int radix, b32_val *r)
 {
     char buf[72];
     int n = 0, i;
     r->u = dst;
     if (radix < 2 || radix > 36) return;
-    do { int d = (int)(v % (unsigned)radix); buf[n++] = (char)(d < 10 ? '0' + d : 'a' + d - 10); v /= (unsigned)radix; } while (v);
+    do { int d = (int)(v % (u32)radix); buf[n++] = (char)(d < 10 ? '0' + d : 'a' + d - 10); v /= (u32)radix; } while (v);
     if (neg) buf[n++] = '-';
     {
-        uint8_t *q = w32_wr(w, dst, (uint32_t)n + 1);
+        u8 *q = w32_wr(w, dst, (u32)n + 1);
         if (!q) return;
-        for (i = 0; i < n; i++) q[i] = (uint8_t)buf[n - 1 - i];
+        for (i = 0; i < n; i++) q[i] = (u8)buf[n - 1 - i];
         q[n] = 0;
     }
 }
-FN(c_itoa) { USE; itoa_(w, a[2].i == 10 && a[0].i < 0 ? (uint64_t)(-(int64_t)a[0].i) : a[0].u, a[2].i == 10 && a[0].i < 0, a[1].p, a[2].i, r); }
+FN(c_itoa) { USE; itoa_(w, a[2].i == 10 && a[0].i < 0 ? (u64)(-(s64)a[0].i) : a[0].u, a[2].i == 10 && a[0].i < 0, a[1].p, a[2].i, r); }
 FN(c_ultoa) { USE; itoa_(w, a[0].u, 0, a[1].p, a[2].i, r); }
-FN(c_i64toa) { USE; itoa_(w, a[2].i == 10 && a[0].l < 0 ? (uint64_t)0 - a[0].ul : a[0].ul, a[2].i == 10 && a[0].l < 0, a[1].p, a[2].i, r); }
+FN(c_i64toa) { USE; itoa_(w, a[2].i == 10 && a[0].l < 0 ? (u64)0 - a[0].ul : a[0].ul, a[2].i == 10 && a[0].l < 0, a[1].p, a[2].i, r); }
 FN(c_ui64toa) { USE; itoa_(w, a[0].ul, 0, a[1].p, a[2].i, r); }
 
-FN(c_abs) { USE; r->i = a[0].i < 0 ? (int32_t)(0u - a[0].u) : a[0].i; }
+FN(c_abs) { USE; r->i = a[0].i < 0 ? (s32)(0u - a[0].u) : a[0].i; }
 /* div and ldiv return an 8-byte struct in edx:eax */
 FN(c_div)
 {
-    int32_t q[2];
+    s32 q[2];
     USE;
     if (!a[1].i) { b32_cpu_request_exit(p->cpu, B32_EXIT_DE); return; }
     if (a[0].i == INT32_MIN && a[1].i == -1) { q[0] = INT32_MIN; q[1] = 0; }
@@ -556,13 +556,13 @@ FN(c_div)
 /* ---- rand: msvcrt's documented generator ---------------------------------------------------- */
 
 FN(c_srand) { USE; w->holdrand = a[0].u; }
-FN(c_rand) { USE; w->holdrand = w->holdrand * 214013u + 2531011u; r->i = (int32_t)((w->holdrand >> 16) & 0x7FFF); }
+FN(c_rand) { USE; w->holdrand = w->holdrand * 214013u + 2531011u; r->i = (s32)((w->holdrand >> 16) & 0x7FFF); }
 
 /* ---- sorting and searching (comparators are guest functions) -------------------------------- */
 
-typedef struct { b32_win32 *w; uint32_t base, size, cmp; int failed; uint8_t *tmp; } sorter;
+typedef struct { b32_win32 *w; u32 base, size, cmp; int failed; u8 *tmp; } sorter;
 
-static int sort_cmp(sorter *s, uint32_t x, uint32_t y)
+static int sort_cmp(sorter *s, u32 x, u32 y)
 {
     b32_val args[2], res;
     if (s->failed) return 0;
@@ -575,9 +575,9 @@ static int sort_cmp(sorter *s, uint32_t x, uint32_t y)
     return res.i;
 }
 
-static void sort_swap(sorter *s, uint32_t i, uint32_t j)
+static void sort_swap(sorter *s, u32 i, u32 j)
 {
-    uint8_t *m = s->w->p->mem->base;
+    u8 *m = s->w->p->mem->base;
     if (i == j) return;
     memcpy(s->tmp, m + s->base + i * s->size, s->size);
     memcpy(m + s->base + i * s->size, m + s->base + j * s->size, s->size);
@@ -588,10 +588,10 @@ static void sort_swap(sorter *s, uint32_t i, uint32_t j)
 
 /* A plain quicksort with insertion sort for short runs. Like any qsort,
  * the order of equal elements is unspecified. */
-static void sort_range(sorter *s, uint32_t lo, uint32_t hi)
+static void sort_range(sorter *s, u32 lo, u32 hi)
 {
     while (hi - lo > 8 && !s->failed) {
-        uint32_t mid = lo + (hi - lo) / 2, i, j;
+        u32 mid = lo + (hi - lo) / 2, i, j;
         /* median of three into lo */
         if (sort_cmp(s, EL(mid), EL(lo)) < 0) sort_swap(s, mid, lo);
         if (sort_cmp(s, EL(hi - 1), EL(lo)) < 0) sort_swap(s, hi - 1, lo);
@@ -612,7 +612,7 @@ static void sort_range(sorter *s, uint32_t lo, uint32_t hi)
         else { sort_range(s, j + 1, hi); hi = j; }
     }
     {
-        uint32_t i, j;
+        u32 i, j;
         for (i = lo + 1; i < hi && !s->failed; i++)
             for (j = i; j > lo && sort_cmp(s, EL(j - 1), EL(j)) > 0; j--) sort_swap(s, j - 1, j);
     }
@@ -623,9 +623,9 @@ FN(c_qsort)
     sorter s;
     USE;
     if (a[1].u < 2 || !a[2].u) return;
-    if ((uint64_t)a[1].u * a[2].u > 0xFFFFFFFFu || !w32_wr(w, a[0].p, a[1].u * a[2].u)) return;
+    if ((u64)a[1].u * a[2].u > 0xFFFFFFFFu || !w32_wr(w, a[0].p, a[1].u * a[2].u)) return;
     s.w = w; s.base = a[0].p; s.size = a[2].u; s.cmp = a[3].p; s.failed = 0;
-    s.tmp = (uint8_t *)malloc(a[2].u);
+    s.tmp = (u8 *)malloc(a[2].u);
     if (!s.tmp) return;
     sort_range(&s, 0, a[1].u);
     free(s.tmp);
@@ -634,12 +634,12 @@ FN(c_qsort)
 FN(c_bsearch)
 {
     sorter ss, *s = &ss;
-    uint32_t lo = 0, hi;
+    u32 lo = 0, hi;
     USE;
     s->w = w; s->base = a[1].p; s->size = a[3].u; s->cmp = a[4].p; s->failed = 0; s->tmp = NULL;
     hi = a[2].u;
     while (lo < hi && !s->failed) {
-        uint32_t mid = lo + (hi - lo) / 2;
+        u32 mid = lo + (hi - lo) / 2;
         int c = sort_cmp(s, a[0].p, EL(mid));
         if (!c) { r->u = EL(mid); return; }
         if (c < 0) hi = mid; else lo = mid + 1;
@@ -651,35 +651,35 @@ FN(c_bsearch)
 
 FN(c_time)
 {
-    uint32_t t;
+    u32 t;
     USE;
-    t = (uint32_t)(w32_now_us(w) / 1000000u);
+    t = (u32)(w32_now_us(w) / 1000000u);
     if (a[0].p) w32_wr32(w, a[0].p, t);
     r->u = t;
 }
 FN(c_time64)
 {
-    uint64_t t;
+    u64 t;
     USE;
     t = w32_now_us(w) / 1000000u;
-    if (a[0].p) { uint8_t *q = w32_wr(w, a[0].p, 8); if (q) memcpy(q, &t, 8); }
+    if (a[0].p) { u8 *q = w32_wr(w, a[0].p, 8); if (q) memcpy(q, &t, 8); }
     r->ul = t;
 }
-FN(c_clock) { USE; r->i = (int32_t)((w32_ticks_us(w) - w->perf_base_us) / 1000u); }
-FN(c_difftime) { USE; r->d = (double)a[0].i - (double)a[1].i; }
+FN(c_clock) { USE; r->i = (s32)((w32_ticks_us(w) - w->perf_base_us) / 1000u); }
+FN(c_difftime) { USE; r->d = (f64)a[0].i - (f64)a[1].i; }
 
 /* struct tm: nine ints */
-static int fill_tm(b32_win32 *w, uint32_t at, int64_t t, int dst)
+static int fill_tm(b32_win32 *w, u32 at, s64 t, int dst)
 {
-    int64_t days = t >= 0 ? t / 86400 : -((-t + 86399) / 86400), rem = t - days * 86400;
+    s64 days = t >= 0 ? t / 86400 : -((-t + 86399) / 86400), rem = t - days * 86400;
     int y, m, d;
-    int32_t tm[9];
-    uint8_t *q;
+    s32 tm[9];
+    u8 *q;
     w32_civil(days, &y, &m, &d);
-    tm[0] = (int32_t)(rem % 60); tm[1] = (int32_t)(rem / 60 % 60); tm[2] = (int32_t)(rem / 3600);
+    tm[0] = (s32)(rem % 60); tm[1] = (s32)(rem / 60 % 60); tm[2] = (s32)(rem / 3600);
     tm[3] = d; tm[4] = m - 1; tm[5] = y - 1900;
-    tm[6] = (int32_t)(((days + 4) % 7 + 7) % 7);
-    tm[7] = (int32_t)(days - w32_days(y, 1, 1));
+    tm[6] = (s32)(((days + 4) % 7 + 7) % 7);
+    tm[7] = (s32)(days - w32_days(y, 1, 1));
     tm[8] = dst;
     q = w32_wr(w, at, 36);
     if (!q) return 0;
@@ -688,37 +688,37 @@ static int fill_tm(b32_win32 *w, uint32_t at, int64_t t, int dst)
 }
 FN(c_gmtime)
 {
-    int64_t t;
+    s64 t;
     USE;
-    t = (int32_t)w32_rd32(w, a[0].p);
+    t = (s32)w32_rd32(w, a[0].p);
     if (t < 0) return;
     if (fill_tm(w, w->tm_buf, t, 0)) r->u = w->tm_buf;
 }
 FN(c_localtime)
 {
-    int64_t t;
+    s64 t;
     USE;
-    t = (int32_t)w32_rd32(w, a[0].p);
+    t = (s32)w32_rd32(w, a[0].p);
     if (t < 0) return;
     if (fill_tm(w, w->tm_buf, t + w32_tz_offset(t), 0)) r->u = w->tm_buf;
 }
 FN(c_mktime)
 {
-    int32_t tm[9];
-    uint8_t *q;
-    int64_t mon, y, t;
+    s32 tm[9];
+    u8 *q;
+    s64 mon, y, t;
     USE;
     q = w32_rd(w, a[0].p, 36);
     if (!q) return;
     memcpy(tm, q, 36);
     mon = tm[4];
-    y = (int64_t)tm[5] + 1900 + (mon >= 0 ? mon / 12 : (mon - 11) / 12);
+    y = (s64)tm[5] + 1900 + (mon >= 0 ? mon / 12 : (mon - 11) / 12);
     mon = ((mon % 12) + 12) % 12;
-    t = w32_days((int)y, (int)mon + 1, 1) * 86400 + ((int64_t)tm[3] - 1) * 86400 + (int64_t)tm[2] * 3600 + (int64_t)tm[1] * 60 + tm[0];
+    t = w32_days((int)y, (int)mon + 1, 1) * 86400 + ((s64)tm[3] - 1) * 86400 + (s64)tm[2] * 3600 + (s64)tm[1] * 60 + tm[0];
     t -= w32_tz_offset(t);
     if (t < 0 || t > 0x7FFFFFFF) { r->i = -1; return; }
     fill_tm(w, a[0].p, t + w32_tz_offset(t), 0);    /* normalise, as mktime does */
-    r->i = (int32_t)t;
+    r->i = (s32)t;
 }
 
 static const char *const wday_name[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
@@ -727,9 +727,9 @@ static const char *const wday_full[] = { "Sunday", "Monday", "Tuesday", "Wednesd
 static const char *const mon_full[] = { "January", "February", "March", "April", "May", "June", "July", "August",
                                         "September", "October", "November", "December" };
 
-static int read_tm(b32_win32 *w, uint32_t at, int32_t tm[9])
+static int read_tm(b32_win32 *w, u32 at, s32 tm[9])
 {
-    uint8_t *q = w32_rd(w, at, 36);
+    u8 *q = w32_rd(w, at, 36);
     if (!q) return 0;
     memcpy(tm, q, 36);
     return 1;
@@ -737,7 +737,7 @@ static int read_tm(b32_win32 *w, uint32_t at, int32_t tm[9])
 
 FN(c_asctime)
 {
-    int32_t tm[9];
+    s32 tm[9];
     USE;
     if (!read_tm(w, a[0].p, tm)) return;
     {
@@ -762,7 +762,7 @@ FN(c_ctime)
 
 FN(c_strftime)
 {
-    int32_t tm[9];
+    s32 tm[9];
     const char *f;
     char out[1024];
     size_t n = 0;
@@ -801,22 +801,22 @@ FN(c_strftime)
     }
     out[n] = 0;
     if (n + 1 > a[1].u) { r->u = 0; return; }
-    if (put_str(w, a[0].p, out, n + 1)) r->u = (uint32_t)n;
+    if (put_str(w, a[0].p, out, n + 1)) r->u = (u32)n;
 }
 
 /* _ftime(struct _timeb *) */
 FN(c_ftime)
 {
-    uint64_t us;
-    uint8_t *q;
-    uint32_t t;
-    uint16_t ms, dst = 0;
-    int16_t tz;
+    u64 us;
+    u8 *q;
+    u32 t;
+    u16 ms, dst = 0;
+    s16 tz;
     USE;
     us = w32_now_us(w);
-    t = (uint32_t)(us / 1000000u);
-    ms = (uint16_t)(us / 1000u % 1000u);
-    tz = (int16_t)(-w32_tz_offset((int64_t)t) / 60);
+    t = (u32)(us / 1000000u);
+    ms = (u16)(us / 1000u % 1000u);
+    tz = (s16)(-w32_tz_offset((s64)t) / 60);
     q = w32_wr(w, a[0].p, 12);
     if (!q) return;
     memcpy(q, &t, 4); memcpy(q + 4, &ms, 2); memcpy(q + 6, &tz, 2); memcpy(q + 8, &dst, 2);
@@ -824,11 +824,11 @@ FN(c_ftime)
 }
 FN(c_strdate)
 {
-    int64_t t;
+    s64 t;
     int y, m, d;
     char buf[16];
     USE;
-    t = (int64_t)(w32_now_us(w) / 1000000u);
+    t = (s64)(w32_now_us(w) / 1000000u);
     t += w32_tz_offset(t);
     w32_civil(t / 86400, &y, &m, &d);
     snprintf(buf, sizeof buf, "%02d/%02d/%02d", m, d, y % 100);
@@ -837,10 +837,10 @@ FN(c_strdate)
 }
 FN(c_strtime)
 {
-    int64_t t;
+    s64 t;
     char buf[16];
     USE;
-    t = (int64_t)(w32_now_us(w) / 1000000u);
+    t = (s64)(w32_now_us(w) / 1000000u);
     t += w32_tz_offset(t);
     t %= 86400;
     snprintf(buf, sizeof buf, "%02d:%02d:%02d", (int)(t / 3600), (int)(t / 60 % 60), (int)(t % 60));
@@ -872,20 +872,20 @@ FN(c_get_errno) { USE; w32_wr32(w, a[0].p, w32_rd32(w, w32_errno_addr(w))); r->i
 FN(c_nothing) { USE; }
 FN(c_zero) { USE; r->u = 0; }
 
-static void run_guest(b32_win32 *w, uint32_t fn, const char *what)
+static void run_guest(b32_win32 *w, u32 fn, const char *what)
 {
     b32_exit_info info;
     if (b32_process_call_sig(w->p, fn, B32_CDECL, "i()", NULL, NULL, &info) != B32_EXIT_NONE)
-        b32_proc_log(w->p, B32_LOG_ERROR, "%s at %08x stopped", what, (unsigned)fn);
+        b32_proc_log(w->p, B32_LOG_ERROR, "%s at %08x stopped", what, (u32)fn);
 }
 
 /* _initterm(begin, end): calls each non-null function pointer */
 FN(c_initterm)
 {
-    uint32_t at;
+    u32 at;
     USE;
     for (at = a[0].p; at < a[1].p; at += 4) {
-        uint32_t fn = w32_rd32(w, at);
+        u32 fn = w32_rd32(w, at);
         if (p->cpu->exit.reason != B32_EXIT_NONE) return;
         if (fn) run_guest(w, fn, "_initterm entry");
     }
@@ -893,10 +893,10 @@ FN(c_initterm)
 /* _initterm_e: stops at the first that returns non-zero */
 FN(c_initterm_e)
 {
-    uint32_t at;
+    u32 at;
     USE;
     for (at = a[0].p; at < a[1].p; at += 4) {
-        uint32_t fn = w32_rd32(w, at);
+        u32 fn = w32_rd32(w, at);
         b32_val res;
         if (p->cpu->exit.reason != B32_EXIT_NONE) return;
         if (!fn) continue;
@@ -918,7 +918,7 @@ FN(c_atexit) { USE; c_onexit(p, u, a, r); r->i = 0; }
 /* __dllonexit(func, &begin, &end): the DLL keeps its own table */
 FN(c_dllonexit)
 {
-    uint32_t begin, end, n, nb;
+    u32 begin, end, n, nb;
     USE;
     begin = w32_rd32(w, a[1].p);
     end = w32_rd32(w, a[2].p);
@@ -1040,49 +1040,49 @@ static const w32_export crt[] = {
 
 /* ---- set-up ------------------------------------------------------------------------------------------ */
 
-static uint32_t galloc(b32_win32 *w, uint32_t n)
+static u32 galloc(b32_win32 *w, u32 n)
 {
-    uint32_t a = b32_heap_alloc(w->p, n, 0, 1);
+    u32 a = b32_heap_alloc(w->p, n, 0, 1);
     if (!a) b32_proc_log(w->p, B32_LOG_ERROR, "out of guest memory setting up the CRT");
     return a;
 }
 
-static uint32_t gstr(b32_win32 *w, const char *s)
+static u32 gstr(b32_win32 *w, const char *s)
 {
-    uint32_t a = galloc(w, (uint32_t)strlen(s) + 1);
+    u32 a = galloc(w, (u32)strlen(s) + 1);
     if (a) b32_mem_write(w->p->mem, a, s, strlen(s) + 1);
     return a;
 }
 
-static uint32_t gwstr(b32_win32 *w, const char *s)
+static u32 gwstr(b32_win32 *w, const char *s)
 {
-    uint32_t n = (uint32_t)strlen(s) + 1, a = galloc(w, 2 * n), i;
+    u32 n = (u32)strlen(s) + 1, a = galloc(w, 2 * n), i;
     for (i = 0; a && i < n; i++) {
-        uint16_t ch = (uint8_t)s[i];
+        u16 ch = (u8)s[i];
         b32_mem_write(w->p->mem, a + 2 * i, &ch, 2);
     }
     return a;
 }
 
-static void wr32(b32_win32 *w, uint32_t at, uint32_t v) { b32_mem_write(w->p->mem, at, &v, 4); }
+static void wr32(b32_win32 *w, u32 at, u32 v) { b32_mem_write(w->p->mem, at, &v, 4); }
 
 static const char *const crt_names[] = { "msvcrt", "msvcrtd", "msvcr70", "msvcr71", "crtdll" };
 
 void w32_msvcrt_init(b32_win32 *w)
 {
     const char *cmd = w->cfg.command_line ? w->cfg.command_line : "bridge32.exe";
-    uint32_t i, data;
+    u32 i, data;
     int argc = 0;
     char word[512];
     const char *s;
-    uint32_t argv_tmp[64];
+    u32 argv_tmp[64];
 
     /* data the CRT exports or hands out: one zeroed block */
     data = galloc(w, 4096);
     w->data = data;
     w->ctype_tab = data;                    /* 257 shorts: EOF, then 0..255 */
     for (i = 0; i < 257; i++) {
-        uint16_t t = cclass((int)i - 1);
+        u16 t = cclass((int)i - 1);
         b32_mem_write(w->p->mem, data + 2 * i, &t, 2);
     }
     w->pctype = data + 0x220;               /* the _pctype variable */
@@ -1105,7 +1105,7 @@ void w32_msvcrt_init(b32_win32 *w)
     w->winminor_addr = data + 0x25C; wr32(w, w->winminor_addr, 1);
     w->huge_addr = data + 0x260;
     {
-        double inf = HUGE_VAL;
+        f64 inf = HUGE_VAL;
         b32_mem_write(w->p->mem, w->huge_addr, &inf, 8);
     }
     w->adjust_fdiv = data + 0x268;
@@ -1115,7 +1115,7 @@ void w32_msvcrt_init(b32_win32 *w)
     b32_mem_write(w->p->mem, w->tmpbuf + 256, "C", 2);
     b32_mem_write(w->p->mem, w->tmpbuf + 260, ".", 2);
     for (i = 0; i < 10; i++) wr32(w, w->tmpbuf + 384 + 4 * i, i == 0 ? w->tmpbuf + 260 : w->tmpbuf + 262);
-    for (i = 0; i < 8; i++) { uint8_t m = 127; b32_mem_write(w->p->mem, w->tmpbuf + 424 + i, &m, 1); }
+    for (i = 0; i < 8; i++) { u8 m = 127; b32_mem_write(w->p->mem, w->tmpbuf + 424 + i, &m, 1); }
 
     /* command line, argv and an empty environment */
     w->cmdline_a = gstr(w, cmd);
@@ -1135,12 +1135,12 @@ void w32_msvcrt_init(b32_win32 *w)
         word[n] = 0;
         argv_tmp[argc++] = gstr(w, word);
     }
-    w->argv = galloc(w, 4 * ((uint32_t)argc + 1));
-    for (i = 0; i < (uint32_t)argc; i++) wr32(w, w->argv + 4 * i, argv_tmp[i]);
-    wr32(w, w->argc_addr, (uint32_t)argc);
+    w->argv = galloc(w, 4 * ((u32)argc + 1));
+    for (i = 0; i < (u32)argc; i++) wr32(w, w->argv + 4 * i, argv_tmp[i]);
+    wr32(w, w->argc_addr, (u32)argc);
     wr32(w, w->argv_addr, w->argv);
     {
-        uint32_t env_arr = galloc(w, 4);
+        u32 env_arr = galloc(w, 4);
         wr32(w, w->environ_addr, env_arr);
     }
     w->env_a = galloc(w, 2);

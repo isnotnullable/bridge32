@@ -22,7 +22,7 @@
 
 typedef struct b32_cache {
     b32_block *hash[B32_HASH_SIZE];
-    uint8_t   *arena;
+    u8   *arena;
     size_t     used;
 } b32_cache;
 
@@ -31,12 +31,12 @@ const char *b32_version(void) { return version_string; }
 
 /* ---- exits --------------------------------------------------------------- */
 
-static uint32_t fault_eip(const b32_cpu *c)
+static u32 fault_eip(const b32_cpu *c)
 {
     return c->cur ? c->cur->addr : c->eip;
 }
 
-void b32_raise_page_fault(b32_cpu *c, uint32_t addr, int write, int exec)
+void b32_raise_page_fault(b32_cpu *c, u32 addr, b32 write, b32 exec)
 {
     c->exit.reason = B32_EXIT_PAGE_FAULT;
     c->exit.fault_addr = addr;
@@ -55,7 +55,7 @@ void b32_raise(b32_cpu *c, b32_exit reason)
     longjmp(*c->jb, 1);
 }
 
-void b32_set_exit(b32_cpu *c, b32_exit reason, uint32_t eip)
+void b32_set_exit(b32_cpu *c, b32_exit reason, u32 eip)
 {
     c->exit.reason = reason;
     c->exit.eip = eip;
@@ -78,19 +78,19 @@ void b32_cpu_flush_code(b32_cpu *c)
     cache_flush(c);
 }
 
-static unsigned hash_eip(uint32_t eip)
+static u32 hash_eip(u32 eip)
 {
-    return (unsigned)((eip * 0x9E3779B1u) >> (32 - B32_HASH_BITS));
+    return (u32)((eip * 0x9E3779B1u) >> (32 - B32_HASH_BITS));
 }
 
-static b32_block *cache_find(b32_cpu *c, uint32_t eip)
+static b32_block *cache_find(b32_cpu *c, u32 eip)
 {
     b32_block *b = c->cache->hash[hash_eip(eip)];
     while (b && b->eip != eip) b = b->hnext;
     return b;
 }
 
-static size_t block_bytes(uint32_t n)
+static size_t block_bytes(u32 n)
 {
     size_t s = sizeof(b32_block) + (n - 1) * sizeof(b32_insn);
     return (s + 15) & ~(size_t)15;
@@ -99,15 +99,15 @@ static size_t block_bytes(uint32_t n)
 /* Decodes a block at eip. Faults if the very first instruction cannot be
  * fetched; later fetch faults just end the block. quiet: no fault and no
  * flush; NULL when it would take one. */
-static b32_block *build_block_q(b32_cpu *c, uint32_t eip, int quiet)
+static b32_block *build_block_q(b32_cpu *c, u32 eip, int quiet)
 {
     b32_cache *k = c->cache;
     b32_insn tmp[B32_BLOCK_MAX + 1];
-    uint32_t n = 0, pc = eip;
+    u32 n = 0, pc = eip;
     b32_block *b;
     size_t need;
     int ended = 0;
-    uint32_t real;
+    u32 real;
 
     for (;;) {
         int r = b32_decode(c, pc, &tmp[n]);
@@ -159,7 +159,7 @@ static b32_block *build_block_q(b32_cpu *c, uint32_t eip, int quiet)
 
     /* Mark the pages so writes to them invalidate the cache. */
     {
-        uint32_t pg, last = (pc - 1) >> 12;
+        u32 pg, last = (pc - 1) >> 12;
         for (pg = eip >> 12; ; pg++) {
             b32_mem_code_built(c->mem, pg);
             if (pg == last) break;
@@ -169,12 +169,12 @@ static b32_block *build_block_q(b32_cpu *c, uint32_t eip, int quiet)
     return b;
 }
 
-static b32_block *build_block(b32_cpu *c, uint32_t eip) { return build_block_q(c, eip, 0); }
+static b32_block *build_block(b32_cpu *c, u32 eip) { return build_block_q(c, eip, 0); }
 
 /* The block at eip for the translator, which continues a block's host
  * code with that of the blocks it leads to: NULL when there is none to be
  * had without a fault or a flush. */
-b32_block *b32_block_peek(b32_cpu *c, uint32_t eip)
+b32_block *b32_block_peek(b32_cpu *c, u32 eip)
 {
     b32_block *b = cache_find(c, eip);
     return b ? b : build_block_q(c, eip, 1);
@@ -189,7 +189,7 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
     c = (b32_cpu *)calloc(1, sizeof *c);
     if (!c) return NULL;
     c->cache = (b32_cache *)calloc(1, sizeof *c->cache);
-    if (c->cache) c->cache->arena = (uint8_t *)malloc(B32_ARENA_SIZE);
+    if (c->cache) c->cache->arena = (u8 *)malloc(B32_ARENA_SIZE);
     if (!c->cache || !c->cache->arena) {
         if (c->cache) free(c->cache);
         free(c);
@@ -206,7 +206,7 @@ b32_cpu *b32_cpu_create(b32_mem *mem)
     c->hle_cur = -1;
     b32_cpu_reset(c);
     c->sibling = c;
-    c->slice_end = ~(uint64_t)0;
+    c->slice_end = ~(u64)0;
     {
         const char *env = getenv("BRIDGE32_X87_POINTERS");
         c->x87_ptr_fault = !(env && env[0] == 'e');
@@ -236,7 +236,7 @@ b32_cpu *b32_cpu_create_sibling(b32_cpu *of)
 
 int b32_cpu_set_jit(b32_cpu *c, int enable)
 {
-    c->jit_off = (uint8_t)!enable;
+    c->jit_off = (u8)!enable;
     if (enable && !c->jit && !b32_jit_create(c)) return 0;
     if (c->jit) cache_flush(c);
     return enable && c->jit != NULL;
@@ -279,29 +279,29 @@ void b32_cpu_reset(b32_cpu *c)
     memset(c->xmm, 0, sizeof c->xmm);
 }
 
-uint32_t b32_cpu_get_reg(const b32_cpu *c, b32_reg r) { return (unsigned)r < 8 ? c->r[r] : 0; }
-void b32_cpu_set_reg(b32_cpu *c, b32_reg r, uint32_t v) { if ((unsigned)r < 8) c->r[r] = v; }
-uint32_t b32_cpu_get_eip(const b32_cpu *c) { return c->eip; }
-void b32_cpu_set_eip(b32_cpu *c, uint32_t eip) { c->eip = eip; }
-uint32_t b32_cpu_get_eflags(const b32_cpu *c) { return b32_get_eflags_full(c); }
+u32 b32_cpu_get_reg(const b32_cpu *c, b32_reg r) { return (u32)r < 8 ? c->r[r] : 0; }
+void b32_cpu_set_reg(b32_cpu *c, b32_reg r, u32 v) { if ((u32)r < 8) c->r[r] = v; }
+u32 b32_cpu_get_eip(const b32_cpu *c) { return c->eip; }
+void b32_cpu_set_eip(b32_cpu *c, u32 eip) { c->eip = eip; }
+u32 b32_cpu_get_eflags(const b32_cpu *c) { return b32_get_eflags_full(c); }
 
-void b32_cpu_set_eflags(b32_cpu *c, uint32_t v)
+void b32_cpu_set_eflags(b32_cpu *c, u32 v)
 {
-    const uint32_t keep = B32_FLAGS_STATUS | B32_FLAG_DF | B32_FLAG_NT | B32_FLAG_AC | B32_FLAG_ID;
+    const u32 keep = B32_FLAGS_STATUS | B32_FLAG_DF | B32_FLAG_NT | B32_FLAG_AC | B32_FLAG_ID;
     c->eflags = (v & keep) | B32_FLAG_IF | 2u;
     c->cc_op = B32_CC_EAGER;
 }
 
-void b32_cpu_set_seg_base(b32_cpu *c, b32_seg s, uint32_t base)
+void b32_cpu_set_seg_base(b32_cpu *c, b32_seg s, u32 base)
 {
-    if ((unsigned)s >= 6 || c->seg_base[s] == base) return;
+    if ((u32)s >= 6 || c->seg_base[s] == base) return;
     c->seg_base[s] = base;
     c->flush_req = 1;   /* translated code has the old base built in */
 }
-uint32_t b32_cpu_get_seg_base(const b32_cpu *c, b32_seg s) { return (unsigned)s < 6 ? c->seg_base[s] : 0; }
-void b32_cpu_set_seg_sel(b32_cpu *c, b32_seg s, uint16_t sel) { if ((unsigned)s < 6) c->seg_sel[s] = sel; }
-uint16_t b32_cpu_get_seg_sel(const b32_cpu *c, b32_seg s) { return (unsigned)s < 6 ? c->seg_sel[s] : 0; }
-void b32_cpu_set_sentinel(b32_cpu *c, uint32_t addr)
+u32 b32_cpu_get_seg_base(const b32_cpu *c, b32_seg s) { return (u32)s < 6 ? c->seg_base[s] : 0; }
+void b32_cpu_set_seg_sel(b32_cpu *c, b32_seg s, u16 sel) { if ((u32)s < 6) c->seg_sel[s] = sel; }
+u16 b32_cpu_get_seg_sel(const b32_cpu *c, b32_seg s) { return (u32)s < 6 ? c->seg_sel[s] : 0; }
+void b32_cpu_set_sentinel(b32_cpu *c, u32 addr)
 {
     if (c->sentinel == addr) return;
     c->sentinel = addr;
@@ -340,19 +340,19 @@ int b32_cpu_add_hle(b32_cpu *c, b32_raw_fn fn, void *user)
     return c->hle_count - 1;
 }
 
-unsigned b32_hle_thunk(uint8_t *out, int index, uint16_t pop_bytes)
+u32 b32_hle_thunk(u8 *out, int index, u16 pop_bytes)
 {
-    uint32_t i = (uint32_t)index;
+    u32 i = (u32)index;
     out[0] = 0x0F; out[1] = 0x3F;
-    out[2] = (uint8_t)i; out[3] = (uint8_t)(i >> 8); out[4] = (uint8_t)(i >> 16); out[5] = (uint8_t)(i >> 24);
+    out[2] = (u8)i; out[3] = (u8)(i >> 8); out[4] = (u8)(i >> 16); out[5] = (u8)(i >> 24);
     if (pop_bytes == 0) { out[6] = 0xC3; return 7; }
-    out[6] = 0xC2; out[7] = (uint8_t)pop_bytes; out[8] = (uint8_t)(pop_bytes >> 8);
+    out[6] = 0xC2; out[7] = (u8)pop_bytes; out[8] = (u8)(pop_bytes >> 8);
     return 9;
 }
 
-uint32_t b32_hle_arg(b32_cpu *c, unsigned i)
+u32 b32_hle_arg(b32_cpu *c, u32 i)
 {
-    uint32_t v = 0;
+    u32 v = 0;
     b32_mem_read(c->mem, c->r[B32_ESP] + c->seg_base[B32_SS] + 4 + 4 * i, &v, 4);
     return v;
 }
@@ -366,15 +366,15 @@ void b32_cpu_request_exit(b32_cpu *c, b32_exit reason)
 
 /* ---- run loop ------------------------------------------------------------ */
 
-b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
+b32_exit b32_cpu_run(b32_cpu *c, u64 budget, b32_exit_info *info)
 {
     jmp_buf jb;
     jmp_buf *volatile saved = c->jb;
     const b32_insn *volatile saved_cur = c->cur;
     const b32_insn *volatile saved_first = c->cur_first;
-    volatile uint64_t saved_limit = c->jit_limit;
+    volatile u64 saved_limit = c->jit_limit;
     b32_exit_info saved_exit = c->exit;
-    volatile uint64_t start = c->stats.instructions;
+    volatile u64 start = c->stats.instructions;
     b32_block *volatile prev = NULL;
 
     /* Runs nest: an HLE callback may call back into the guest. The outer
@@ -389,7 +389,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     if (setjmp(jb) == 0) {
         for (;;) {
             b32_block *b;
-            uint32_t i, n;
+            u32 i, n;
 
             if (B32_UNLIKELY(c->stop_req)) {
                 if ((c->stop_req & B32_STOP_SLICE) && c->stats.instructions >= c->slice_end && c->slice_fn) {
@@ -413,13 +413,13 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
                 else if (prev->succ_eip[1] == c->eip) b = prev->succ[1];
             }
             if (!b) {
-                uint64_t flushes = c->stats.flushes;
+                u64 flushes = c->stats.flushes;
                 b = cache_find(c, c->eip);
                 if (b) c->stats.block_hits++;
                 else b = build_block(c, c->eip);
                 /* a flush inside build_block frees prev */
                 if (prev && flushes == c->stats.flushes) {
-                    unsigned slot = prev->succ[0] ? 1 : 0;
+                    u32 slot = prev->succ[0] ? 1 : 0;
                     prev->succ[slot] = b;
                     prev->succ_eip[slot] = c->eip;
                 }
@@ -461,8 +461,8 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
                 /* A nested run inside an HLE call can flush the cache and
                  * reuse this block's memory, so take what is needed now. An
                  * HLE trap always ends its block, so nothing after it runs. */
-                uint32_t real = b->real;
-                uint64_t flushes = c->stats.flushes;
+                u32 real = b->real;
+                u64 flushes = c->stats.flushes;
                 c->cur_first = b->insn;
                 for (i = 0; i < n; i++) {
                     c->cur = &b->insn[i];
@@ -477,7 +477,7 @@ b32_exit b32_cpu_run(b32_cpu *c, uint64_t budget, b32_exit_info *info)
     } else {
         /* A fault: the instructions before the faulting one retired. */
         b32_jit_sync(c);
-        if (c->cur && c->cur_first) c->stats.instructions += (uint64_t)(c->cur - c->cur_first);
+        if (c->cur && c->cur_first) c->stats.instructions += (u64)(c->cur - c->cur_first);
         c->cur = NULL;
     }
 

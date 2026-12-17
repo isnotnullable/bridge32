@@ -81,7 +81,7 @@ enum {
     B32_SIMDJ_MM = 128,    /* mm registers, or the switch to MMX (emms too)  */
     B32_SIMDJ_X = 0x10000  /* xmm registers or MXCSR                         */
 };
-unsigned b32_simd_jit_class(const b32_insn *in);
+u32 b32_simd_jit_class(const b32_insn *in);
 
 /* the mov handler, for the JIT to recognise movnti */
 extern const b32_handler b32_h_smov;

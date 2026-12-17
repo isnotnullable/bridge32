@@ -49,6 +49,9 @@ typedef int hsock;
 #endif
 
 #include "bridge32/winsock.h"
+/* bridge32's short type names (u32, s32, b32, ...): typedefs only, no
+ * internal API */
+#include "../../src/b32_types.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -111,8 +114,8 @@ enum { G_MSG_OOB = 1, G_MSG_PEEK = 2, G_MSG_DONTROUTE = 4, G_MSG_WAITALL = 8 };
 /* IPPROTO_IP options: winsock.h (wsock32) and winsock2.h (ws2_32) number
  * them differently. */
 enum { IPO_TTL, IPO_TOS, IPO_MCAST_IF, IPO_MCAST_TTL, IPO_MCAST_LOOP, IPO_ADD, IPO_DROP, IPO_COUNT };
-static const uint32_t ipopt_v1[IPO_COUNT] = { 7, 8, 2, 3, 4, 5, 6 };
-static const uint32_t ipopt_v2[IPO_COUNT] = { 4, 3, 9, 10, 11, 12, 13 };
+static const u32 ipopt_v1[IPO_COUNT] = { 7, 8, 2, 3, 4, 5, 6 };
+static const u32 ipopt_v2[IPO_COUNT] = { 4, 3, 9, 10, 11, 12, 13 };
 
 /* struct sizes in 32-bit Windows */
 #define G_SOCKADDR_IN   16u
@@ -128,22 +131,22 @@ static const uint32_t ipopt_v2[IPO_COUNT] = { 4, 3, 9, 10, 11, 12, 13 };
 typedef struct sockent {
     struct sockent *prev, *next;   /* every open socket, for WSACleanup */
     b32_winsock *ws;
-    uint32_t g;             /* the guest's SOCKET */
+    u32 g;                  /* the guest's SOCKET */
     hsock h;
-    uint8_t type;           /* G_SOCK_* */
-    uint8_t nonblock;       /* FIONBIO set: accepted sockets inherit it */
-    uint8_t connecting;     /* a non-blocking connect is in progress */
-    uint8_t shut_wr;        /* shutdown(SD_SEND or SD_BOTH) was called */
-    uint8_t reuse;          /* SO_REUSEADDR as the guest set it */
+    u8 type;                /* G_SOCK_* */
+    u8 nonblock;            /* FIONBIO set: accepted sockets inherit it */
+    u8 connecting;          /* a non-blocking connect is in progress */
+    u8 shut_wr;             /* shutdown(SD_SEND or SD_BOTH) was called */
+    u8 reuse;               /* SO_REUSEADDR as the guest set it */
     int conn_err;           /* host error of a failed connect that select
                                took from SO_ERROR, for the guest's SO_ERROR */
 } sockent;
 
 /* Results Windows keeps per thread: the last hostent and inet_ntoa string. */
 typedef struct tbuf {
-    uint32_t teb;
-    uint32_t hostent;       /* guest block, or 0 */
-    uint32_t ntoa;          /* guest block of 16 bytes, or 0 */
+    u32 teb;
+    u32 hostent;            /* guest block, or 0 */
+    u32 ntoa;               /* guest block of 16 bytes, or 0 */
     struct tbuf *next;
 } tbuf;
 
@@ -165,7 +168,7 @@ struct b32_winsock {
 #define NEED_START do { if (!ws->started) { fail(ws, r, G_WSANOTINITIALISED); return; } } while (0)
 
 /* The calling guest thread's last error: WSAGetLastError is GetLastError. */
-static void set_err(b32_winsock *ws, int e) { b32_process_set_last_error(ws->p, (uint32_t)e); }
+static void set_err(b32_winsock *ws, int e) { b32_process_set_last_error(ws->p, (u32)e); }
 static void fail(b32_winsock *ws, b32_val *r, int e) { set_err(ws, e); r->i = G_SOCKET_ERROR; }
 
 /* ---- host errors ------------------------------------------------------------- */
@@ -252,13 +255,13 @@ static int map_eai(int e)
 /* ---- guest memory ------------------------------------------------------------- */
 
 /* 1 when every page of [a, a+n) allows the access. */
-static int g_ok(b32_winsock *ws, uint32_t a, uint32_t n, int write)
+static b32 g_ok(b32_winsock *ws, u32 a, u32 n, b32 write)
 {
     b32_mem *m = b32_process_mem(ws->p);
-    uint32_t pg, last;
+    u32 pg, last;
     int need = write ? B32_PROT_WRITE : B32_PROT_READ;
     if (!n) return 1;
-    if (!a || (uint64_t)a + n > 0x100000000ull) return 0;
+    if (!a || (u64)a + n > 0x100000000ull) return 0;
     last = (a + n - 1) / B32_PAGE_SIZE;
     for (pg = a / B32_PAGE_SIZE; pg <= last; pg++) {
         int prot = b32_mem_query(m, pg * B32_PAGE_SIZE);
@@ -267,29 +270,29 @@ static int g_ok(b32_winsock *ws, uint32_t a, uint32_t n, int write)
     return 1;
 }
 
-static int g_read(b32_winsock *ws, uint32_t a, void *dst, uint32_t n)
+static int g_read(b32_winsock *ws, u32 a, void *dst, u32 n)
 {
     return g_ok(ws, a, n, 0) && b32_mem_read(b32_process_mem(ws->p), a, dst, n) == B32_OK;
 }
 
-static int g_write(b32_winsock *ws, uint32_t a, const void *src, uint32_t n)
+static int g_write(b32_winsock *ws, u32 a, const void *src, u32 n)
 {
     return g_ok(ws, a, n, 1) && b32_mem_write(b32_process_mem(ws->p), a, src, n) == B32_OK;
 }
 
-static int g_rd32(b32_winsock *ws, uint32_t a, uint32_t *v) { return g_read(ws, a, v, 4); }
-static int g_wr32(b32_winsock *ws, uint32_t a, uint32_t v) { return g_write(ws, a, &v, 4); }
+static int g_rd32(b32_winsock *ws, u32 a, u32 *v) { return g_read(ws, a, v, 4); }
+static int g_wr32(b32_winsock *ws, u32 a, u32 v) { return g_write(ws, a, &v, 4); }
 
-static uint16_t rd16le(const uint8_t *q) { return (uint16_t)(q[0] | q[1] << 8); }
-static uint32_t rd32le(const uint8_t *q) { return (uint32_t)q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24; }
-static void wr16le(uint8_t *q, unsigned v) { q[0] = (uint8_t)v; q[1] = (uint8_t)(v >> 8); }
-static void wr32le(uint8_t *q, uint32_t v) { q[0] = (uint8_t)v; q[1] = (uint8_t)(v >> 8); q[2] = (uint8_t)(v >> 16); q[3] = (uint8_t)(v >> 24); }
+static u16 rd16le(const u8 *q) { return (u16)(q[0] | q[1] << 8); }
+static u32 rd32le(const u8 *q) { return (u32)q[0] | (u32)q[1] << 8 | (u32)q[2] << 16 | (u32)q[3] << 24; }
+static void wr16le(u8 *q, u32 v) { q[0] = (u8)v; q[1] = (u8)(v >> 8); }
+static void wr32le(u8 *q, u32 v) { q[0] = (u8)v; q[1] = (u8)(v >> 8); q[2] = (u8)(v >> 16); q[3] = (u8)(v >> 24); }
 
 /* Scratch space for one call's data: on the stack when small. */
-typedef struct { uint8_t *q; uint8_t small[2048]; } scratch;
-static uint8_t *scratch_get(scratch *s, size_t n)
+typedef struct { u8 *q; u8 small[2048]; } scratch;
+static u8 *scratch_get(scratch *s, size_t n)
 {
-    s->q = n <= sizeof s->small ? s->small : (uint8_t *)malloc(n ? n : 1);
+    s->q = n <= sizeof s->small ? s->small : (u8 *)malloc(n ? n : 1);
     return s->q;
 }
 static void scratch_free(scratch *s) { if (s->q != s->small) free(s->q); }
@@ -309,19 +312,19 @@ static void sock_obj_close(b32_process *p, void *obj)
 
 static const b32_win32_handle_type sock_type = { "socket", sock_obj_close };
 
-static sockent *sock_get(b32_winsock *ws, uint32_t g)
+static sockent *sock_get(b32_winsock *ws, u32 g)
 {
     return g ? (sockent *)b32_win32_handle_get(ws->p, g, &sock_type) : NULL;
 }
 
 /* Gives a host socket a guest SOCKET; 0 when the handle table is full. */
-static uint32_t sock_add(b32_winsock *ws, hsock h, int type)
+static u32 sock_add(b32_winsock *ws, hsock h, int type)
 {
     sockent *e = (sockent *)calloc(1, sizeof *e);
     if (!e) return 0;
     e->ws = ws;
     e->h = h;
-    e->type = (uint8_t)type;
+    e->type = (u8)type;
     e->g = b32_win32_handle_new(ws->p, &sock_type, e);
     if (!e->g) { free(e); return 0; }
     e->next = ws->socks;
@@ -345,7 +348,7 @@ static void sock_close_all(b32_winsock *ws)
 
 static tbuf *tbuf_get(b32_winsock *ws)
 {
-    uint32_t teb = b32_cpu_get_seg_base(b32_process_cpu(ws->p), B32_FS);
+    u32 teb = b32_cpu_get_seg_base(b32_process_cpu(ws->p), B32_FS);
     tbuf *t;
     for (t = ws->tbufs; t; t = t->next) if (t->teb == teb) return t;
     t = (tbuf *)calloc(1, sizeof *t);
@@ -359,16 +362,16 @@ static tbuf *tbuf_get(b32_winsock *ws)
 /* ---- addresses ----------------------------------------------------------------------- */
 
 /* A guest sockaddr as a host one. Returns 0, or the Winsock error. */
-static int sa_from_guest(b32_winsock *ws, uint32_t ga, int32_t glen, struct sockaddr_storage *ss, socklen_t *len)
+static int sa_from_guest(b32_winsock *ws, u32 ga, s32 glen, struct sockaddr_storage *ss, socklen_t *len)
 {
-    uint8_t b[G_SOCKADDR_IN6];
-    unsigned fam;
+    u8 b[G_SOCKADDR_IN6];
+    u32 fam;
     if (!ga || glen < 2 || !g_read(ws, ga, b, 2)) return G_WSAEFAULT;
     fam = rd16le(b);
     memset(ss, 0, sizeof *ss);
     if (fam == G_AF_INET || fam == G_AF_UNSPEC) {
         struct sockaddr_in *s = (struct sockaddr_in *)ss;
-        if (glen < (int32_t)G_SOCKADDR_IN || !g_read(ws, ga, b, G_SOCKADDR_IN)) return G_WSAEFAULT;
+        if (glen < (s32)G_SOCKADDR_IN || !g_read(ws, ga, b, G_SOCKADDR_IN)) return G_WSAEFAULT;
         s->sin_family = fam == G_AF_INET ? AF_INET : AF_UNSPEC;
         memcpy(&s->sin_port, b + 2, 2);          /* both in network order */
         memcpy(&s->sin_addr, b + 4, 4);
@@ -377,8 +380,8 @@ static int sa_from_guest(b32_winsock *ws, uint32_t ga, int32_t glen, struct sock
     }
     if (fam == G_AF_INET6) {
         struct sockaddr_in6 *s = (struct sockaddr_in6 *)ss;
-        uint32_t flow;
-        if (glen < (int32_t)G_SOCKADDR_IN6 || !g_read(ws, ga, b, G_SOCKADDR_IN6)) return G_WSAEFAULT;
+        u32 flow;
+        if (glen < (s32)G_SOCKADDR_IN6 || !g_read(ws, ga, b, G_SOCKADDR_IN6)) return G_WSAEFAULT;
         s->sin6_family = AF_INET6;
         memcpy(&s->sin6_port, b + 2, 2);
         memcpy(&flow, b + 4, 4);
@@ -393,7 +396,7 @@ static int sa_from_guest(b32_winsock *ws, uint32_t ga, int32_t glen, struct sock
 
 /* A host sockaddr in guest bytes; returns the length, 0 for a family the
  * guest has no layout for. */
-static uint32_t sa_to_guest(const struct sockaddr *sa, uint8_t out[G_SOCKADDR_IN6])
+static u32 sa_to_guest(const struct sockaddr *sa, u8 out[G_SOCKADDR_IN6])
 {
     memset(out, 0, G_SOCKADDR_IN6);
     if (sa->sa_family == AF_INET) {
@@ -405,12 +408,12 @@ static uint32_t sa_to_guest(const struct sockaddr *sa, uint8_t out[G_SOCKADDR_IN
     }
     if (sa->sa_family == AF_INET6) {
         const struct sockaddr_in6 *s = (const struct sockaddr_in6 *)sa;
-        uint32_t flow = s->sin6_flowinfo;
+        u32 flow = s->sin6_flowinfo;
         wr16le(out, G_AF_INET6);
         memcpy(out + 2, &s->sin6_port, 2);
         memcpy(out + 4, &flow, 4);
         memcpy(out + 8, &s->sin6_addr, 16);
-        wr32le(out + 24, (uint32_t)s->sin6_scope_id);
+        wr32le(out + 24, (u32)s->sin6_scope_id);
         return G_SOCKADDR_IN6;
     }
     return 0;
@@ -419,23 +422,23 @@ static uint32_t sa_to_guest(const struct sockaddr *sa, uint8_t out[G_SOCKADDR_IN
 /* Checks a guest (name, *namelen) pair before a call that fills it:
  * G_WSAEFAULT unless *namelen is readable, and at least `need` when need is
  * not 0. */
-static int name_buf_ok(b32_winsock *ws, uint32_t name, uint32_t lenp, uint32_t need, int32_t *len)
+static b32 name_buf_ok(b32_winsock *ws, u32 name, u32 lenp, u32 need, s32 *len)
 {
-    uint32_t v;
+    u32 v;
     if (!lenp || !g_rd32(ws, lenp, &v)) return 0;
-    *len = (int32_t)v;
-    if (*len < 0 || (need && (uint32_t)*len < need)) return 0;
-    return g_ok(ws, name, (uint32_t)*len, 1);
+    *len = (s32)v;
+    if (*len < 0 || (need && (u32)*len < need)) return 0;
+    return g_ok(ws, name, (u32)*len, 1);
 }
 
 /* Writes a host address into a guest (name, *namelen) the caller has
  * checked. Windows fails with G_WSAEFAULT when it does not fit. */
-static int name_put(b32_winsock *ws, uint32_t name, uint32_t lenp, int32_t len, const struct sockaddr *sa)
+static int name_put(b32_winsock *ws, u32 name, u32 lenp, s32 len, const struct sockaddr *sa)
 {
-    uint8_t b[G_SOCKADDR_IN6];
-    uint32_t n = sa_to_guest(sa, b);
+    u8 b[G_SOCKADDR_IN6];
+    u32 n = sa_to_guest(sa, b);
     if (!n) { memset(b, 0, sizeof b); n = G_SOCKADDR_IN; }
-    if ((uint32_t)len < n) return G_WSAEFAULT;
+    if ((u32)len < n) return G_WSAEFAULT;
     if (!g_write(ws, name, b, n) || !g_wr32(ws, lenp, n)) return G_WSAEFAULT;
     return 0;
 }
@@ -444,8 +447,8 @@ static int name_put(b32_winsock *ws, uint32_t name, uint32_t lenp, int32_t len, 
 
 FN(ws_WSAStartup)
 {
-    unsigned req = a[0].u & 0xFFFF, major = req & 0xFF, minor = req >> 8, ver;
-    uint8_t d[G_WSADATA];
+    u32 req = a[0].u & 0xFFFF, major = req & 0xFF, minor = req >> 8, ver;
+    u8 d[G_WSADATA];
     WS;
     /* Windows offers versions 1.0 to 2.2: below that fails, above that it
      * answers with 2.2 and the caller decides */
@@ -480,40 +483,40 @@ FN(ws_WSASetLastError) { WS; set_err(ws, a[0].i); (void)r; }
 
 /* ---- byte order and addresses as text ------------------------------------------------ */
 
-static uint32_t bswap32(uint32_t v) { return v >> 24 | (v >> 8 & 0xFF00u) | (v << 8 & 0xFF0000u) | v << 24; }
+static u32 bswap32(u32 v) { return v >> 24 | (v >> 8 & 0xFF00u) | (v << 8 & 0xFF0000u) | v << 24; }
 
 FN(ws_htons) { WS; (void)ws; r->u = (a[0].u >> 8 & 0xFF) | (a[0].u & 0xFF) << 8; }
 FN(ws_htonl) { WS; (void)ws; r->u = bswap32(a[0].u); }
 
 /* One part of a dotted address: decimal, 0-prefixed octal or 0x hex. */
-static const char *addr_part(const char *s, uint32_t *out)
+static const char *addr_part(const char *s, u32 *out)
 {
-    uint64_t v = 0;
-    unsigned base = 10, digits = 0;
+    u64 v = 0;
+    u32 base = 10, digits = 0;
     if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }
     else if (s[0] == '0') base = 8;
     for (;; s++, digits++) {
-        unsigned d;
+        u32 d;
         char c = *s;
-        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
-        else if (base == 16 && c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
-        else if (base == 16 && c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+        if (c >= '0' && c <= '9') d = (u32)(c - '0');
+        else if (base == 16 && c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
+        else if (base == 16 && c >= 'A' && c <= 'F') d = (u32)(c - 'A' + 10);
         else break;
         if (d >= base) return NULL;
         v = v * base + d;
         if (v > 0xFFFFFFFFu) return NULL;
     }
     if (!digits) return NULL;
-    *out = (uint32_t)v;
+    *out = (u32)v;
     return s;
 }
 
 /* inet_addr's text forms: a.b.c.d, a.b.c (c 16 bits), a.b (b 24 bits) or
  * a (32 bits), each part decimal, octal or hex; trailing spaces end it.
  * Returns the address in network byte order, or INADDR_NONE. */
-static uint32_t parse_inet_addr(const char *s)
+static u32 parse_inet_addr(const char *s)
 {
-    uint32_t part[4], v;
+    u32 part[4], v;
     int n = 0;
     for (;;) {
         s = addr_part(s, &part[n]);
@@ -549,7 +552,7 @@ FN(ws_inet_addr)
 FN(ws_inet_ntoa)
 {
     char buf[16];
-    uint32_t v = a[0].u;     /* in_addr by value: bytes a, b, c, d */
+    u32 v = a[0].u;          /* in_addr by value: bytes a, b, c, d */
     tbuf *t;
     int n = 0, i;
     WS;
@@ -558,7 +561,7 @@ FN(ws_inet_ntoa)
     if (!t) return;
     if (!t->ntoa && !(t->ntoa = b32_process_malloc(p, 16))) return;
     for (i = 0; i < 4; i++) {
-        unsigned b = v >> (8 * i) & 0xFF;
+        u32 b = v >> (8 * i) & 0xFF;
         if (i) buf[n++] = '.';
         if (b >= 100) buf[n++] = (char)('0' + b / 100);
         if (b >= 10) buf[n++] = (char)('0' + b / 10 % 10);
@@ -571,7 +574,7 @@ FN(ws_inet_ntoa)
 
 FN(ws_WSAFDIsSet)
 {
-    uint32_t count, i, s;
+    u32 count, i, s;
     WS;
     r->i = 0;
     if (!g_rd32(ws, a[1].p, &count)) return;
@@ -609,7 +612,7 @@ FN(ws_socket)
 {
     int af, type, proto = a[2].i;
     hsock h;
-    uint32_t g;
+    u32 g;
     WS;
     r->u = G_INVALID_SOCKET;
     if (!ws->started) { set_err(ws, G_WSANOTINITIALISED); return; }
@@ -709,10 +712,10 @@ FN(ws_accept)
 {
     struct sockaddr_storage ss;
     socklen_t sl = sizeof ss;
-    int32_t glen = 0;
+    s32 glen = 0;
     int err = 0, nonblock, type;
     hsock h, n;
-    uint32_t g;
+    u32 g;
     WS;
     r->u = G_INVALID_SOCKET;
     if (!ws->started) { set_err(ws, G_WSANOTINITIALISED); return; }
@@ -737,7 +740,7 @@ FN(ws_accept)
     if (nonblock) set_nonblock(n, 1);
     g = sock_add(ws, n, type);
     if (!g) { h_close(n); set_err(ws, G_WSAEMFILE); return; }
-    sock_get(ws, g)->nonblock = (uint8_t)nonblock;
+    sock_get(ws, g)->nonblock = (u8)nonblock;
     if (a[1].p && (err = name_put(ws, a[1].p, a[2].p, glen, (struct sockaddr *)&ss)) != 0) {
         set_err(ws, err);   /* the connection is still accepted, as on Windows */
     }
@@ -770,10 +773,10 @@ FN(ws_shutdown)
 }
 
 /* Winsock message flags as the host's, or -1 for one it has no match for. */
-static int map_flags(uint32_t f, int recv)
+static int map_flags(u32 f, int recv)
 {
     int h = 0;
-    if (f & ~(uint32_t)(G_MSG_OOB | G_MSG_PEEK | G_MSG_DONTROUTE | G_MSG_WAITALL)) return -1;
+    if (f & ~(u32)(G_MSG_OOB | G_MSG_PEEK | G_MSG_DONTROUTE | G_MSG_WAITALL)) return -1;
     if ((f & G_MSG_WAITALL) && !recv) return -1;
     if (f & G_MSG_PEEK) { if (!recv) return -1; h |= MSG_PEEK; }
     if (f & G_MSG_OOB) h |= MSG_OOB;
@@ -791,8 +794,8 @@ static void do_send(b32_process *p, b32_winsock *ws, const b32_val *a, b32_val *
     struct sockaddr_storage ss;
     socklen_t sl = 0;
     scratch sc;
-    uint8_t *buf;
-    int32_t len = a[2].i;
+    u8 *buf;
+    s32 len = a[2].i;
     int flags, err = 0, nonblock, shut;
     long rc;
     hsock h;
@@ -804,11 +807,11 @@ static void do_send(b32_process *p, b32_winsock *ws, const b32_val *a, b32_val *
         shut = e->shut_wr;
     }
     if (len < 0) { fail(ws, r, G_WSAEFAULT); return; }
-    if ((flags = map_flags((uint32_t)a[3].u, 0)) < 0) { fail(ws, r, G_WSAEOPNOTSUPP); return; }
+    if ((flags = map_flags((u32)a[3].u, 0)) < 0) { fail(ws, r, G_WSAEOPNOTSUPP); return; }
     if (to && a[4].p && (err = sa_from_guest(ws, a[4].p, a[5].i, &ss, &sl)) != 0) { fail(ws, r, err); return; }
     if (shut) { fail(ws, r, G_WSAESHUTDOWN); return; }
     if (!(buf = scratch_get(&sc, (size_t)len))) { fail(ws, r, G_WSAENOBUFS); return; }
-    if (!g_read(ws, a[1].p, buf, (uint32_t)len)) { scratch_free(&sc); fail(ws, r, G_WSAEFAULT); return; }
+    if (!g_read(ws, a[1].p, buf, (u32)len)) { scratch_free(&sc); fail(ws, r, G_WSAEFAULT); return; }
     if (!nonblock) b32_process_blocking_begin(p);
 #ifdef _WIN32
     rc = to && a[4].p ? sendto(h, (const char *)buf, len, flags, (struct sockaddr *)&ss, (int)sl)
@@ -821,7 +824,7 @@ static void do_send(b32_process *p, b32_winsock *ws, const b32_val *a, b32_val *
     if (!nonblock) b32_process_blocking_end(p);
     scratch_free(&sc);
     if (rc < 0) { fail(ws, r, err); return; }
-    r->i = (int32_t)rc;
+    r->i = (s32)rc;
 }
 
 FN(ws_send) { WS; do_send(p, ws, a, r, 0); }
@@ -834,12 +837,12 @@ static void do_recv(b32_process *p, b32_winsock *ws, const b32_val *a, b32_val *
     struct sockaddr_storage ss;
     socklen_t sl = sizeof ss;
     scratch sc;
-    uint8_t *buf;
-    int32_t len = a[2].i, glen = 0;
+    u8 *buf;
+    s32 len = a[2].i, glen = 0;
     int flags, err = 0, nonblock, trunc = 0, type;
     long rc;
     hsock h;
-    uint32_t fromp = from ? a[4].p : 0, fromlenp = from ? a[5].p : 0;
+    u32 fromp = from ? a[4].p : 0, fromlenp = from ? a[5].p : 0;
     NEED_START;
     {
         GET_SOCK(e, a[0].u);
@@ -847,8 +850,8 @@ static void do_recv(b32_process *p, b32_winsock *ws, const b32_val *a, b32_val *
         nonblock = e->nonblock;
         type = e->type;
     }
-    if (len < 0 || !g_ok(ws, a[1].p, (uint32_t)len, 1)) { fail(ws, r, G_WSAEFAULT); return; }
-    if ((flags = map_flags((uint32_t)a[3].u, 1)) < 0) { fail(ws, r, G_WSAEOPNOTSUPP); return; }
+    if (len < 0 || !g_ok(ws, a[1].p, (u32)len, 1)) { fail(ws, r, G_WSAEFAULT); return; }
+    if ((flags = map_flags((u32)a[3].u, 1)) < 0) { fail(ws, r, G_WSAEOPNOTSUPP); return; }
     if (fromp && !name_buf_ok(ws, fromp, fromlenp, G_SOCKADDR_IN, &glen)) { fail(ws, r, G_WSAEFAULT); return; }
     if (!(buf = scratch_get(&sc, (size_t)len))) { fail(ws, r, G_WSAENOBUFS); return; }
     memset(&ss, 0, sizeof ss);
@@ -888,7 +891,7 @@ static void do_recv(b32_process *p, b32_winsock *ws, const b32_val *a, b32_val *
         return;
     }
     if (trunc) { fail(ws, r, G_WSAEMSGSIZE); return; }
-    r->i = (int32_t)rc;
+    r->i = (s32)rc;
 }
 
 FN(ws_recv) { WS; do_recv(p, ws, a, r, 0); }
@@ -896,7 +899,7 @@ FN(ws_recvfrom) { WS; do_recv(p, ws, a, r, 1); }
 
 FN(ws_ioctlsocket)
 {
-    uint32_t v;
+    u32 v;
     WS;
     NEED_START;
     {
@@ -916,7 +919,7 @@ FN(ws_ioctlsocket)
             int n = 0;
             if (ioctl(e->h, FIONREAD, &n) != 0) { fail(ws, r, host_err()); return; }
 #endif
-            if (!g_wr32(ws, a[2].p, (uint32_t)n)) { fail(ws, r, G_WSAEFAULT); return; }
+            if (!g_wr32(ws, a[2].p, (u32)n)) { fail(ws, r, G_WSAEFAULT); return; }
             r->i = 0;
             return;
         }
@@ -927,23 +930,23 @@ FN(ws_ioctlsocket)
 /* ---- select ----------------------------------------------------------------------- */
 
 typedef struct {
-    uint32_t addr;          /* guest fd_set, or 0 */
-    uint32_t count;
-    uint32_t *socks;        /* guest SOCKETs, in the set's order */
-    uint8_t *ready;
+    u32 addr;               /* guest fd_set, or 0 */
+    u32 count;
+    u32 *socks;             /* guest SOCKETs, in the set's order */
+    u8 *ready;
 } gset;
 
 /* Reads a guest fd_set; 0 and the error when it is bad. */
-static int gset_read(b32_winsock *ws, uint32_t addr, gset *s, int *err)
+static int gset_read(b32_winsock *ws, u32 addr, gset *s, int *err)
 {
-    uint32_t i;
+    u32 i;
     memset(s, 0, sizeof *s);
     s->addr = addr;
     if (!addr) return 1;
     if (!g_rd32(ws, addr, &s->count) || s->count > 0x10000u) { *err = G_WSAEFAULT; return 0; }
     if (!s->count) return 1;
-    s->socks = (uint32_t *)malloc(s->count * sizeof *s->socks);
-    s->ready = (uint8_t *)calloc(s->count, 1);
+    s->socks = (u32 *)malloc(s->count * sizeof *s->socks);
+    s->ready = (u8 *)calloc(s->count, 1);
     if (!s->socks || !s->ready) { *err = G_WSAENOBUFS; return 0; }
     if (!g_read(ws, addr + 4, s->socks, 4 * s->count)) { *err = G_WSAEFAULT; return 0; }
     for (i = 0; i < s->count; i++)
@@ -952,9 +955,9 @@ static int gset_read(b32_winsock *ws, uint32_t addr, gset *s, int *err)
 }
 
 /* Writes back the ready sockets, keeping their order; returns how many. */
-static uint32_t gset_write(b32_winsock *ws, gset *s)
+static u32 gset_write(b32_winsock *ws, gset *s)
 {
-    uint32_t i, n = 0;
+    u32 i, n = 0;
     if (!s->addr) return 0;
     for (i = 0; i < s->count; i++) if (s->ready[i]) s->socks[n++] = s->socks[i];
     g_wr32(ws, s->addr, n);
@@ -969,7 +972,7 @@ typedef struct { u_int fd_count; SOCKET fd_array[1]; } hfdset;
 static fd_set *hset_make(b32_winsock *ws, const gset *s)
 {
     hfdset *h;
-    uint32_t i;
+    u32 i;
     if (!s->addr) return NULL;
     h = (hfdset *)malloc(offsetof(hfdset, fd_array) + (s->count + 1) * sizeof(SOCKET));
     if (!h) return NULL;
@@ -979,19 +982,19 @@ static fd_set *hset_make(b32_winsock *ws, const gset *s)
 }
 static void hset_mark(fd_set *hs, gset *s, b32_winsock *ws)
 {
-    uint32_t i;
+    u32 i;
     if (!hs) return;
-    for (i = 0; i < s->count; i++) s->ready[i] = (uint8_t)(__WSAFDIsSet(sock_get(ws, s->socks[i])->h, hs) != 0);
+    for (i = 0; i < s->count; i++) s->ready[i] = (u8)(__WSAFDIsSet(sock_get(ws, s->socks[i])->h, hs) != 0);
 }
 #endif
 
 FN(ws_select)
 {
     gset sets[3];
-    uint32_t tv[2];
+    u32 tv[2];
     long timeout_ms = -1;      /* -1: wait for ever */
     int err = 0, i, rc = 0;
-    uint32_t total, n = 0;
+    u32 total, n = 0;
     WS;
     NEED_START;
     memset(sets, 0, sizeof sets);
@@ -999,10 +1002,10 @@ FN(ws_select)
         if (!gset_read(ws, a[1 + i].p, &sets[i], &err)) goto out;
     if (!sets[0].count && !sets[1].count && !sets[2].count) { err = G_WSAEINVAL; goto out; }
     if (a[4].p) {
-        int64_t ms;
+        s64 ms;
         if (!g_read(ws, a[4].p, tv, 8)) { err = G_WSAEFAULT; goto out; }
-        if ((int32_t)tv[0] < 0 || (int32_t)tv[1] < 0) { err = G_WSAEINVAL; goto out; }
-        ms = (int64_t)(int32_t)tv[0] * 1000 + ((int32_t)tv[1] + 999) / 1000;
+        if ((s32)tv[0] < 0 || (s32)tv[1] < 0) { err = G_WSAEINVAL; goto out; }
+        ms = (s64)(s32)tv[0] * 1000 + ((s32)tv[1] + 999) / 1000;
         timeout_ms = ms > 0x7FFFFFFF ? 0x7FFFFFFF : (long)ms;
     }
 #ifdef _WIN32
@@ -1023,22 +1026,22 @@ FN(ws_select)
         if (rc < 0) goto out;
         /* the sockets may have been closed while this one waited */
         for (i = 0; i < 3; i++) {
-            uint32_t k;
+            u32 k;
             for (k = 0; k < sets[i].count; k++) if (!sock_get(ws, sets[i].socks[k])) sets[i].ready[k] = 0;
         }
     }
 #else
     {
         /* poll, one entry per socket: no FD_SETSIZE limit on the host side */
-        uint32_t cnt = sets[0].count + sets[1].count + sets[2].count, np = 0, k;
+        u32 cnt = sets[0].count + sets[1].count + sets[2].count, np = 0, k;
         struct pollfd *pf = (struct pollfd *)calloc(cnt, sizeof *pf);
-        uint32_t *idx = (uint32_t *)malloc(cnt * sizeof *idx);   /* pollfd of each set entry */
-        uint32_t *gsock = (uint32_t *)malloc(cnt * sizeof *gsock);
+        u32 *idx = (u32 *)malloc(cnt * sizeof *idx);             /* pollfd of each set entry */
+        u32 *gsock = (u32 *)malloc(cnt * sizeof *gsock);
         struct timespec t0, t1;
         if (!pf || !idx || !gsock) { free(pf); free(idx); free(gsock); err = G_WSAENOBUFS; goto out; }
         for (i = 0, n = 0; i < 3; i++) {
             for (k = 0; k < sets[i].count; k++, n++) {
-                uint32_t j;
+                u32 j;
                 sockent *e = sock_get(ws, sets[i].socks[k]);
                 for (j = 0; j < np && gsock[j] != sets[i].socks[k]; j++) {}
                 if (j == np) { pf[np].fd = e->h; gsock[np] = sets[i].socks[k]; np++; }
@@ -1096,7 +1099,7 @@ FN(ws_select)
                     } else if (i == 0) ready = (ev & (POLLIN | POLLHUP | POLLERR)) != 0;
                     else if (i == 1) ready = (ev & (POLLOUT | POLLERR | POLLHUP)) != 0;
                     else ready = (ev & POLLPRI) != 0;
-                    sets[i].ready[k] = (uint8_t)ready;
+                    sets[i].ready[k] = (u8)ready;
                 }
             }
         }
@@ -1109,7 +1112,7 @@ FN(ws_select)
     total = 0;
     for (i = 0; i < 3; i++) total += gset_write(ws, &sets[i]);
     for (i = 0; i < 3; i++) gset_free(&sets[i]);
-    r->i = (int32_t)total;
+    r->i = (s32)total;
     return;
 out:
     for (i = 0; i < 3; i++) gset_free(&sets[i]);
@@ -1123,7 +1126,7 @@ typedef enum { OPT_INT, OPT_LINGER, OPT_DONTLINGER, OPT_TIMEO, OPT_ERROR, OPT_RE
                OPT_BYTES4, OPT_BYTES8 } optkind;
 
 /* Maps a Winsock option to the host's; 0 when there is no such option. */
-static int map_opt(int v1, uint32_t level, uint32_t name, int *hl, int *hn, optkind *kind)
+static int map_opt(int v1, u32 level, u32 name, int *hl, int *hn, optkind *kind)
 {
     *kind = OPT_INT;
     if (level == G_SOL_SOCKET) {
@@ -1154,7 +1157,7 @@ static int map_opt(int v1, uint32_t level, uint32_t name, int *hl, int *hn, optk
         return 0;
     }
     if (level == G_IPPROTO_IP) {
-        const uint32_t *t = v1 ? ipopt_v1 : ipopt_v2;
+        const u32 *t = v1 ? ipopt_v1 : ipopt_v2;
         int k;
         *hl = IPPROTO_IP;
         for (k = 0; k < IPO_COUNT && t[k] != name; k++) {}
@@ -1181,15 +1184,15 @@ FN(ws_setsockopt)
 {
     int hl, hn, rc;
     optkind kind;
-    uint8_t b[8];
-    int32_t len = a[4].i;
+    u8 b[8];
+    s32 len = a[4].i;
     WS;
     NEED_START;
     {
         GET_SOCK(e, a[0].u);
         if (!map_opt(((api *)user)->v1, a[1].u, a[2].u, &hl, &hn, &kind)) {
             b32_process_log(p, B32_LOG_DEBUG, "winsock: setsockopt level %#x option %#x not supported",
-                            (unsigned)a[1].u, (unsigned)a[2].u);
+                            (u32)a[1].u, (u32)a[2].u);
             fail(ws, r, G_WSAENOPROTOOPT);
             return;
         }
@@ -1197,24 +1200,24 @@ FN(ws_setsockopt)
             if (hl == SOL_SOCKET) { fail(ws, r, G_WSAENOPROTOOPT); return; }
         }
         {
-            uint32_t need = kind == OPT_BYTES8 ? 8u : 4u;
-            if (!a[3].p || len < (int32_t)need || !g_read(ws, a[3].p, b, need)) { fail(ws, r, G_WSAEFAULT); return; }
+            u32 need = kind == OPT_BYTES8 ? 8u : 4u;
+            if (!a[3].p || len < (s32)need || !g_read(ws, a[3].p, b, need)) { fail(ws, r, G_WSAEFAULT); return; }
         }
         switch (kind) {
         case OPT_IGNORE:
             rc = 0;
             break;
         case OPT_LINGER: case OPT_DONTLINGER: {
-            unsigned on = rd16le(b), secs = rd16le(b + 2);
+            u32 on = rd16le(b), secs = rd16le(b + 2);
             struct linger l;
             if (kind == OPT_DONTLINGER) { on = rd32le(b) == 0; secs = 0; }
             l.l_onoff = on != 0 ? 1 : 0;
-            l.l_linger = (unsigned short)secs;
+            l.l_linger = (u16)secs;
             rc = setsockopt(e->h, hl, hn, (const char *)&l, (socklen_t)sizeof l);
             break;
         }
         case OPT_TIMEO: {
-            uint32_t ms = rd32le(b);
+            u32 ms = rd32le(b);
 #ifdef _WIN32
             DWORD v = ms;
             rc = setsockopt(e->h, hl, hn, (const char *)&v, (socklen_t)sizeof v);
@@ -1234,13 +1237,13 @@ FN(ws_setsockopt)
 #ifndef _WIN32
             /* stream sockets have it on already (posix_stream_defaults);
              * for datagrams, Windows' address sharing is SO_REUSEPORT */
-            if (e->type == G_SOCK_STREAM) { rc = 0; e->reuse = (uint8_t)v; break; }
+            if (e->type == G_SOCK_STREAM) { rc = 0; e->reuse = (u8)v; break; }
 #  ifdef SO_REUSEPORT
             setsockopt(e->h, SOL_SOCKET, SO_REUSEPORT, &v, sizeof v);
 #  endif
 #endif
             rc = setsockopt(e->h, hl, hn, (const char *)&v, (socklen_t)sizeof v);
-            if (rc == 0) e->reuse = (uint8_t)v;
+            if (rc == 0) e->reuse = (u8)v;
             break;
         }
         default: {
@@ -1258,15 +1261,15 @@ FN(ws_getsockopt)
 {
     int hl, hn, rc = 0;
     optkind kind;
-    uint8_t b[8];
-    uint32_t glen, n = 4;
+    u8 b[8];
+    u32 glen, n = 4;
     WS;
     NEED_START;
     {
         GET_SOCK(e, a[0].u);
         if (!map_opt(((api *)user)->v1, a[1].u, a[2].u, &hl, &hn, &kind)) { fail(ws, r, G_WSAENOPROTOOPT); return; }
         if (kind == OPT_BYTES8) { fail(ws, r, G_WSAENOPROTOOPT); return; }
-        if (!a[3].p || !a[4].p || !g_rd32(ws, a[4].p, &glen) || (int32_t)glen < 4 || !g_ok(ws, a[3].p, 4, 1)) {
+        if (!a[3].p || !a[4].p || !g_rd32(ws, a[4].p, &glen) || (s32)glen < 4 || !g_ok(ws, a[3].p, 4, 1)) {
             fail(ws, r, G_WSAEFAULT);
             return;
         }
@@ -1282,7 +1285,7 @@ FN(ws_getsockopt)
             socklen_t sl = sizeof l;
             memset(&l, 0, sizeof l);
             rc = getsockopt(e->h, hl, hn, (char *)&l, &sl);
-            if (kind == OPT_LINGER) { wr16le(b, l.l_onoff != 0); wr16le(b + 2, (unsigned)l.l_linger); }
+            if (kind == OPT_LINGER) { wr16le(b, l.l_onoff != 0); wr16le(b + 2, (u32)l.l_linger); }
             else wr32le(b, l.l_onoff == 0);
             break;
         }
@@ -1297,7 +1300,7 @@ FN(ws_getsockopt)
             socklen_t sl = sizeof tv;
             memset(&tv, 0, sizeof tv);
             rc = getsockopt(e->h, hl, hn, &tv, &sl);
-            wr32le(b, (uint32_t)(tv.tv_sec * 1000 + tv.tv_usec / 1000));
+            wr32le(b, (u32)(tv.tv_sec * 1000 + tv.tv_usec / 1000));
 #endif
             break;
         }
@@ -1310,7 +1313,7 @@ FN(ws_getsockopt)
 #ifndef _WIN32
             if (v) v = map_errno(v);
 #endif
-            wr32le(b, (uint32_t)v);
+            wr32le(b, (u32)v);
             break;
         }
         case OPT_BYTES4: {
@@ -1323,9 +1326,9 @@ FN(ws_getsockopt)
             socklen_t sl = sizeof v;
             rc = getsockopt(e->h, hl, hn, (char *)&v, &sl);
             /* IP_MULTICAST_TTL and _LOOP may come back as one byte */
-            if (sl == 1) v = *(unsigned char *)&v;
+            if (sl == 1) v = *(u8 *)&v;
             if (hn == SO_TYPE && hl == SOL_SOCKET) v = e->type;
-            wr32le(b, (uint32_t)v);
+            wr32le(b, (u32)v);
             break;
         }
         }
@@ -1340,7 +1343,7 @@ static void do_name(b32_winsock *ws, const b32_val *a, b32_val *r, int peer)
 {
     struct sockaddr_storage ss;
     socklen_t sl = sizeof ss;
-    int32_t glen;
+    s32 glen;
     int rc, err;
     NEED_START;
     {
@@ -1373,7 +1376,7 @@ FN(ws_gethostname)
     if (gethostname(buf, (int)sizeof buf) != 0) { fail(ws, r, host_err()); return; }
     buf[sizeof buf - 1] = 0;
     n = strlen(buf) + 1;
-    if (!a[0].p || a[1].i < 0 || (size_t)a[1].i < n || !g_write(ws, a[0].p, buf, (uint32_t)n)) {
+    if (!a[0].p || a[1].i < 0 || (size_t)a[1].i < n || !g_write(ws, a[0].p, buf, (u32)n)) {
         fail(ws, r, G_WSAEFAULT);
         return;
     }
@@ -1384,21 +1387,21 @@ FN(ws_gethostname)
  * order), in one guest block: hostent, h_aliases (empty), h_addr_list,
  * the addresses, the name. The block is reused by the thread's next
  * lookup, as Windows' is. Returns its guest address, or 0. */
-static uint32_t hostent_put(b32_winsock *ws, const char *name, const uint32_t *addrs, uint32_t n)
+static u32 hostent_put(b32_winsock *ws, const char *name, const u32 *addrs, u32 n)
 {
     tbuf *t = tbuf_get(ws);
     size_t nl = strlen(name) + 1;
-    uint32_t size, at, i, list, data, str;
-    uint8_t *b;
+    u32 size, at, i, list, data, str;
+    u8 *b;
     if (!t) return 0;
     if (nl > 1024) nl = 1024;
     list = G_HOSTENT + 4;
     data = list + 4 * (n + 1);
     str = data + 4 * n;
-    size = str + (uint32_t)nl;
+    size = str + (u32)nl;
     if (t->hostent) b32_process_free(ws->p, t->hostent);
     t->hostent = at = b32_process_malloc(ws->p, size);
-    if (!at || !(b = (uint8_t *)calloc(1, size))) return 0;
+    if (!at || !(b = (u8 *)calloc(1, size))) return 0;
     wr32le(b + 0, at + str);                 /* h_name      */
     wr32le(b + 4, at + G_HOSTENT);           /* h_aliases   */
     wr16le(b + 8, G_AF_INET);                /* h_addrtype  */
@@ -1418,7 +1421,7 @@ FN(ws_gethostbyname)
 {
     char name[1024];
     struct addrinfo hints, *res = NULL, *ai;
-    uint32_t addrs[G_MAXADDRS], n = 0, i;
+    u32 addrs[G_MAXADDRS], n = 0, i;
     int rc;
     const char *s;
     WS;
@@ -1443,7 +1446,7 @@ FN(ws_gethostbyname)
     b32_process_blocking_end(p);
     if (rc != 0) { set_err(ws, map_eai(rc)); return; }
     for (ai = res; ai && n < G_MAXADDRS; ai = ai->ai_next) {
-        uint32_t v;
+        u32 v;
         if (ai->ai_family != AF_INET) continue;
         memcpy(&v, &((struct sockaddr_in *)ai->ai_addr)->sin_addr, 4);
         for (i = 0; i < n && addrs[i] != v; i++) {}
@@ -1459,7 +1462,7 @@ FN(ws_gethostbyaddr)
 {
     struct sockaddr_in sa;
     char host[1025];
-    uint32_t v;
+    u32 v;
     int rc;
     WS;
     r->p = 0;
@@ -1481,7 +1484,7 @@ FN(ws_gethostbyaddr)
 
 typedef struct {
     const char *name;
-    uint16_t ordinal;       /* ws2_32.dll's; wsock32.dll differs for three */
+    u16 ordinal;            /* ws2_32.dll's; wsock32.dll differs for three */
     const char *sig;
     b32_host_fn fn;
 } wsfn;
@@ -1552,7 +1555,7 @@ b32_status b32_winsock_add(b32_process *p)
     if (!p) return B32_ERR_INVAL;
     {
         /* sockets are handles of the Windows layer: it must be there */
-        uint32_t h = b32_win32_handle_new(p, &sock_type, NULL);
+        u32 h = b32_win32_handle_new(p, &sock_type, NULL);
         if (!h) return B32_ERR_UNSUPPORTED;
         b32_win32_handle_close(p, h);
     }
@@ -1572,10 +1575,10 @@ b32_status b32_winsock_add(b32_process *p)
         ws->apis[d].v1 = d == 1;
         for (i = 0; i < sizeof functions / sizeof functions[0]; i++) {
             const wsfn *f = &functions[i];
-            uint16_t ord = f->ordinal;
+            u16 ord = f->ordinal;
             /* wsock32 keeps Winsock 1.1's order here: inet_addr 10,
              * inet_ntoa 11, ioctlsocket 12 */
-            if (d == 1 && ord >= 10 && ord <= 12) ord = ord == 10 ? 12 : (uint16_t)(ord - 1);
+            if (d == 1 && ord >= 10 && ord <= 12) ord = ord == 10 ? 12 : (u16)(ord - 1);
             if ((st = b32_process_add_import_sig(p, dlls[d], f->name, B32_CC_STDCALL, f->sig, f->fn, &ws->apis[d])) != B32_OK ||
                 (st = b32_process_add_import_ordinal_sig(p, dlls[d], ord, B32_CC_STDCALL, f->sig, f->fn, &ws->apis[d])) != B32_OK)
                 return st;
