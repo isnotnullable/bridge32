@@ -103,8 +103,8 @@ static uint32_t gcall(guest *g, const char *fn, const char *sig, const b32_val *
     memset(&r, 0, sizeof r);
     if (g->failed) return 0;
     if (!addr) { printf("  missing export %s\n", fn); g->failed = 1; return 0; }
-    if (b32_process_call_sig(g->p, addr, B32_CDECL, sig, a, &r, &info) != B32_EXIT_NONE) {
-        printf("  %s stopped: exit %d at %08x: %s\n", fn, (int)info.reason, (unsigned)info.eip, b32_process_last_error(g->p));
+    if (b32_process_call_sig(g->p, addr, B32_CC_CDECL, sig, a, &r, &info) != B32_EXIT_NONE) {
+        printf("  %s stopped: exit %d at %08x: %s\n", fn, (int)info.reason, (unsigned)info.eip, b32_process_error_text(g->p));
         g->failed = 1;
         return 0;
     }
@@ -164,7 +164,7 @@ static int run_dll(const char *arg)
     wc.root = root;
     if (!g.p || b32_process_add_win32(g.p, &wc) != B32_OK) { printf("cannot create a process\n"); return 1; }
     if (b32_process_load(g.p, path, img, size, 0, &g.m) != B32_OK) {
-        printf("%s: load failed: %s\n", name, b32_process_last_error(g.p));
+        printf("%s: load failed: %s\n", name, b32_process_error_text(g.p));
         b32_process_destroy(g.p);
         free(img);
         return 1;

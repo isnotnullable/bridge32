@@ -265,7 +265,7 @@ struct b32_cpu {
      * the x87 alone, 3 when all it does with the guest's x87 is return a
      * float through the call bridge (see b32_proc_last_import_leaf) */
     struct b32_hle_entry {
-        b32_hle_fn fn; void *user; int leaf;
+        b32_raw_fn fn; void *user; int leaf;
         /* A call bridge function translated code may call itself, without
          * fn (b32_bridge_direct): its arguments are dn 32-bit values on
          * the stack and its result one more or none. */

@@ -54,7 +54,8 @@ typedef struct w32_file {
     char *unlink_path;  /* FILE_FLAG_DELETE_ON_CLOSE: removed when the last reference goes */
 } w32_file;
 
-typedef enum { H_FREE = 0, H_FILE, H_FIND, H_HEAP, H_EVENT, H_MUTEX, H_MODULE, H_SEMAPHORE, H_THREAD } w32_htype;
+typedef enum { H_FREE = 0, H_FILE, H_FIND, H_HEAP, H_EVENT, H_MUTEX, H_MODULE, H_SEMAPHORE, H_THREAD,
+               H_CUSTOM /* an add-on module's object (b32_win32_handle_new) */ } w32_htype;
 
 typedef struct w32_find w32_find;
 
@@ -66,6 +67,7 @@ typedef struct {
         struct { b32_thread *owner; int count; } mutex;
         struct { int count, max; } sem;
         b32_thread *thread;
+        struct { const b32_win32_handle_type *type; void *obj; } custom;
     } u;
 } w32_handle;
 

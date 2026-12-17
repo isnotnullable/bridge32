@@ -10,7 +10,8 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | Docs for 1.0 beta: README (banner, timeline, feature rows, the suite's timings, what is left), ROADMAP, TESTING (the 1.0 test suite and `b32_q2smoke`), THIRD_PARTY (the suite's libraries); the suite's comments and CI job names say "1.0 test suite"; CHANGES, with PR #43's hashes |
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of main (PRs #45 to #47) into the branch: the module API, renames and the Winsock add-on; the suite's tools on the new names; README and ROADMAP on what is still before the release candidate; CHANGES, with PR #47's hashes |
+| 19b32df | 2026-12-17 | isnotnullable (Opus 5.5) | Docs for 1.0 beta: README (banner, timeline, feature rows, the suite's timings, what is left), ROADMAP, TESTING (the 1.0 test suite and `b32_q2smoke`), THIRD_PARTY (the suite's libraries); the suite's comments and CI job names say "1.0 test suite"; CHANGES, with PR #43's hashes |
 | c358d36 | 2026-12-17 | isnotnullable (Opus 5.5) | The OpenSSL driver sets CCM up properly (its tag was whatever the buffer held), and decrypts other ciphers at their encrypted length |
 | cd59dc0 | 2026-12-16 | isnotnullable (Opus 5.5) | Windows layer: `ReadFile` and `WriteFile` at an `OVERLAPPED`'s offset, `ERROR_HANDLE_EOF` past the end, a seek between a read and a write (SQLite's file database); the libpng driver zeroes its decode buffer; CI keeps the suite's DLLs before testing them |
 | 1c2b454 | 2026-12-16 | isnotnullable (Opus 5.5) | Box2D's `_InterlockedExchangeAdd64` and `__popcnt64` for 32-bit MSVC, without `popcnt` |
@@ -20,6 +21,36 @@ A commit can't contain its own hash, so the commit that updates this file appear
 | a99b5a0 | 2026-12-16 | isnotnullable (Opus 5.5) | Tests: the 1.0 test suite (`tests/realworld/rc`, `b32_rctest`, `b32_rc_native32`) and its CI jobs on Windows and Linux |
 | 819ef37 | 2026-12-16 | isnotnullable (Opus 5.5) | Interpreter: x87 transcendentals on the host's x87, as translated code runs them (ODE's `fsincos` differed in the last bit) |
 | 83f920e | 2026-12-16 | isnotnullable (Opus 5.5) | Windows layer: SRW locks, condition variables, wide-character file calls, file locks, `FormatMessage`, random bytes (`CryptGenRandom`, `BCryptGenRandom`, `RtlGenRandom`), `_aligned_malloc` |
+
+### PR #47: Winsock as an optional add-on module (branch `claude/project-thread-mzl7sl`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| a00664b | 2026-12-17 | isnotnullable (Opus 5.5) | Merge PR #47 into main |
+| 43f5de3 | 2026-12-17 | isnotnullable (Opus 5.5) | `ws2_32` ordinals 10 to 12 are `ioctlsocket`, `inet_addr`, `inet_ntoa` (`wsock32` keeps 10 to 12 as `inet_addr`, `inet_ntoa`, `ioctlsocket`): found by the MSVC-built test DLL, whose `ws2_32.lib` imports by ordinal; the override test covers the ordinal; CHANGES |
+| 79a48ca | 2026-12-17 | isnotnullable (Opus 5.5) | The add-on's Winsock error constants renamed (`G_WSAE*`): `winsock2.h` defines the same names as macros, which broke the MSVC build; CHANGES |
+| 3620c7f | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with this PR's hashes |
+| 3066704 | 2026-12-17 | isnotnullable (Opus 5.5) | `netdll`: no loop MSVC turns into `memset` (the DLL has no CRT) |
+| 24c0882 | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES for PR #47, with PR #46's hashes |
+| 88b36e8 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of the port onto PR #46's API |
+| bd1f8a8 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of main (PR #46) into the branch |
+| 5127473 | 2026-12-17 | isnotnullable (Opus 5.5) | The add-on on the module API: sockets as Windows-layer handles, `b32_process_set_last_error`, `b32_process_on_destroy`; one host call, `b32_winsock_add`; tests `needs_win32` and `CloseHandle` on a socket |
+| 27eae69 | 2026-12-17 | isnotnullable (Opus 5.5) | `addons/winsock`: 31 Winsock calls under `wsock32` and `ws2_32`, by name and ordinal, on the host's sockets, with 32-bit structs, options and errors translated; option `BRIDGE32_WINSOCK`; test DLL `netdll` and `b32_winsocktest`; README, THIRD_PARTY, CI |
+
+### PR #46: Public API for 1.0: what add-on modules need, room in the structs, clearer names (branch `claude/project-thread-pfp0d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 6e2cbed | 2026-12-17 | isnotnullable (Opus 5.5) | Merge PR #46 into main |
+| 59dff4b | 2026-12-17 | isnotnullable (Opus 5.5) | README, ROADMAP and CHANGES for the API changes, with PR #45's hashes |
+| caf0b4a | 2026-12-17 | isnotnullable (Opus 5.5) | `bridge32/win32.h` with shared handles and events; last-error, guest faults, checked access, exits, error text, log and destroy hooks for host functions; `reserved[]` in the public structs; renames with the old names as aliases; test suite `api.*` |
+
+### PR #45: Header: document four behaviours found in the API review (branch `claude/project-thread-pfp0d0`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 10fbc9f | 2026-12-17 | isnotnullable (Opus 5.5) | Merge PR #45 into main |
+| 14d69dc | 2026-12-17 | isnotnullable (Opus 5.5) | Header comments: `B32_ERR_UNSUPPORTED`, `b32_process_str(0)`, the callback area, a NULL log |
 
 ### PR #43: Docs: the Zen+ desktop at PR #42 (branch `claude/project-thread-h9xkl4`)
 
