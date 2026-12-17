@@ -101,6 +101,7 @@ add_library(bridge32
   src/loader/bridge.c
   src/loader/format.c
   src/loader/thread.c
+  src/loader/api.c
   src/win32/win32.c
   src/win32/kernel32.c
   src/win32/msvcrt.c

@@ -299,7 +299,7 @@ static b32_status call_init(b32_module *m, uint32_t fn, const char *what, uint32
     b32_exit_info info;
     b32_exit r;
     args[0] = m->base; args[1] = reason; args[2] = 0;
-    r = b32_process_call(m->proc, fn, B32_STDCALL, args, 3, &ret, &info);
+    r = b32_process_call(m->proc, fn, B32_CC_STDCALL, args, 3, &ret, &info);
     if (r != B32_EXIT_NONE) {
         if (m->proc->cur->exiting || m->proc->dying) return B32_ERR_INIT;   /* the thread is ending */
         if (r != B32_EXIT_UNIMPLEMENTED)
