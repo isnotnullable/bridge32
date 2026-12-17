@@ -63,7 +63,7 @@ typedef enum b32_status {
     B32_ERR_INVAL      = -2, /* bad argument (unaligned, zero size, ...)   */
     B32_ERR_FAULT      = -3, /* guest address not mapped or not permitted  */
     B32_ERR_EXISTS     = -4, /* range already mapped                       */
-    B32_ERR_UNSUPPORTED = -5,
+    B32_ERR_UNSUPPORTED = -5, /* reserved: no function returns it today      */
     B32_ERR_BADIMAGE   = -6, /* not a valid PE32 x86 image, or a corrupt one */
     B32_ERR_NOTFOUND   = -7, /* no such module, export or import            */
     B32_ERR_INIT       = -8  /* DllMain or a TLS callback failed or faulted  */
@@ -292,7 +292,8 @@ typedef enum b32_log_level {
 
 typedef struct b32_process_config {
     uint32_t stack_size;    /* guest stack size; 0 means 1 MiB */
-    /* Receives loader and import messages. NULL discards them. */
+    /* Receives loader and import messages. NULL discards them, errors
+     * included; b32_process_last_error still has the latest failure. */
     void (*log)(void *user, b32_log_level level, const char *msg);
     /* Called for a DLL the guest imports that is neither loaded nor
      * provided through b32_process_add_import. Return 1 and set *data and
@@ -467,7 +468,9 @@ B32_API b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char
 
 /* A guest-callable address for a host function: store it in a guest
  * function-pointer table (an engine's import struct, a qsort comparator).
- * Returns 0 for a bad signature or when the thunk area is full. */
+ * Returns 0 for a bad signature or when the thunk area is full. Callbacks
+ * are never freed: they share a 256 KiB area with the import thunks, 16
+ * bytes each, so make them once (at start-up), not per call. */
 B32_API uint32_t b32_process_host_callback(b32_process *p, b32_callconv cc, const char *signature,
                                            b32_bridge_fn fn, void *user);
 
@@ -505,7 +508,8 @@ B32_API void     b32_process_free(b32_process *p, uint32_t addr);
 /* Copies a host string into a new guest block. */
 B32_API uint32_t b32_process_strdup(b32_process *p, const char *s);
 /* Host view of a guest string: NULL unless it is mapped up to and
- * including its terminator. Valid until that memory is unmapped. */
+ * including its terminator, and NULL for address 0. Valid until that
+ * memory is unmapped. */
 B32_API const char *b32_process_str(b32_process *p, uint32_t addr);
 
 /* ------------------------------------------------------------------------ */
