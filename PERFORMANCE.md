@@ -3,7 +3,7 @@
 bridge32 is for DLLs that cannot be rebuilt, so the question it has to answer is: how much slower does this 32-bit binary run through bridge32 than it would run natively in a 32-bit process? That ratio is what this file tracks. 1x would mean no cost at all.
 
 * **The first target, set by the owner, was at most 2x.** Every tracked figure is under it on the three machines measured: 1.1x to 1.4x on a Linux Xeon, 1.05x to 1.5x on a Zen+ Windows desktop, and 1.1x to 1.5x in Windows CI.
-* **The owner's goal now is 1.1x on every figure.** On the Xeon, the frames are between 0.98x and 1.11x, integer code is at 1.13x and Lua at 1.36x. On the Zen+ desktop the x87 frames (1.01x to 1.04x) and zlib's decompression (1.05x) are there; integer code (1.16x), zlib's compression (1.13x), the SSE frames (1.17x to 1.20x) and Lua (1.5x) are not. That optimization pass is paused for 1.0 beta.
+* **The owner's goal after that was 1.1x on every figure.** On the Xeon, the frames are between 0.98x and 1.11x, integer code is at 1.13x and Lua at 1.36x. On the Zen+ desktop the x87 frames (1.01x to 1.04x) and zlib's decompression (1.05x) are there; integer code (1.16x), zlib's compression (1.13x), the SSE frames (1.17x to 1.20x) and Lua (1.5x) are not. The owner accepted these figures for 1.0; what is left for Lua and integer code moves to the work on guest threads in parallel, after 1.0.
 * **1.0 beta (PR #44)** adds the 1.0 test suite: nine more libraries timed against native runs of the same DLL files in Windows CI. Twelve of its fifteen workloads landed at 1.17x to 1.44x. The three that run MMX code (libjpeg-turbo's compression at 14x, OpenSSL's AES-GCM at 67x and RSA at 128x) were far off, because the translator left MMX to the interpreter.
 * **MMX in the translator (PR #48)** fixed those three: an MMX instruction runs as the host's own, on the guest's x87 state that translated code keeps in the host's x87. On Windows CI libjpeg-turbo's compression is at 1.19x, AES-GCM at 1.26x and RSA at 1.44x, and all fifteen workloads at 1.09x to 1.51x. Nothing else moved (`b32_bench` A/B on the Linux Xeon and on the Zen+ desktop, within noise). The [README](README.md#performance) has the table.
 
@@ -42,7 +42,7 @@ Three figures are tracked: integer code, a Lua script, and a floating-point game
 | An embedder's function called with the guest's x87 state left in place; the x87's `fip` pending across blocks of a unit; a run of pushes and pops moves `esp` once (#42, `b67302a`; part 17 below) | 1.1x (9.6 ms) | 1.4x (51 ms) | 1.0x (2.5 µs) | 1.0x (2.2 µs) | 1.1x / 1.8x / 3.0x / 2.6x |
 | **Latest measured** (#42, `b67302a`) | **1.1x** | **1.4x** | **1.0x** | **1.0x** | |
 | Target for version 1.0 (reached) | 2x | 2x | 2x | 2x | |
-| The owner's goal now | 1.1x | 1.1x | 1.1x | 1.1x | |
+| The owner's goal after that (accepted as it stands for 1.0) | 1.1x | 1.1x | 1.1x | 1.1x | |
 
 <!-- Later performance pull requests each add a row above "Latest measured", measured with tools/perf_history.py (with --native32 and --cpu) on the machine described below, and update the "Latest measured" row. Include the previous row's commit in the run: if it does not reproduce its figures, the machine has changed, and every row is measured again. -->
 
@@ -685,7 +685,7 @@ Tried in this part and dropped:
    * **The x87 state across an embedder's functions, and runs of pushes and pops: done** (part 17).
    * **Loops: done** (parts 13 and 16): the poll ahead of the compare, blocks translated together, an integer loop that tests for the poll every other time round.
    * **At most 2x: reached** on the Linux Xeon, on the Zen+ desktop and in Windows CI, for every tracked figure.
-   * **Now: 1.1x on every figure,** the owner's goal. What is furthest from it is Lua on both machines (1.4x and 1.5x), then the SSE frames on the Zen+ desktop (1.17x to 1.20x), and integer code and zlib's compression there (1.16x and 1.13x) and integer code on the Xeon (1.13x). The frames on the Xeon and the x87 frames on the Zen+ desktop are at the goal.
+   * **1.1x on every figure,** the owner's goal after 2x: accepted as it stands for 1.0, and the rest moves to the work on guest threads in parallel after 1.0 (see the roadmap). What is furthest from it is Lua on both machines (1.4x and 1.5x), then the SSE frames on the Zen+ desktop (1.17x to 1.20x), and integer code and zlib's compression there (1.16x and 1.13x) and integer code on the Xeon (1.13x). The frames on the Xeon and the x87 frames on the Zen+ desktop are at the goal.
    * **Benchmark against the same 32-bit code natively** in CI: done, for the kernels on Linux and for the DLL files themselves on Windows.
    * An ARM64 backend comes after version 1.0 (see the roadmap). Until then ARM64 hosts interpret.
 3. **Measure the real thing:** a Quake 2 server frame with 16 bots against native 32-bit, in milestone 8. A first measurement exists: quake2-modern's `gamebench`, a scripted player on base1, base2 and jail1, gave 2.6x to 3.1x the native game code's cost with bridge32 at PR #17 ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)); it needs repeating on the current `main`.
