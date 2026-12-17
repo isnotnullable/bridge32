@@ -10,7 +10,9 @@ A commit can't contain its own hash, so the commit that updates this file appear
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES for PR #47, with PR #46's hashes |
+| (this) | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES, with this PR's hashes |
+| 3066704 | 2026-12-17 | isnotnullable (Opus 5.5) | `netdll`: no loop MSVC turns into `memset` (the DLL has no CRT) |
+| 24c0882 | 2026-12-17 | isnotnullable (Opus 5.5) | CHANGES for PR #47, with PR #46's hashes |
 | 88b36e8 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of the port onto PR #46's API |
 | bd1f8a8 | 2026-12-17 | isnotnullable (Opus 5.5) | Merge of main (PR #46) into the branch |
 | 5127473 | 2026-12-17 | isnotnullable (Opus 5.5) | The add-on on the module API: sockets as Windows-layer handles, `b32_process_set_last_error`, `b32_process_on_destroy`; one host call, `b32_winsock_add`; tests `needs_win32` and `CloseHandle` on a socket |
