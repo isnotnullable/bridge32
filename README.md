@@ -1,7 +1,7 @@
 # bridge32
 
 > [!NOTE]
-> **1.0 beta.** bridge32 loads unmodified 32-bit DLLs and runs them at close to native speed on x86-64 hosts. Eleven real-world libraries built as 32-bit DLLs (zlib, Lua, SQLite, libjpeg-turbo, libpng, Vorbis, LAME, ODE, Box2D, FreeType and OpenSSL's libcrypto) give the same results through bridge32 as natively, and id's Quake 2 game DLLs run in a smoke test. The release candidate follows once the translator handles MMX code; the API was reviewed for 1.0 and stays stable from there. The project is three days old: try it with your own DLLs before you depend on it.
+> **1.0 beta.** bridge32 loads unmodified 32-bit DLLs and runs them at close to native speed on x86-64 hosts. Eleven real-world libraries built as 32-bit DLLs (zlib, Lua, SQLite, libjpeg-turbo, libpng, Vorbis, LAME, ODE, Box2D, FreeType and OpenSSL's libcrypto) give the same results through bridge32 as natively, and id's Quake 2 game DLLs run in a smoke test. The translator handles MMX code since PR #48, which was the last change the release candidate waited for; the API was reviewed for 1.0 and stays stable from there. The project is three days old: try it with your own DLLs before you depend on it.
 
 bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs inside a 64-bit host process. The host and the guest code call each other through declared function signatures. It's MIT-licensed, so closed-source and GPL projects can both use it.
 
@@ -12,7 +12,7 @@ bridge32 is a small C11 library that loads and runs 32-bit x86 Windows DLLs insi
 | **Who it's for** | Programs that moved to 64-bit and still need a 32-bit DLL: game engines with old mod DLLs, hosts with old plugins, tools that depend on a vendor's 32-bit library. [More below.](#what-can-use-it) |
 | **Where it runs** | Windows x64 and Linux x64, built and tested in CI. Other 64-bit hosts interpret, and are untested. [More below.](#where-it-runs) |
 | **When** | Started on 14 December 2026. The CPU, loader, Windows layer, exceptions, threads and translator are in. In 1.0 beta since 16 December (PR #44). [Status](#status-and-timeline) and [what is left](#what-is-left-to-do). |
-| **How fast** | 1.1x to 1.5x slower than the same DLL run natively in a 32-bit process, from 33x to 68x for the interpreter it started as. Code that uses MMX is the exception until the translator handles it. [More below.](#performance) |
+| **How fast** | 1.1x to 1.5x slower than the same DLL run natively in a 32-bit process, from 33x to 68x for the interpreter it started as. [More below.](#performance) |
 
 ## Why it was needed
 
@@ -104,7 +104,8 @@ What is not a fit:
 | 16 December | An optimization pass toward 1.1x on every figure |
 | 16 December | **1.0 beta** (PR #44): the 1.0 test suite. Nine more libraries built as 32-bit DLLs (SQLite, libjpeg-turbo, libpng, Vorbis, LAME, ODE, Box2D, FreeType, OpenSSL's libcrypto) match native runs of the same files, and Quake 2's `baseq2`, `ctf`, `xatrix` and `rogue` game DLLs pass a smoke test |
 | 17 December | The public API reviewed for 1.0, with what add-on modules need and clearer names (PRs #45 and #46); Winsock as the first optional add-on (PR #47) |
-| Next | The 1.0 release candidate, once the translator handles MMX |
+| 17 December | MMX in the translator (PR #48): libjpeg-turbo's compression and OpenSSL's AES-GCM and RSA go from 14x to 128x down to 1.2x to 1.4x, in line with the rest of the 1.0 test suite |
+| Next | The 1.0 release candidate |
 | Version 1.0 | The candidate as tested, then a cleanup and code style pass |
 | After that | The rest of the Quake 2 work in the consumer's repository (milestones 6 and 7: moving it to the current bridge32, shipping the 64-bit build), and a smoke suite of real mods (milestone 8) |
 
@@ -120,7 +121,7 @@ What is ready to use today. Every pull request keeps this table current. Status 
 | Host-to-guest calls | ready | M3 | `b32_process_call` for plain integer calls; `b32_process_call_sig` for every signature type (see the typed call bridge). Calls nest inside host callbacks. |
 | PE32 DLL loading | ready | M3 | Relocations, imports, delay-load imports, exports by name, ordinal and forwarder, static TLS, DllMain, dependencies via a callback. Missing imports stop the run with their name. No unloading (`DLL_PROCESS_DETACH`). Forwarders are tested with MinGW-built DLLs only. |
 | x87 floating point | ready | M4 | Every x87 instruction, including `fsave`/`fxsave`, precision and rounding control, and exceptions (an unmasked one stops the run with `B32_EXIT_FPU` at the next x87 instruction, like `#MF`). Arithmetic is bit-exact with real CPUs. `fsin`, `fcos`, `fsincos`, `fptan`, `fpatan`, `f2xm1`, `fyl2x` and `fyl2xp1` run on the host's x87 on x86 hosts, in translated code and in the interpreter alike, so they give the host CPU's own answer; the software float core (`b32_cpu_set_soft_fp`, and hosts without an x87) agrees with real CPUs to about 50 bits. |
-| MMX | ready | M4 | Shares the x87 registers as on real CPUs (`emms` included). The translator does not translate MMX instructions yet: they run through the interpreter's handlers, so MMX-heavy code is much slower than the rest (libjpeg-turbo's compression, OpenSSL's AES-GCM and RSA: see [Performance](#performance)). |
+| MMX | ready | M4 | Shares the x87 registers as on real CPUs (`emms` included). Translated since PR #48: an MMX instruction runs as the host's own, on the guest's x87 state, which translated code keeps in the host's x87; `maskmovq` goes through its handler. |
 | SSE and SSE2 | ready | M4 | All of SSE and SSE2 except SSE3 and later. MXCSR rounding, DAZ, FTZ and exception flags are exact; an unmasked exception stops the run with `B32_EXIT_SIMD` (like `#XM`), and misaligned 16-byte operands with `B32_EXIT_GP`. `rcpps`/`rsqrtps` differ between Intel and AMD: see the next row. |
 | Vendor differences (`b32_cpu_set_fp_model`) | ready | M4 | Where Intel and AMD give different results, bridge32 follows the CPU it runs on by default; `B32_FPMODEL_INTEL` or `B32_FPMODEL_AMD` give one vendor's results on any host. Covers `rcpps`/`rcpss`/`rsqrtps`/`rsqrtss`, from tables recorded on real CPUs and checked on all 2^32 inputs against two Intel Xeon generations and AMD EPYC Zen 3, Zen 4 and Zen 5 (all agree within each vendor); non-x86 hosts default to Intel. CI checks each runner's CPU. Undefined flags and results elsewhere follow Intel. |
 | msvcrt / kernel32 imports | partial | M5 | `b32_process_add_win32`: kernel32, msvcrt (also as msvcrtd, msvcr70, msvcr71 and crtdll), ntdll, user32, winmm and advapi32 basics, and random bytes for crypto libraries (`CryptGenRandom`, `BCryptGenRandom`, `RtlGenRandom`). Heaps, virtual memory, files confined to a host directory (with msvcrt's text mode, wide-character names, positioned reads and writes through an `OVERLAPPED`, locks that always succeed, delete on close), `printf`/`scanf` families, strings, time with host-supplied clocks, math with `_CI*` and `_ftol`, `_controlfp`, `setjmp`/`longjmp`, TLS, threads and the objects they wait for (see the threads row), `LoadLibraryA`/`GetProcAddress`. Not yet: `FreeLibrary` unloading, msvcrt's own C++ frame handler (`__CxxFrameHandler`; DLLs built with the static CRT bring theirs). Anything else becomes a stub that names itself. |
@@ -152,24 +153,24 @@ In absolute terms on the Linux machine: the integer benchmark takes 8.4 ms nativ
 * **Game frame** stands in for server-side game code with 16 entities, compiled for the x87, as Quake 2-era mods were, and for SSE2. It is not a real Quake 2 frame. The real one has been measured once, in [quake2-modern](https://github.com/isnotnullable/quake2-modern) with its `gamebench` command: id's own `gamex86.dll` bridged ran at 2.6x to 3.1x the game code's native cost on base1, base2 and jail1 (about 0.2 ms a server frame), with bridge32 at PR #17, before most of the translator work ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)). quake2-modern still fetches that commit.
 * **zlib** is an unmodified zlib 1.3.1 DLL. The Linux machine has no 32-bit native reference for it.
 
-**The 1.0 test suite** (PR #44) times nine more libraries the same way, each DLL file natively in a 32-bit process and through bridge32, on Windows CI (AMD EPYC, MSVC-built DLLs, one run, best of three). Shared runners make single figures rough to about 0.1x.
+**The 1.0 test suite** (PR #44) times nine more libraries the same way, each DLL file natively in a 32-bit process and through bridge32, on Windows CI (AMD EPYC, MSVC-built DLLs, one run, best of three; this is PR #48's run). Shared runners make single figures rough to about 0.1x.
 
 | Workload | Native | bridge32 | Ratio |
 |---|---:|---:|---:|
-| SQLite: insert, index, query | 147 ms | 195 ms | 1.32x |
-| libjpeg-turbo: decompress | 31 ms | 41 ms | 1.29x |
-| libjpeg-turbo: compress at q85 | 12 ms | 175 ms | **14x** |
-| libpng: encode RGBA at level 6 / decode | 110 / 19 ms | 128 / 24 ms | 1.17x / 1.24x |
-| Vorbis: encode at q0.4 / decode | 159 / 26 ms | 192 / 31 ms | 1.21x / 1.21x |
-| LAME: encode at 128 kbit/s / decode | 109 / 27 ms | 128 / 32 ms | 1.17x / 1.18x |
-| ODE: 100 bodies, 300 steps | 106 ms | 145 ms | 1.37x |
-| Box2D: a 30-row pyramid, 300 steps | 78 ms | 95 ms | 1.23x |
-| FreeType: rendering at 5 sizes | 57 ms | 82 ms | 1.44x |
-| OpenSSL: SHA-256 over 16 MB | 49 ms | 58 ms | 1.17x |
-| OpenSSL: AES-128-GCM over 16 MB | 174 ms | 11.6 s | **67x** |
-| OpenSSL: 40 RSA-2048 signatures | 178 ms | 22.8 s | **128x** |
+| SQLite: insert, index, query | 131 ms | 170 ms | 1.30x |
+| libjpeg-turbo: decompress | 25 ms | 33 ms | 1.34x |
+| libjpeg-turbo: compress at q85 | 11 ms | 14 ms | 1.19x (14x before PR #48) |
+| libpng: encode RGBA at level 6 / decode | 88 / 15 ms | 110 / 22 ms | 1.25x / 1.51x |
+| Vorbis: encode at q0.4 / decode | 133 / 22 ms | 166 / 27 ms | 1.25x / 1.26x |
+| LAME: encode at 128 kbit/s / decode | 101 / 22 ms | 110 / 26 ms | 1.09x / 1.19x |
+| ODE: 100 bodies, 300 steps | 88 ms | 119 ms | 1.36x |
+| Box2D: a 30-row pyramid, 300 steps | 64 ms | 79 ms | 1.22x |
+| FreeType: rendering at 5 sizes | 45 ms | 63 ms | 1.40x |
+| OpenSSL: SHA-256 over 16 MB | 43 ms | 49 ms | 1.13x |
+| OpenSSL: AES-128-GCM over 16 MB | 151 ms | 189 ms | 1.26x (67x before PR #48) |
+| OpenSSL: 40 RSA-2048 signatures | 152 ms | 219 ms | 1.44x (128x before PR #48) |
 
-Twelve of the fifteen workloads land between 1.17x and 1.44x. The three outliers run MMX code, which the translator does not handle yet: every MMX instruction goes through the interpreter's handler. libjpeg-turbo's SSE2 Huffman encoder keeps its bit buffer in MMX registers, and OpenSSL's 32-bit AES-GCM and big-number code use MMX on a CPU with SSE2 and no AES-NI, which is the CPU bridge32 reports. Translating MMX is planned before the 1.0 release candidate.
+All fifteen workloads land between 1.09x and 1.51x. Before PR #48 three of them were 14x to 128x, because the translator left MMX to the interpreter: libjpeg-turbo's SSE2 Huffman encoder keeps its bit buffer in MMX registers, and OpenSSL's 32-bit AES-GCM and big-number code use MMX on a CPU with SSE2 and no AES-NI, which is the CPU bridge32 reports.
 
 Where the gains came from, in the order they were made:
 
@@ -179,6 +180,7 @@ Where the gains came from, in the order they were made:
 4. **Cheaper edges.** Calls to the C runtime and to host functions stay in translated code, and math functions no longer save the x87 state: the frames went from 2x to 1.2x and Lua from 2.5x to 1.6x.
 5. **Jumps, returns and loops.** Jump tables, returns and indirect jumps find their target through tables of host code addresses, and a loop is translated as one unit: Lua at 1.4x, everything else at about 1.1x.
 6. **The x87 state stays put across the embedder's functions,** as it already did across the C runtime's: the game frames, which call the host every few entities, went from 1.1x to 1.2x down to 1.0x to 1.1x.
+7. **MMX in the translator,** on the host's own MMX unit: the 1.0 test suite's MMX code went from 14x to 128x down to 1.2x to 1.4x.
 
 The first target was at most 2x, and every tracked figure is under it on all three machines. The owner's goal now is 1.1x on every figure. The game frames are there on the Linux machine, and the x87 frames on the older AMD CPU. Lua is the furthest from it on both machines, and the SSE frames trail on the older AMD CPU. [PERFORMANCE.md](PERFORMANCE.md) has the history step by step with every row measured on one machine, the method, the Windows measurements in full, what was tried and dropped, and the plan.
 
@@ -186,7 +188,7 @@ The first target was at most 2x, and every tracked figure is under it on all thr
 
 In rough order. [ROADMAP.md](ROADMAP.md) has the full list.
 
-* **The 1.0 release candidate,** once the translator handles MMX (the module API, the renames and the Winsock add-on are in). MMX is the one major performance problem the 1.0 test suite showed: the translator leaves it to the interpreter, which makes libjpeg-turbo's compression and OpenSSL's AES-GCM and RSA 14x to 128x slower than natively (see [Performance](#performance)). Then **version 1.0**. Toward the 1.1x goal, Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x), integer code and zlib's compression (1.15x), are above it.
+* **The 1.0 release candidate.** Everything it waited for is in: the module API, the renames, the Winsock add-on and MMX in the translator (PR #48), which fixed the one major performance problem the 1.0 test suite showed. Then **version 1.0**. Toward the 1.1x goal, Lua at 1.4x to 1.5x, and on the older AMD CPU the SSE frames (1.2x), integer code and zlib's compression (1.15x), are above it.
 * **After 1.0, a cleanup pass:** remove what nothing needs, make the code style consistent and write it down.
 * **The real consumer.** Quake 2 bring-up happens in the game's own repository; its first version works ([quake2-modern PR #65](https://github.com/isnotnullable/quake2-modern/pull/65)), on bridge32 as of PR #17. Next there: moving to the current bridge32 and measuring the real server frame again. The library gets whatever that turns up, then a smoke suite of real mods.
 * **Guest threads in parallel.** Today they take turns, which is correct for every DLL but uses one core. Running them at once needs real `lock` semantics in the interpreter and the translator, and locking throughout the memory map, the heap and the Windows layer.
