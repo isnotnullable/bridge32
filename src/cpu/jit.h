@@ -21,7 +21,7 @@ void b32_jit_flush(b32_cpu *c);
  * left to the interpreter, -1 when the code space is full (flush and try
  * again). */
 int b32_jit_compile(b32_cpu *c, b32_block *b);
-b32_block *b32_block_peek(b32_cpu *c, uint32_t eip);   /* cpu.c */
+b32_block *b32_block_peek(b32_cpu *c, u32 eip);        /* cpu.c */
 
 /* Runs host code from block b until it leaves translated code. Returns NULL
  * with c->eip set, or the record of a block's last instruction, which the

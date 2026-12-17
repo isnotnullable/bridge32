@@ -16,7 +16,7 @@
 #define FN(name) static void name(b32_process *p, void *u, const b32_val *a, b32_val *r)
 #define USE b32_win32 *w = (b32_win32 *)u; (void)p; (void)a; (void)r; (void)w
 
-uint64_t w32_ticks_us(b32_win32 *w);
+u64 w32_ticks_us(b32_win32 *w);
 
 FN(u_MessageBoxA)
 {
@@ -29,43 +29,43 @@ FN(u_MessageBoxA)
 }
 
 /* wsprintfA(buf, fmt, ...): at most 1024 bytes with the terminator */
-static void wsprint(b32_win32 *w, uint32_t dst, uint32_t fmt, uint32_t va, b32_val *r)
+static void wsprint(b32_win32 *w, u32 dst, u32 fmt, u32 va, b32_val *r)
 {
     char buf[1024];
     size_t n;
-    uint8_t *q;
-    uint32_t v = va;
+    u8 *q;
+    u32 v = va;
     if (w32_strlen(w, fmt, 0) < 0) return;
     n = b32_vformat(w->p, buf, sizeof buf, NULL, 0, fmt, &v);
     if (n > sizeof buf - 1) n = sizeof buf - 1;
-    q = w32_wr(w, dst, (uint32_t)n + 1);
+    q = w32_wr(w, dst, (u32)n + 1);
     if (!q) return;
     memcpy(q, buf, n + 1);
-    r->i = (int32_t)n;
+    r->i = (s32)n;
 }
 FN(u_wsprintfA) { USE; wsprint(w, a[0].p, a[1].p, a[2].p, r); }
 
-static void case_map(b32_win32 *w, uint32_t s, int upper, b32_val *r)
+static void case_map(b32_win32 *w, u32 s, b32 upper, b32_val *r)
 {
     long n, i;
-    uint8_t *q;
-    if (s < 0x10000u) { r->u = (uint32_t)(upper ? toupper((int)s & 0xFF) : tolower((int)s & 0xFF)); return; }
+    u8 *q;
+    if (s < 0x10000u) { r->u = (u32)(upper ? toupper((int)s & 0xFF) : tolower((int)s & 0xFF)); return; }
     n = w32_strlen(w, s, 0);
-    q = n >= 0 ? w32_wr(w, s, (uint32_t)n) : NULL;
+    q = n >= 0 ? w32_wr(w, s, (u32)n) : NULL;
     if (!q) return;
-    for (i = 0; i < n; i++) if (q[i] < 0x80) q[i] = (uint8_t)(upper ? toupper(q[i]) : tolower(q[i]));
+    for (i = 0; i < n; i++) if (q[i] < 0x80) q[i] = (u8)(upper ? toupper(q[i]) : tolower(q[i]));
     r->u = s;
 }
 FN(u_CharUpperA) { USE; case_map(w, a[0].p, 1, r); }
 FN(u_CharLowerA) { USE; case_map(w, a[0].p, 0, r); }
 
-FN(m_timeGetTime) { USE; r->u = (uint32_t)(w32_ticks_us(w) / 1000u); }
+FN(m_timeGetTime) { USE; r->u = (u32)(w32_ticks_us(w) / 1000u); }
 FN(m_zero) { USE; r->u = 0; }
 
 FN(a_GetUserNameA)
 {
-    uint32_t n;
-    uint8_t *q;
+    u32 n;
+    u8 *q;
     USE;
     n = w32_rd32(w, a[1].p);
     if (n < 7) { w32_wr32(w, a[1].p, 7); w32_set_last_error(w, W32_ERROR_INSUFFICIENT_BUFFER); return; }
@@ -85,7 +85,7 @@ FN(a_true) { USE; r->i = 1; }
 /* CryptGenRandom(provider, length, buffer) */
 FN(a_CryptGenRandom)
 {
-    uint8_t *q;
+    u8 *q;
     USE;
     q = a[1].u ? w32_wr(w, a[2].p, a[1].u) : NULL;
     if (a[1].u && !q) return;
@@ -95,7 +95,7 @@ FN(a_CryptGenRandom)
 /* RtlGenRandom (advapi32's SystemFunction036)(buffer, length) */
 FN(a_RtlGenRandom)
 {
-    uint8_t *q;
+    u8 *q;
     USE;
     q = a[1].u ? w32_wr(w, a[0].p, a[1].u) : NULL;
     if (a[1].u && !q) return;
@@ -105,7 +105,7 @@ FN(a_RtlGenRandom)
 /* BCryptGenRandom(algorithm, buffer, length, flags): an NTSTATUS, 0 on success */
 FN(b_BCryptGenRandom)
 {
-    uint8_t *q;
+    u8 *q;
     USE;
     q = a[2].u ? w32_wr(w, a[1].p, a[2].u) : NULL;
     if (a[2].u && !q) { r->u = 0xC000000Du; return; }   /* STATUS_INVALID_PARAMETER */

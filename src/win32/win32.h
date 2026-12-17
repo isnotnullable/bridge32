@@ -62,7 +62,7 @@ typedef struct w32_find w32_find;
 typedef struct {
     w32_htype type;
     union {
-        w32_file *file; w32_find *find; unsigned heap;
+        w32_file *file; w32_find *find; u32 heap;
         struct { int manual, set; } event;
         struct { b32_thread *owner; int count; } mutex;
         struct { int count, max; } sem;
@@ -80,12 +80,12 @@ typedef struct {
     int lastcr;         /* text-mode read: a \r is pending                 */
 } w32_fd;
 
-typedef struct w32_stream { uint32_t guest; int fd; struct w32_stream *next; } w32_stream;
+typedef struct w32_stream { u32 guest; int fd; struct w32_stream *next; } w32_stream;
 
-typedef struct w32_fakemod { uint32_t base; char key[256]; struct w32_fakemod *next; } w32_fakemod;
+typedef struct w32_fakemod { u32 base; char key[256]; struct w32_fakemod *next; } w32_fakemod;
 
 /* A region made by VirtualAlloc, for MEM_RELEASE with size 0. */
-typedef struct vregion { uint32_t base, size; struct vregion *next; } vregion;
+typedef struct vregion { u32 base, size; struct vregion *next; } vregion;
 
 typedef struct b32_win32 {
     b32_process *p;
@@ -98,28 +98,28 @@ typedef struct b32_win32 {
     w32_stream *streams;
     w32_file std_files[3];
 
-    uint32_t iob;               /* guest _iob[20]                           */
-    uint32_t data;              /* guest page with CRT data (ctype, ...)    */
-    uint32_t pctype, ctype_tab, mb_cur_max, errno_addr, doserrno_addr;
-    uint32_t cmdline_a, cmdline_w, env_a, env_w, argv, argc_addr, argv_addr, environ_addr;
-    uint32_t pgmptr, acmdln, wcmdln, fmode, commode, osver_addr, winver_addr, winmajor_addr, winminor_addr;
-    uint32_t huge_addr, adjust_fdiv, onexit_end;
-    uint32_t ctime_buf, tm_buf, asctime_buf, tmpbuf;
-    uint32_t onexit_table[64];
+    u32 iob;                    /* guest _iob[20]                           */
+    u32 data;                   /* guest page with CRT data (ctype, ...)    */
+    u32 pctype, ctype_tab, mb_cur_max, errno_addr, doserrno_addr;
+    u32 cmdline_a, cmdline_w, env_a, env_w, argv, argc_addr, argv_addr, environ_addr;
+    u32 pgmptr, acmdln, wcmdln, fmode, commode, osver_addr, winver_addr, winmajor_addr, winminor_addr;
+    u32 huge_addr, adjust_fdiv, onexit_end;
+    u32 ctime_buf, tm_buf, asctime_buf, tmpbuf;
+    u32 onexit_table[64];
     int nonexit;
 
-    uint32_t holdrand;
-    uint32_t tls_used;         /* bitmap of TlsAlloc slots (64 bits in 2 words) */
-    uint32_t tls_used_hi;
+    u32 holdrand;
+    u32 tls_used;              /* bitmap of TlsAlloc slots (64 bits in 2 words) */
+    u32 tls_used_hi;
     int next_heap;
-    uint64_t perf_base_us;
+    u64 perf_base_us;
     int two_digit_exp;
     w32_fakemod *fakemods;
-    uint32_t process_heap;      /* HANDLE of heap 0                          */
-    uint32_t uef;               /* SetUnhandledExceptionFilter's filter      */
-    uint32_t seh_dispatch_ret;  /* thunks a handler / the filter return to   */
-    uint32_t seh_uef_ret;
-    uint8_t *reserved;          /* reserved-not-committed pages, 1 bit each  */
+    u32 process_heap;           /* HANDLE of heap 0                          */
+    u32 uef;                    /* SetUnhandledExceptionFilter's filter      */
+    u32 seh_dispatch_ret;       /* thunks a handler / the filter return to   */
+    u32 seh_uef_ret;
+    u8 *reserved;               /* reserved-not-committed pages, 1 bit each  */
     vregion *vregions;
 } b32_win32;
 
@@ -128,26 +128,26 @@ typedef struct b32_win32 {
 
 /* Host pointer for [a, a+n) when every page allows the access, else NULL
  * after recording the fault. n may be 0 (then a is not checked). */
-uint8_t *w32_rd(b32_win32 *w, uint32_t a, uint32_t n);
-uint8_t *w32_wr(b32_win32 *w, uint32_t a, uint32_t n);
+u8 *w32_rd(b32_win32 *w, u32 a, u32 n);
+u8 *w32_wr(b32_win32 *w, u32 a, u32 n);
 /* Length of the guest string at a (bytes, or UTF-16 units when wide), or
  * -1 after recording the fault. */
-long w32_strlen(b32_win32 *w, uint32_t a, int wide);
+long w32_strlen(b32_win32 *w, u32 a, b32 wide);
 /* The guest string at a, NULL after a fault. */
-const char *w32_str(b32_win32 *w, uint32_t a);
+const char *w32_str(b32_win32 *w, u32 a);
 /* Copies a guest UTF-16 string into host text (characters above 0xFF
  * become '?'). Returns 0 after a fault. */
-int w32_wstr(b32_win32 *w, uint32_t a, char *out, size_t size);
+int w32_wstr(b32_win32 *w, u32 a, char *out, size_t size);
 /* Writes host text as UTF-16 into a guest buffer of n units. */
-int w32_put_wstr(b32_win32 *w, uint32_t a, uint32_t n, const char *s);
-uint32_t w32_rd32(b32_win32 *w, uint32_t a);
-void w32_wr32(b32_win32 *w, uint32_t a, uint32_t v);
+int w32_put_wstr(b32_win32 *w, u32 a, u32 n, const char *s);
+u32 w32_rd32(b32_win32 *w, u32 a);
+void w32_wr32(b32_win32 *w, u32 a, u32 v);
 /* Records a fault for a guest address without touching it. */
-void w32_fault(b32_win32 *w, uint32_t a, int write);
+void w32_fault(b32_win32 *w, u32 a, b32 write);
 
-void w32_set_last_error(b32_win32 *w, uint32_t e);
+void w32_set_last_error(b32_win32 *w, u32 e);
 void w32_set_errno(b32_win32 *w, int e);
-uint32_t w32_errno_addr(b32_win32 *w);
+u32 w32_errno_addr(b32_win32 *w);
 
 /* ---- registration ------------------------------------------------------- */
 
@@ -171,30 +171,30 @@ void w32_register_raw(b32_win32 *w, const char *dll, const w32_raw *t, size_t n)
  * leaves the x87 alone (tried with the register stack full). */
 int w32_math_keeps_x87(const char *name);
 #endif
-void w32_register_data(b32_win32 *w, const char *dll, const char *name, uint32_t addr);
+void w32_register_data(b32_win32 *w, const char *dll, const char *name, u32 addr);
 
 /* ---- files ---------------------------------------------------------------- */
 
 /* Maps a guest path to a host path under the root (read: 0, write: 1).
  * Returns 0 and sets the Windows error when it is outside or invalid. */
-int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, int write);
+int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, b32 write);
 w32_file *w32_file_open(b32_win32 *w, const char *host_path, const char *mode);
 void w32_file_release(w32_file *f);
 size_t w32_file_write(b32_win32 *w, w32_file *f, const void *buf, size_t n);
 size_t w32_file_read(w32_file *f, void *buf, size_t n);
 
 /* Handles (kernel32). */
-uint32_t w32_handle_new(b32_win32 *w, w32_htype t);
-w32_handle *w32_handle_get(b32_win32 *w, uint32_t h, w32_htype t);
-void w32_handle_close(b32_win32 *w, uint32_t h);
+u32 w32_handle_new(b32_win32 *w, w32_htype t);
+w32_handle *w32_handle_get(b32_win32 *w, u32 h, w32_htype t);
+void w32_handle_close(b32_win32 *w, u32 h);
 
 /* Modules for GetModuleHandle/GetProcAddress: a guest module's base, or a
  * small fake image for a built-in DLL. 0 when neither. */
-uint32_t w32_module_handle(b32_win32 *w, const char *name);
-uint32_t w32_proc_address(b32_win32 *w, uint32_t module, const char *name, uint16_t ordinal);
+u32 w32_module_handle(b32_win32 *w, const char *name);
+u32 w32_proc_address(b32_win32 *w, u32 module, const char *name, u16 ordinal);
 
 /* Time: microseconds since 1970 (the host clock or cfg.now). */
-uint64_t w32_now_us(b32_win32 *w);
+u64 w32_now_us(b32_win32 *w);
 
 void w32_kernel32_init(b32_win32 *w);
 void w32_msvcrt_init(b32_win32 *w);

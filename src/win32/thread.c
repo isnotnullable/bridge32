@@ -35,7 +35,7 @@ static int dead(b32_process *p) { return (p->cur->cpu->stop_req & B32_STOP_DEAD)
 
 /* ---- threads -------------------------------------------------------------------------- */
 
-static b32_thread *thread_of(b32_win32 *w, uint32_t h)
+static b32_thread *thread_of(b32_win32 *w, u32 h)
 {
     w32_handle *e;
     if (h == CUR_THREAD) return w->p->cur;
@@ -43,10 +43,10 @@ static b32_thread *thread_of(b32_win32 *w, uint32_t h)
     return e ? e->u.thread : NULL;
 }
 
-static uint32_t new_thread(b32_win32 *w, uint32_t start, uint32_t arg, uint32_t stack, uint32_t flags,
-                           int cdecl_start, uint32_t tid_out)
+static u32 new_thread(b32_win32 *w, u32 start, u32 arg, u32 stack, u32 flags,
+                           int cdecl_start, u32 tid_out)
 {
-    uint32_t h = w32_handle_new(w, H_THREAD);
+    u32 h = w32_handle_new(w, H_THREAD);
     b32_thread *t;
     if (!h) { w32_set_last_error(w, W32_ERROR_TOO_MANY_OPEN_FILES); return 0; }
     t = b32_proc_thread_create(w->p, start, arg, stack, (flags & CREATE_SUSPENDED) != 0, cdecl_start);
@@ -72,11 +72,11 @@ FN(c_beginthread)
     if (!r->u) r->u = 0xFFFFFFFFu;
 }
 
-static void exit_thread(b32_win32 *w, uint32_t code, const char *how)
+static void exit_thread(b32_win32 *w, u32 code, const char *how)
 {
     if (b32_proc_thread_exit(w->p, code)) return;
     /* the first thread, or a host thread: there is nothing to return to */
-    b32_proc_error(w->p, "the guest called %s(%u) on a thread it did not make", how, (unsigned)code);
+    b32_proc_error(w->p, "the guest called %s(%u) on a thread it did not make", how, (u32)code);
     b32_cpu_request_exit(w->p->cpu, B32_EXIT_HOST);
 }
 FN(k_ExitThread) { USE; exit_thread(w, a[0].u, "ExitThread"); }
@@ -109,7 +109,7 @@ FN(k_ResumeThread)
     USE;
     t = thread_of(w, a[0].u);
     if (!t) { w32_set_last_error(w, W32_ERROR_INVALID_HANDLE); r->u = 0xFFFFFFFFu; return; }
-    r->u = (uint32_t)b32_proc_thread_resume(p, t);
+    r->u = (u32)b32_proc_thread_resume(p, t);
 }
 
 /* Only a thread that has not started yet can be held back: one that runs
@@ -124,7 +124,7 @@ FN(k_SuspendThread)
         r->u = 0xFFFFFFFFu;
         return;
     }
-    r->u = (uint32_t)t->suspend++;
+    r->u = (u32)t->suspend++;
 }
 
 FN(k_GetCurrentThread) { USE; r->u = CUR_THREAD; }
@@ -133,13 +133,13 @@ FN(k_ReturnTrue) { USE; r->i = 1; }
 
 /* ---- Sleep ---------------------------------------------------------------------------- */
 
-static void sleep_ms(b32_win32 *w, uint32_t ms)
+static void sleep_ms(b32_win32 *w, u32 ms)
 {
     b32_process *p = w->p;
-    uint64_t end;
+    u64 end;
     if (!p->mt) return;         /* one thread: nothing to wait for */
     if (ms == 0) { b32_proc_sleep(p, 0); return; }
-    if (ms != INFINITE_MS) { b32_proc_sleep(p, (uint64_t)ms * 1000u); return; }
+    if (ms != INFINITE_MS) { b32_proc_sleep(p, (u64)ms * 1000u); return; }
     /* forever: until the thread or the process ends */
     end = B32_FOREVER;
     while (!dead(p)) b32_proc_block(p, end);
@@ -172,13 +172,13 @@ static void acquire(w32_handle *e, b32_thread *me)
     else if (e->type == H_SEMAPHORE) e->u.sem.count--;
 }
 
-static uint32_t wait_many(b32_win32 *w, const uint32_t *h, unsigned n, int all, uint32_t ms)
+static u32 wait_many(b32_win32 *w, const u32 *h, u32 n, int all, u32 ms)
 {
     b32_process *p = w->p;
     b32_thread *me = p->cur;
-    uint64_t end = ms == INFINITE_MS ? B32_FOREVER : b32_hclock_us() + (uint64_t)ms * 1000u;
+    u64 end = ms == INFINITE_MS ? B32_FOREVER : b32_hclock_us() + (u64)ms * 1000u;
     for (;;) {
-        unsigned i, nready = 0, first = n;
+        u32 i, nready = 0, first = n;
         /* handles are looked up again each time: one may have been closed */
         for (i = 0; i < n; i++) {
             /* the calling thread itself (GetCurrentThread) never ends first */
@@ -203,19 +203,19 @@ static uint32_t wait_many(b32_win32 *w, const uint32_t *h, unsigned n, int all, 
         if (end == B32_FOREVER) {
             b32_proc_block(p, B32_FOREVER);
         } else {
-            uint64_t now = b32_hclock_us();
+            u64 now = b32_hclock_us();
             if (now >= end) return WAIT_TIMEOUT;
             b32_proc_block(p, end - now);
         }
     }
 }
 
-FN(k_WaitForSingleObject) { uint32_t h; USE; h = a[0].u; r->u = wait_many(w, &h, 1, 0, a[1].u); }
+FN(k_WaitForSingleObject) { u32 h; USE; h = a[0].u; r->u = wait_many(w, &h, 1, 0, a[1].u); }
 /* WaitForMultipleObjects(count, handles, wait all, ms) */
 FN(k_WaitForMultipleObjects)
 {
-    uint32_t h[MAX_WAIT];
-    uint8_t *q;
+    u32 h[MAX_WAIT];
+    u8 *q;
     USE;
     if (a[0].u == 0 || a[0].u > MAX_WAIT) { w32_set_last_error(w, W32_ERROR_INVALID_PARAMETER); r->u = WAIT_FAILED; return; }
     q = w32_rd(w, a[1].p, 4 * a[0].u);
@@ -310,7 +310,7 @@ FN(k_ReleaseSemaphore)
         w32_set_last_error(w, 298);      /* ERROR_TOO_MANY_POSTS */
         return;
     }
-    if (a[2].p) w32_wr32(w, a[2].p, (uint32_t)e->u.sem.count);
+    if (a[2].p) w32_wr32(w, a[2].p, (u32)e->u.sem.count);
     e->u.sem.count += a[1].i;
     b32_proc_notify(p);
     r->i = 1;
@@ -321,7 +321,7 @@ FN(k_ReleaseSemaphore)
 static void on_thread_exit(b32_process *p, b32_thread *t)
 {
     b32_win32 *w = p->win32;
-    unsigned i;
+    u32 i;
     if (!w) return;
     for (i = 0; i < W32_MAX_HANDLES; i++) {
         w32_handle *e = &w->handles[i];
@@ -346,12 +346,12 @@ static void on_thread_exit(b32_process *p, b32_thread *t)
  * holds at that moment are not known to be held. */
 enum { CS_LOCK = 4, CS_REC = 8, CS_OWNER = 12, CS_WAIT = 16, CS_SIZE = 24 };
 
-static uint32_t cs32(const uint8_t *q, unsigned off) { uint32_t v; memcpy(&v, q + off, 4); return v; }
-static void cs_set(uint8_t *q, unsigned off, uint32_t v) { memcpy(q + off, &v, 4); }
+static u32 cs32(const u8 *q, u32 off) { u32 v; memcpy(&v, q + off, 4); return v; }
+static void cs_set(u8 *q, u32 off, u32 v) { memcpy(q + off, &v, 4); }
 
 FN(k_InitializeCriticalSection)
 {
-    uint8_t *q;
+    u8 *q;
     USE;
     q = w32_wr(w, a[0].p, CS_SIZE);
     if (!q) return;
@@ -362,7 +362,7 @@ FN(k_InitializeCriticalSection)
 
 /* The section's bytes, when they lie in one page the guest may write and
  * that holds no translated code: the usual case, without w32_wr's walk. */
-static uint8_t *cs_fast(b32_win32 *w, uint32_t cs)
+static u8 *cs_fast(b32_win32 *w, u32 cs)
 {
     const b32_mem *m = w->p->mem;
     if ((cs & 0xFFFu) > 0x1000u - CS_SIZE) return NULL;
@@ -371,14 +371,14 @@ static uint8_t *cs_fast(b32_win32 *w, uint32_t cs)
 }
 
 /* 1 when the calling thread owns the section afterwards */
-static int cs_enter(b32_win32 *w, uint32_t cs, int wait)
+static int cs_enter(b32_win32 *w, u32 cs, int wait)
 {
     b32_process *p = w->p;
-    uint32_t me = p->cur->tid;
+    u32 me = p->cur->tid;
     for (;;) {
-        uint8_t *q = cs_fast(w, cs);
+        u8 *q = cs_fast(w, cs);
         if (!q) q = w32_wr(w, cs, CS_SIZE);
-        uint32_t owner;
+        u32 owner;
         if (!q) return 0;
         owner = cs32(q, CS_OWNER);
         if (owner == me) {
@@ -402,11 +402,11 @@ static int cs_enter(b32_win32 *w, uint32_t cs, int wait)
 
 FN(k_EnterCriticalSection) { USE; if (p->may_thread) cs_enter(w, a[0].p, 1); }
 FN(k_TryEnterCriticalSection) { USE; r->i = p->may_thread ? cs_enter(w, a[0].p, 0) : 1; }
-static void cs_leave(b32_win32 *w, uint32_t cs)
+static void cs_leave(b32_win32 *w, u32 cs)
 {
     b32_process *p = w->p;
-    uint8_t *q;
-    uint32_t rec;
+    u8 *q;
+    u32 rec;
     if (!p->may_thread) return;
     q = cs_fast(w, cs);
     if (!q) q = w32_wr(w, cs, CS_SIZE);
@@ -421,7 +421,7 @@ static void cs_leave(b32_win32 *w, uint32_t cs)
 FN(k_LeaveCriticalSection) { USE; cs_leave(w, a[0].p); }
 FN(k_DeleteCriticalSection)
 {
-    uint8_t *q;
+    u8 *q;
     USE;
     q = w32_wr(w, a[0].p, CS_SIZE);
     if (!q) return;
@@ -443,12 +443,12 @@ FN(k_DeleteCriticalSection)
 #define SRW_WAIT 0x40000000u
 #define SRW_MASK 0x3FFFFFFFu
 
-static int srw_take(b32_win32 *w, uint32_t lock, int excl, int wait)
+static int srw_take(b32_win32 *w, u32 lock, int excl, int wait)
 {
     b32_process *p = w->p;
     for (;;) {
-        uint32_t v, held;
-        uint8_t *q = w32_wr(w, lock, 4);
+        u32 v, held;
+        u8 *q = w32_wr(w, lock, 4);
         if (!q) return 0;
         memcpy(&v, q, 4);
         held = v & ~SRW_WAIT;
@@ -467,10 +467,10 @@ static int srw_take(b32_win32 *w, uint32_t lock, int excl, int wait)
         b32_proc_block(p, B32_FOREVER);
     }
 }
-static void srw_release(b32_win32 *w, uint32_t lock, int excl)
+static void srw_release(b32_win32 *w, u32 lock, int excl)
 {
-    uint32_t v;
-    uint8_t *q = w32_wr(w, lock, 4);
+    u32 v;
+    u8 *q = w32_wr(w, lock, 4);
     if (!q) return;
     memcpy(&v, q, 4);
     if (excl || (v & SRW_EXCL)) v &= SRW_WAIT;
@@ -494,11 +494,11 @@ FN(k_ReleaseSRWLockShared) { USE; srw_release(w, a[0].p, 0); }
  * waits until the count moves or its time is up; a wake of one thread
  * wakes them all, which the API allows (sleepers must check their
  * condition again anyway). */
-static int cv_sleep(b32_win32 *w, uint32_t cv, uint32_t ms)
+static int cv_sleep(b32_win32 *w, u32 cv, u32 ms)
 {
     b32_process *p = w->p;
-    uint64_t end = ms == INFINITE_MS ? B32_FOREVER : b32_hclock_us() + (uint64_t)ms * 1000u;
-    uint32_t gen = w32_rd32(w, cv);
+    u64 end = ms == INFINITE_MS ? B32_FOREVER : b32_hclock_us() + (u64)ms * 1000u;
+    u32 gen = w32_rd32(w, cv);
     if (!p->mt) {
         /* nobody else can wake it */
         if (ms == INFINITE_MS)
@@ -507,7 +507,7 @@ static int cv_sleep(b32_win32 *w, uint32_t cv, uint32_t ms)
         return 1;
     }
     for (;;) {
-        uint64_t now;
+        u64 now;
         if (w32_rd32(w, cv) != gen) return 1;
         if (dead(p)) return 1;
         now = b32_hclock_us();
@@ -515,7 +515,7 @@ static int cv_sleep(b32_win32 *w, uint32_t cv, uint32_t ms)
         b32_proc_block(p, end == B32_FOREVER ? B32_FOREVER : end - now);
     }
 }
-static void cv_wake(b32_win32 *w, uint32_t cv)
+static void cv_wake(b32_win32 *w, u32 cv)
 {
     w32_wr32(w, cv, w32_rd32(w, cv) + 1);
     b32_proc_notify(w->p);

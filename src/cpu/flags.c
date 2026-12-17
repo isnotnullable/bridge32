@@ -15,17 +15,17 @@
 #define P2(n) n, n ^ 4, n ^ 4, n
 #define P4(n) P2(n), P2(n ^ 4), P2(n ^ 4), P2(n)
 #define P6(n) P4(n), P4(n ^ 4), P4(n ^ 4), P4(n)
-const uint8_t b32_parity_table[256] = { P6(4), P6(0), P6(0), P6(4) };
+const u8 b32_parity_table[256] = { P6(4), P6(0), P6(0), P6(4) };
 #undef P2
 #undef P4
 #undef P6
 
-static const uint32_t size_mask[3] = { 0xFFu, 0xFFFFu, 0xFFFFFFFFu };
-static const uint32_t size_sign[3] = { 0x80u, 0x8000u, 0x80000000u };
+static const u32 size_mask[3] = { 0xFFu, 0xFFFFu, 0xFFFFFFFFu };
+static const u32 size_sign[3] = { 0x80u, 0x8000u, 0x80000000u };
 
-uint32_t b32_flags_status(const b32_cpu *c)
+u32 b32_flags_status(const b32_cpu *c)
 {
-    uint32_t op = c->cc_op, kind, mask, sign, res, a, b, f = 0;
+    u32 op = c->cc_op, kind, mask, sign, res, a, b, f = 0;
     if (op == B32_CC_EAGER) return c->eflags & B32_FLAGS_STATUS;
     kind = op & ~3u;
     if (kind == B32_CC_LAHF)
@@ -78,9 +78,9 @@ uint32_t b32_flags_status(const b32_cpu *c)
     return f;
 }
 
-uint32_t b32_get_cf(const b32_cpu *c)
+u32 b32_get_cf(const b32_cpu *c)
 {
-    uint32_t op = c->cc_op, mask, a, b, res;
+    u32 op = c->cc_op, mask, a, b, res;
     switch (op & ~3u) {
     case B32_CC_EAGER: return c->eflags & 1u;
     case B32_CC_LAHF:  return (c->cc_res >> 8) & 1u;
@@ -102,7 +102,7 @@ uint32_t b32_get_cf(const b32_cpu *c)
     }
 }
 
-static int eval_from_status(uint32_t f, unsigned cc)
+static int eval_from_status(u32 f, u32 cc)
 {
     int r;
     switch (cc >> 1) {
@@ -118,24 +118,24 @@ static int eval_from_status(uint32_t f, unsigned cc)
     return r ^ (int)(cc & 1);
 }
 
-int b32_cond(const b32_cpu *c, unsigned cc)
+int b32_cond(const b32_cpu *c, u32 cc)
 {
     /* Fast paths for the overwhelmingly common cmp/test + jcc pairs. */
     if (c->cc_op == (B32_CC_SUB | 2)) {
-        uint32_t a = c->cc_a, b = c->cc_b;
+        u32 a = c->cc_a, b = c->cc_b;
         int r;
         switch (cc >> 1) {
         case 1: r = a < b; break;
         case 2: r = a == b; break;
         case 3: r = a <= b; break;
-        case 6: r = (int32_t)a < (int32_t)b; break;
-        case 7: r = (int32_t)a <= (int32_t)b; break;
+        case 6: r = (s32)a < (s32)b; break;
+        case 7: r = (s32)a <= (s32)b; break;
         default: return eval_from_status(b32_flags_status(c), cc);
         }
         return r ^ (int)(cc & 1);
     }
     if (c->cc_op == (B32_CC_LOGIC | 2)) {
-        int32_t v = (int32_t)c->cc_res;
+        s32 v = (s32)c->cc_res;
         int r;
         switch (cc >> 1) {
         case 0: r = 0; break;
