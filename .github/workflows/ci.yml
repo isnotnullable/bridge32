@@ -9,6 +9,35 @@ permissions:
   contents: read
 
 jobs:
+  utc-dates:
+    # Every commit's author and committer dates must be in UTC (+0000), so
+    # the history doesn't carry anyone's local time zone. GitHub's merge
+    # button stamps the merging browser's time zone; merge with
+    # tools/merge_pr.sh instead (see CONTRIBUTING.md).
+    name: Commit dates in UTC
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check author and committer time zones
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            range="$HEAD"
+          else
+            range="$BASE..$HEAD"
+          fi
+          bad=$(git log --format='%h %ad %cd %s' --date=format:%z "$range" | awk '$2 != "+0000" || $3 != "+0000"')
+          if [ -n "$bad" ]; then
+            echo "Commits not dated in UTC (hash, author zone, committer zone, subject):"
+            echo "$bad"
+            exit 1
+          fi
+          echo "All commits in $range are dated in UTC."
+
   linux:
     name: Linux x64 (${{ matrix.cc }})
     runs-on: ubuntu-24.04

@@ -16,7 +16,7 @@
 #       --zlib-dll build-zlib32/libzlib.dll --zlib-source zlib-native-src \
 #       --lua-dll build-lua32/lua54.dll --lua-source lua-src \
 #       --native32 tests/bench/b32_bench_native32 \
-#       ec0476b bd93093 2fc5a3a 41d4389 c3dd4cc 6537904 41af043 bb916ad
+#       5e5fa36 7456d3a d91bc31 8020fa6 f756f87 7fdeee9 a2932fa 32dae27
 #
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 isnotnullable
