@@ -6,7 +6,7 @@ Merge from the command line, with the commit times in UTC. Do not use the merge 
 
 * `tools/merge_pr.sh N` merges pull request N into `main` as a merge commit (`Merge PR #N: <title>`) with `TZ=UTC`, and pushes it. GitHub then shows the pull request as merged.
 * By hand, the same steps are: `export TZ=UTC`, `git fetch origin pull/N/head`, `head=$(git rev-parse FETCH_HEAD)`, `git fetch origin main`, `git checkout -B main origin/main`, `git merge --no-ff -m "Merge PR #N: <title>" "$head"`, `git push origin main`.
-* Merge only once CI is green on the pull request.
+* Merge only once CI is green on the pull request. CI's `Commit dates in UTC` job fails on any commit whose author or committer date isn't `+0000`.
 * Commits made on the branches should be in UTC as well: run `git commit` with `TZ=UTC` set (for example `export TZ=UTC` in the shell you work in). Check with `git log -1 --format=%ad`; it should end in `+0000`.
 
 ## Describing machines
