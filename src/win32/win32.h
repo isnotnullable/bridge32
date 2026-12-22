@@ -92,6 +92,8 @@ typedef struct b32_win32 {
     b32_win32_config cfg;
     char guest_dir[260];       /* the guest's current directory, no trailing \ */
     char root[1024];           /* host directory it maps to, "" for none     */
+    char write_root[1024];     /* cfg.write_dir mapped to the host, ""   */
+    b32 no_writes;             /* cfg.write_dir couldn't be mapped           */
 
     w32_handle handles[W32_MAX_HANDLES];
     w32_fd fds[W32_MAX_FDS];
