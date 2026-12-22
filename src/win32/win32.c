@@ -327,6 +327,40 @@ static int match_case(const char *dir, char *name)
 }
 #endif
 
+/* A program file: the host or the user might run or load it. */
+static b32 is_program(const char *host)
+{
+    static const char *const exts[] = {
+        "exe", "dll", "so", "dylib", "com", "bat", "cmd", "scr", "cpl", "sys",
+        "msi", "ps1", "vbs", "js", "lnk"
+    };
+    const char *base = strrchr(host, '/'), *dot, *e;
+    size_t i;
+    base = base ? base + 1 : host;
+    dot = strrchr(base, '.');
+    if (!dot) return 0;
+    for (i = 0; i < sizeof exts / sizeof exts[0]; i++) {
+        const char *x = exts[i];
+        for (e = dot + 1; *e && *x && tolower((u8)*e) == *x; e++, x++) {}
+        if (!*e && !*x) return 1;
+    }
+    /* "game.so.1" and the like */
+    return strstr(base, ".so.") != NULL;
+}
+
+/* May the guest change the file or directory at mapped host path `host`? */
+static b32 w32_write_allowed(b32_win32 *w, const char *host)
+{
+    if (w->no_writes) return 0;
+    if (w->write_root[0]) {
+        size_t n = strlen(w->write_root);
+        if (!ieq_prefix(host, w->write_root) || (host[n] && host[n] != '/' && host[n] != '\\')) return 0;
+        if (!host[n]) return 0;     /* not the directory itself: no deleting or renaming it */
+    }
+    if (w->cfg.protect_programs && is_program(host)) return 0;
+    return 1;
+}
+
 int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, b32 write)
 {
     const char *rel = guest;
@@ -385,6 +419,7 @@ int w32_map_path(b32_win32 *w, const char *guest, char *host, size_t size, b32 w
         strcat(host, "/");
         strcat(host, comp);
     }
+    if (write && !w32_write_allowed(w, host)) { w32_set_last_error(w, W32_ERROR_ACCESS_DENIED); return 0; }
     return 1;
 }
 
@@ -665,8 +700,19 @@ b32_status b32_process_add_win32(b32_process *p, const b32_win32_config *cfg)
         while (n > 1 && (w->root[n - 1] == '/' || w->root[n - 1] == '\\')) w->root[--n] = 0;
         if (!n) snprintf(w->root, sizeof w->root, ".");
     }
+    if (w->cfg.write_dir && w->cfg.write_dir[0]) {
+        /* where writes may go, as a host path in the form w32_map_path
+         * makes; a write_dir that can't be mapped (it leaves root) allows
+         * none, and root itself (".") is no limit */
+        if (!w32_map_path(w, w->cfg.write_dir, w->write_root, sizeof w->write_root, 0)) {
+            w->write_root[0] = 0;
+            w->no_writes = 1;
+        } else if (!strcmp(w->write_root, w->root))
+            w->write_root[0] = 0;
+    }
     w->cfg.guest_dir = NULL;     /* copied; the caller's strings need not live on */
     w->cfg.root = NULL;
+    w->cfg.write_dir = NULL;
     w->holdrand = 1;
     w->next_heap = 1;
     p->win32 = w;

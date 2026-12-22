@@ -139,6 +139,108 @@ static void t_files(void)
     b32_process_destroy(x->p);
 }
 
+/* write_dir and protect_programs: writes only under one folder, and never
+ * to program files; reads still reach all of root */
+static int setup_limited(ctx *x, const char *write_dir)
+{
+    b32_win32_config cfg;
+    memset(x, 0, sizeof *x);
+    x->p = b32_process_create(NULL);
+    if (!x->p) return 0;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.root = ".";
+    cfg.write_dir = write_dir;
+    cfg.protect_programs = 1;
+    cfg.user = x;
+    return b32_process_add_win32(x->p, &cfg) == B32_OK;
+}
+
+static uint32_t gopen(ctx *x, const char *name, const char *mode)
+{
+    b32_val a[2];
+    a[0] = U(gstr(x, name)); a[1] = U(gstr(x, mode));
+    return M("fopen", "p(pp)", a).u;
+}
+
+static void gclose(ctx *x, uint32_t f)
+{
+    b32_val a[1];
+    a[0] = U(f);
+    M("fclose", "i(p)", a);
+}
+
+static void t_write_dir(void)
+{
+    ctx x_, *x = &x_;
+    b32_val a[2];
+    uint32_t f;
+
+    /* an unlimited process makes the folders and a file outside the mod */
+    CHECK(setup(x));
+    a[0] = U(gstr(x, "w32w")); a[1] = U(0);
+    K("CreateDirectoryA", "i(pp)", a);
+    a[0] = U(gstr(x, "w32w\\mod"));
+    K("CreateDirectoryA", "i(pp)", a);
+    f = gopen(x, "w32w/base.txt", "w");
+    CHECK(f != 0);
+    gclose(x, f);
+    b32_process_destroy(x->p);
+
+    CHECK(setup_limited(x, "w32w/mod"));
+    /* inside write_dir */
+    f = gopen(x, "w32w/mod/save.txt", "w");
+    CHECK(f != 0);
+    gclose(x, f);
+    f = gopen(x, ".\\w32w\\mod\\save.txt", "a");
+    CHECK(f != 0);
+    gclose(x, f);
+    /* reads reach the rest of root */
+    f = gopen(x, "w32w/base.txt", "r");
+    CHECK(f != 0);
+    gclose(x, f);
+    /* writes outside it fail, however the path is spelled */
+    CHECK_EQ(gopen(x, "w32w/base.txt", "w"), 0);
+    CHECK_EQ(gopen(x, "w32w/base.txt", "r+"), 0);
+    CHECK_EQ(gopen(x, "w32w/mod/../base.txt", "w"), 0);
+    CHECK_EQ(gopen(x, "w32w/modx.txt", "w"), 0);
+    CHECK_EQ(gopen(x, "top.txt", "w"), 0);
+    a[0] = U(gstr(x, "w32w/base.txt"));
+    CHECK_EQ(M("remove", "i(p)", a).i, -1);
+    /* the folder itself can't be removed or renamed */
+    a[0] = U(gstr(x, "w32w\\mod"));
+    CHECK_EQ(K("RemoveDirectoryA", "i(p)", a).i, 0);
+    /* program files can't be made, even in write_dir */
+    CHECK_EQ(gopen(x, "w32w/mod/game.dll", "wb"), 0);
+    CHECK_EQ(gopen(x, "w32w/mod/GAMEX86.DLL", "wb"), 0);
+    CHECK_EQ(gopen(x, "w32w/mod/game.so.1", "wb"), 0);
+    CHECK_EQ(gopen(x, "w32w/mod/run.bat. ", "w"), 0);
+    a[0] = U(gstr(x, "w32w/mod/save.txt")); a[1] = U(gstr(x, "w32w/mod/save.exe"));
+    CHECK_EQ(M("rename", "i(pp)", a).i, -1);
+    a[1] = U(gstr(x, "w32w/mod/save2.txt"));
+    CHECK_EQ(M("rename", "i(pp)", a).i, 0);
+    a[0] = a[1];
+    CHECK_EQ(M("remove", "i(p)", a).i, 0);
+    b32_process_destroy(x->p);
+
+    /* a write_dir outside root allows no writes at all */
+    CHECK(setup_limited(x, "../w32w"));
+    CHECK_EQ(gopen(x, "w32w/mod/save.txt", "w"), 0);
+    f = gopen(x, "w32w/base.txt", "r");
+    CHECK(f != 0);
+    gclose(x, f);
+    b32_process_destroy(x->p);
+
+    /* clean up */
+    CHECK(setup(x));
+    a[0] = U(gstr(x, "w32w/base.txt"));
+    CHECK_EQ(M("remove", "i(p)", a).i, 0);
+    a[0] = U(gstr(x, "w32w\\mod"));
+    CHECK(K("RemoveDirectoryA", "i(p)", a).i != 0);
+    a[0] = U(gstr(x, "w32w"));
+    CHECK(K("RemoveDirectoryA", "i(p)", a).i != 0);
+    b32_process_destroy(x->p);
+}
+
 static void t_strings(void)
 {
     ctx x_, *x = &x_;
@@ -877,6 +979,7 @@ static void t_seh_none(void)
 
 B32T_SUITE(b32t_win32) = {
     { "win32.files", t_files },
+    { "win32.write_dir", t_write_dir },
     { "win32.strings", t_strings },
     { "win32.time", t_time },
     { "win32.fpcontrol", t_fpcontrol },

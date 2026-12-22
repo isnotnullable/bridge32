@@ -8,11 +8,18 @@ Every commit is dated in UTC. The merges made with GitHub's merge button (PRs #2
 
 ## Unreleased
 
-### Commit dates in UTC (branch `claude/project-thread-afo72a`)
+### Writes confined to one folder, and never to program files (branch `claude/project-thread-smkk1k`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-18 | isnotnullable (Opus 5.5) | CI job `Commit dates in UTC` fails on a commit whose author or committer date isn't `+0000`; CHANGES, PERFORMANCE and `tools/perf_history.py` on the hashes of the history rewritten to UTC; CHANGES, with PRs #50 and #51 |
+| (this) | 2026-12-22 | isnotnullable (Opus 5.5) | `b32_win32_config` gains `write_dir` (writes, creates, renames and deletes only under one folder of `root`; reads still reach all of it) and `protect_programs` (no writing `.exe`, `.dll`, `.so`, `.dylib`, scripts and the like); both zero by default, so existing embedders are unchanged; unit test `win32.write_dir`; README's example uses them; CHANGES, with PR #52's hashes |
+
+### PR #52: Commit dates in UTC: CI check; hashes after the rewrite (branch `claude/project-thread-afo72a`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| e0a56e8 | 2026-12-18 06:24 | isnotnullable (Opus 5.5) | Merge PR #52 into main |
+| 74f04b9 | 2026-12-18 06:18 | isnotnullable (Opus 5.5) | CI job `Commit dates in UTC` fails on a commit whose author or committer date isn't `+0000`; CHANGES, PERFORMANCE and `tools/perf_history.py` on the hashes of the history rewritten to UTC; CHANGES, with PRs #50 and #51 |
 
 ### PR #51: Merges in UTC; benchmark machines named by kind
 

@@ -33,6 +33,16 @@ typedef struct b32_win32_config {
      * GetModuleFileNameA). NULL means "C:\bridge32". */
     const char *guest_dir;
     int read_only;              /* refuse every write, create and delete */
+    /* When set, writes, creates, renames and deletes are allowed only in
+     * this directory under root and below it: a path relative to root, such
+     * as "mymod". Reads still reach all of root. NULL: anywhere in root. A
+     * write_dir that leaves root refuses every write. */
+    const char *write_dir;
+    /* Nonzero: refuse writes, creates, renames and deletes of program
+     * files (.exe, .dll, .so, .dylib, .com, .bat, .cmd, .scr, .cpl, .sys,
+     * .msi, .ps1, .vbs, .js, .lnk), so a guest can't plant or replace code
+     * the host or the user might run. */
+    int protect_programs;
     /* GetCommandLineA and the CRT's argv. NULL means "bridge32.exe". */
     const char *command_line;
     /* Text the guest writes to stdout (stream 1) or stderr (2), and
