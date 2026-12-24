@@ -12,7 +12,7 @@
 static void map_basics(void)
 {
     b32_mem *m = b32_mem_create();
-    uint8_t buf[16];
+    u8 buf[16];
     CHECK(m != NULL);
     if (!m) return;
     CHECK_EQ(b32_mem_map(m, 0, 0x1000, B32_PROT_RW), B32_ERR_INVAL);          /* page 0 */
@@ -56,7 +56,7 @@ static void map_basics(void)
 static void top_of_address_space(void)
 {
     b32_mem *m = b32_mem_create();
-    uint32_t v = 0x11223344, r = 0;
+    u32 v = 0x11223344, r = 0;
     CHECK_EQ(b32_mem_map(m, 0xFFFFF000u, 0x1000, B32_PROT_RW), B32_OK);
     CHECK_EQ(b32_mem_write(m, 0xFFFFFFFCu, &v, 4), B32_OK);
     CHECK_EQ(b32_mem_read(m, 0xFFFFFFFCu, &r, 4), B32_OK);

@@ -75,7 +75,7 @@ typedef struct { b32_process *p; b32_module *dll; int calls; } host_ctx;
 static void host_twice(b32_cpu *c, void *user)
 {
     host_ctx *h = (host_ctx *)user;
-    uint32_t x = b32_hle_arg(c, 0), args[2], r = 0;
+    u32 x = b32_hle_arg(c, 0), args[2], r = 0;
     args[0] = x; args[1] = x;
     h->calls++;
     if (b32_process_call(h->p, b32_module_export(h->dll, "t_add"), B32_CDECL, args, 2, &r, NULL) != B32_EXIT_NONE)
@@ -105,11 +105,11 @@ static b32_process *new_process(host_ctx *h, int with_host)
     return p;
 }
 
-static uint32_t rd32(b32_process *p, uint32_t a) { uint32_t v = 0; b32_mem_read(b32_process_mem(p), a, &v, 4); return v; }
+static u32 rd32(b32_process *p, u32 a) { u32 v = 0; b32_mem_read(b32_process_mem(p), a, &v, 4); return v; }
 
-static uint32_t call(b32_process *p, b32_module *m, const char *fn, b32_callconv cc, uint32_t a, uint32_t b)
+static u32 call(b32_process *p, b32_module *m, const char *fn, b32_callconv cc, u32 a, u32 b)
 {
-    uint32_t args[2], r = 0xFFFFFFFFu, at = b32_module_export(m, fn);
+    u32 args[2], r = 0xFFFFFFFFu, at = b32_module_export(m, fn);
     b32_exit e;
     args[0] = a; args[1] = b;
     CHECK(at != 0);
@@ -124,7 +124,7 @@ static uint32_t call(b32_process *p, b32_module *m, const char *fn, b32_callconv
 
 static void check_module(b32_process *p, b32_module *m, int attach_expected)
 {
-    uint32_t base = b32_module_base(m), s, a;
+    u32 base = b32_module_base(m), s, a;
     char text[32];
     CHECK_EQ(rd32(p, b32_module_export(m, "t_attach_count")), attach_expected);
     CHECK_EQ(rd32(p, b32_module_export(m, "t_tls_callbacks")), attach_expected);
@@ -141,7 +141,7 @@ static void check_module(b32_process *p, b32_module *m, int attach_expected)
     a = b32_module_export_ordinal(m, 42);
     CHECK(a != 0);
     if (a) {
-        uint32_t r = 0;
+        u32 r = 0;
         CHECK_EQ(b32_process_call(p, a, B32_CDECL, NULL, 0, &r, NULL), B32_EXIT_NONE);
         CHECK_EQ(r, 42 + rd32(p, b32_module_export(m, "t_counter")));
     }
@@ -153,7 +153,7 @@ static void t_load(void)
     b32_process *p = new_process(&h, 1);
     b32_module *m = NULL, *m2;
     blob b;
-    uint32_t fwd;
+    u32 fwd;
     CHECK(p != NULL);
     if (!p) return;
     CHECK(read_file("testdll.dll", &b));
@@ -197,7 +197,7 @@ static void t_load(void)
     m2 = b32_process_find_module(p, "HELPERDLL.DLL");
     CHECK(m2 != NULL);
     if (m2) {
-        uint32_t r = 0;
+        u32 r = 0;
         if (!fwd) fwd = b32_module_export(m2, "t2_plain");
         CHECK_EQ(fwd, b32_module_export(m2, "t2_plain"));
         CHECK_EQ(b32_process_call(p, fwd, B32_CDECL, NULL, 0, &r, NULL), B32_EXIT_NONE);
@@ -242,7 +242,7 @@ static void t_missing_host(void)
     b32_process *p = new_process(&h, 0);
     b32_module *m = NULL;
     blob b;
-    uint32_t r = 0, a;
+    u32 r = 0, a;
     b32_exit_info info;
     if (!p) { CHECK(0); return; }
     CHECK(read_file("testdll.dll", &b));

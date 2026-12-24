@@ -225,7 +225,7 @@ void b32_process_blocking_end(b32_process *p)
     if (t->unlocked > 0 && --t->unlocked == 0 && p->mt) take(p, t);
 }
 
-int b32_process_is_threaded(const b32_process *p) { return p ? p->mt : 0; }
+b32 b32_process_is_threaded(const b32_process *p) { return p ? p->mt : 0; }
 
 /* ---- a thread's memory and CPU ---------------------------------------------------- */
 

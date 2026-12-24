@@ -47,22 +47,22 @@ enum {
 enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 #define FLAGS_CMP (0x0001u | 0x0004u | 0x0040u | 0x0080u | 0x0400u | 0x0800u)   /* CF PF ZF SF DF OF */
 
-static uint64_t rng;
-static uint32_t rnd(void)
+static u64 rng;
+static u32 rnd(void)
 {
     rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
-    return (uint32_t)(rng >> 16);
+    return (u32)(rng >> 16);
 }
-static uint32_t pick(uint32_t n) { return rnd() % n; }
+static u32 pick(u32 n) { return rnd() % n; }
 
 /* registers a program may change: not ebx (data pointer), esp, ebp */
 static const int free_regs[5] = { EAX, ECX, EDX, ESI, EDI };
 static int freg(void) { return free_regs[pick(5)]; }
 
-typedef struct { uint8_t b[24]; int n; } insn;
-static void put(insn *i, unsigned v) { i->b[i->n++] = (uint8_t)v; }
-static void put32(insn *i, uint32_t v) { put(i, v); put(i, v >> 8); put(i, v >> 16); put(i, v >> 24); }
-static uint32_t rimm(void)
+typedef struct { u8 b[24]; int n; } insn;
+static void put(insn *i, u32 v) { i->b[i->n++] = (u8)v; }
+static void put32(insn *i, u32 v) { put(i, v); put(i, v >> 8); put(i, v >> 16); put(i, v >> 24); }
+static u32 rimm(void)
 {
     switch (pick(4)) {
     case 0: return 0;
@@ -74,7 +74,7 @@ static uint32_t rimm(void)
 
 /* ModRM and displacement of a memory operand: [ebx+d8] in the data page,
  * or, when hard is set, an absolute address that takes the slow path. */
-static void memop(insn *i, unsigned reg, int hard)
+static void memop(insn *i, u32 reg, int hard)
 {
     if (!hard) { put(i, 0x43u | reg << 3); put(i, pick(120)); return; }
     put(i, 0x05u | reg << 3);
@@ -93,7 +93,7 @@ static void memop(insn *i, unsigned reg, int hard)
 static void gen_sse(insn *i, int allow_fault)
 {
     /* pfx, opcode, memory bytes (16 | 0x80: aligned; 0: register form only), has imm8 */
-    static const uint8_t ops[][4] = {
+    static const u8 ops[][4] = {
         { 0, 0x58, 0x90, 0 }, { 0, 0x59, 0x90, 0 }, { 0, 0x5C, 0x90, 0 }, { 0, 0x5E, 0x90, 0 },
         { 0, 0x5D, 0x90, 0 }, { 0, 0x5F, 0x90, 0 }, { 0, 0x51, 0x90, 0 }, { 0, 0x54, 0x90, 0 },
         { 0, 0x55, 0x90, 0 }, { 0, 0x56, 0x90, 0 }, { 0, 0x57, 0x90, 0 }, { 0, 0x14, 0x90, 0 },
@@ -121,15 +121,15 @@ static void gen_sse(insn *i, int allow_fault)
         { 0, 0x2E, 4, 0 }, { 0, 0x2F, 4, 0 }, { 0x66, 0x2E, 8, 0 }, { 0x66, 0x2F, 8, 0 },
     };
     /* stores: pfx, opcode, aligned */
-    static const uint8_t st[][3] = {
+    static const u8 st[][3] = {
         { 0, 0x11, 0 }, { 0, 0x29, 1 }, { 0xF3, 0x11, 0 }, { 0xF2, 0x11, 0 }, { 0, 0x13, 0 }, { 0, 0x17, 0 },
         { 0x66, 0xD6, 0 }, { 0x66, 0x7E, 0 }, { 0x66, 0x7F, 1 }, { 0xF3, 0x7F, 0 }, { 0, 0x2B, 1 }
     };
-    unsigned x = pick(8), y = pick(8), g = (unsigned)freg(), k;
+    u32 x = pick(8), y = pick(8), g = (u32)freg(), k;
     i->n = 0;
     switch (pick(16)) {
     case 0: case 1: {                                 /* a store */
-        unsigned d8 = pick(100);
+        u32 d8 = pick(100);
         k = pick(sizeof st / sizeof st[0]);
         if (st[k][2] && !(allow_fault && pick(10) == 0)) d8 &= ~15u;
         if (st[k][0]) put(i, st[k][0]);
@@ -154,11 +154,11 @@ static void gen_sse(insn *i, int allow_fault)
         }
         return;
     case 3: {                                         /* shifts by imm8 */
-        static const uint8_t sh[8][2] = { { 0x71, 2 }, { 0x71, 4 }, { 0x71, 6 }, { 0x72, 2 }, { 0x72, 4 },
+        static const u8 sh[8][2] = { { 0x71, 2 }, { 0x71, 4 }, { 0x71, 6 }, { 0x72, 2 }, { 0x72, 4 },
                                           { 0x72, 6 }, { 0x73, 2 }, { 0x73, 6 } };
         k = pick(10);
         put(i, 0x66); put(i, 0x0F);
-        if (k < 8) { put(i, sh[k][0]); put(i, 0xC0u | (unsigned)sh[k][1] << 3 | x); put(i, pick(70)); }
+        if (k < 8) { put(i, sh[k][0]); put(i, 0xC0u | (u32)sh[k][1] << 3 | x); put(i, pick(70)); }
         else { put(i, 0x73); put(i, 0xC0u | (k == 8 ? 3u : 7u) << 3 | x); put(i, pick(20)); }
         return;
     }
@@ -170,7 +170,7 @@ static void gen_sse(insn *i, int allow_fault)
         if (ops[k][0]) put(i, ops[k][0]);
         put(i, 0x0F); put(i, ops[k][1]);
         if (ops[k][2] && pick(3) == 0) {
-            unsigned d8 = pick(100);
+            u32 d8 = pick(100);
             if ((ops[k][2] & 0x80) && !(allow_fault && pick(10) == 0)) d8 &= ~15u;
             put(i, 0x43u | x << 3); put(i, d8);
         } else {
@@ -190,14 +190,14 @@ static void gen_sse(insn *i, int allow_fault)
 static void gen_mmx(insn *i, int allow_fault)
 {
     /* opcodes of mm, mm/m64 forms */
-    static const uint8_t ops[] = {
+    static const u8 ops[] = {
         0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF,
         0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF,
         0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE,
         0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x74, 0x75, 0x76,
         0x6F
     };
-    unsigned x = pick(8), y = pick(8), g = (unsigned)freg();
+    u32 x = pick(8), y = pick(8), g = (u32)freg();
     int hard = allow_fault && pick(8) == 0;
     i->n = 0;
     switch (pick(24)) {
@@ -205,10 +205,10 @@ static void gen_mmx(insn *i, int allow_fault)
         put(i, 0x0F); put(i, 0x77);
         return;
     case 2: {                                         /* shifts by imm8 */
-        static const uint8_t sh[8][2] = { { 0x71, 2 }, { 0x71, 4 }, { 0x71, 6 }, { 0x72, 2 }, { 0x72, 4 },
+        static const u8 sh[8][2] = { { 0x71, 2 }, { 0x71, 4 }, { 0x71, 6 }, { 0x72, 2 }, { 0x72, 4 },
                                           { 0x72, 6 }, { 0x73, 2 }, { 0x73, 6 } };
-        unsigned k = pick(8);
-        put(i, 0x0F); put(i, sh[k][0]); put(i, 0xC0u | (unsigned)sh[k][1] << 3 | x); put(i, pick(70));
+        u32 k = pick(8);
+        put(i, 0x0F); put(i, sh[k][0]); put(i, 0xC0u | (u32)sh[k][1] << 3 | x); put(i, pick(70));
         return;
     }
     case 3:                                           /* movd mm, r / m32 */
@@ -245,12 +245,12 @@ static void gen_mmx(insn *i, int allow_fault)
         put(i, pick(2) ? 0xF3 : 0xF2); put(i, 0x0F); put(i, 0xD6); put(i, 0xC0u | x << 3 | y);
         return;
     case 11: {                                        /* conversions between mm and xmm */
-        unsigned k = pick(6), pd = k & 1;
+        u32 k = pick(6), pd = k & 1;
         if (pd) put(i, 0x66);
         put(i, 0x0F); put(i, k < 2 ? 0x2A : k < 4 ? 0x2D : 0x2C);
         if (pick(3)) put(i, 0xC0u | x << 3 | y);
         else {
-            unsigned d8 = pick(100);
+            u32 d8 = pick(100);
             if (pd && k >= 2 && !(allow_fault && pick(10) == 0)) d8 &= ~15u;   /* cvtpd2pi m128: aligned */
             put(i, 0x43u | x << 3); put(i, d8);
         }
@@ -279,36 +279,36 @@ static void gen(insn *i, int allow_fault)
          * plus a small displacement. Below 0 the sum wraps into the last
          * page, which is mapped; past 4 GiB it wraps into page 0, which
          * never is. */
-        static const uint8_t ops[][2] = {
+        static const u8 ops[][2] = {
             { 0x8B, 0 }, { 0x89, 0 }, { 0x03, 0 }, { 0x01, 0 }, { 0x8A, 0 }, { 0x88, 0 }, { 0x3B, 0 },
             { 0xD9, 0x80 }, { 0xD9, 0x83 }, { 0xDB, 0x80 }, { 0xDD, 0x82 },   /* fld m32, fstp m32, fild m32, fst m64 */
             { 0xD9, 0x87 }, { 0xD9, 0x85 },                                   /* fnstcw, fldcw: they leave fdp alone */
             { 0x10, 0x40 }, { 0x11, 0x40 }                                     /* movss load, store */
         };
-        const uint8_t *o = ops[pick(15)];
-        int32_t disp;
-        uint32_t base;
-        unsigned reg = (o[1] & 0x80) ? (o[1] & 7u) : (o[1] & 0x40) ? pick(8) : (unsigned)s;
+        const u8 *o = ops[pick(15)];
+        s32 disp;
+        u32 base;
+        u32 reg = (o[1] & 0x80) ? (o[1] & 7u) : (o[1] & 0x40) ? pick(8) : (u32)s;
         switch (allow_fault ? pick(4) : 0) {
-        case 0: base = pick(24); disp = -32 - (int32_t)pick(200); break;           /* into the last page */
-        case 1: base = 0xFFFFFFF0u + pick(16); disp = (int32_t)pick(40); break;     /* page 0, or still inside */
-        case 2: base = 0xFFFFFFFCu + pick(4); disp = (int32_t)pick(4); break;       /* runs over the end */
-        default: base = pick(8); disp = -1 - (int32_t)pick(8); break;               /* starts at the very end */
+        case 0: base = pick(24); disp = -32 - (s32)pick(200); break;               /* into the last page */
+        case 1: base = 0xFFFFFFF0u + pick(16); disp = (s32)pick(40); break;         /* page 0, or still inside */
+        case 2: base = 0xFFFFFFFCu + pick(4); disp = (s32)pick(4); break;           /* runs over the end */
+        default: base = pick(8); disp = -1 - (s32)pick(8); break;                   /* starts at the very end */
         }
-        put(i, 0xB8u + (unsigned)d); put32(i, base);
+        put(i, 0xB8u + (u32)d); put32(i, base);
         /* an x87 operand before it: the slow path has to know its address (fdp) */
         if ((o[1] & 0x80) && pick(2)) { put(i, 0xD9); put(i, 0x43); put(i, pick(120)); }
         if (o[1] & 0x40) { put(i, 0xF3); put(i, 0x0F); }
         put(i, o[0]);
-        if (pick(2) && disp >= -128 && disp < 128) { put(i, 0x40u | reg << 3 | (unsigned)d); put(i, (unsigned)disp & 0xFF); }
-        else { put(i, 0x80u | reg << 3 | (unsigned)d); put32(i, (uint32_t)disp); }
+        if (pick(2) && disp >= -128 && disp < 128) { put(i, 0x40u | reg << 3 | (u32)d); put(i, (u32)disp & 0xFF); }
+        else { put(i, 0x80u | reg << 3 | (u32)d); put32(i, (u32)disp); }
         return;
     }
     case 42: case 43: case 44: case 45: case 46: case 47: gen_sse(i, allow_fault); return;
     case 34: case 35: case 36: {                                                      /* byte registers */
-        static const uint8_t bd[6] = { 0, 1, 2, 4, 5, 6 };   /* al cl dl ah ch dh: ebx is the data pointer */
-        static const uint8_t k5[5] = { 0, 1, 4, 5, 7 };
-        unsigned bdst = bd[pick(6)], bsrc = pick(8);
+        static const u8 bd[6] = { 0, 1, 2, 4, 5, 6 };        /* al cl dl ah ch dh: ebx is the data pointer */
+        static const u8 k5[5] = { 0, 1, 4, 5, 7 };
+        u32 bdst = bd[pick(6)], bsrc = pick(8);
         int hard = allow_fault && pick(8) == 0;
         switch (pick(18)) {
         case 0: put(i, pick(8) << 3); put(i, 0xC0u | bsrc << 3 | bdst); break;        /* alu r8, r8 */
@@ -320,10 +320,10 @@ static void gen(insn *i, int allow_fault)
         case 6: put(i, 0xF6); put(i, 0xC0u | (2u + pick(2)) << 3 | bdst); break;      /* not / neg */
         case 7: put(i, 0x88); put(i, 0xC0u | bsrc << 3 | bdst); break;                /* mov r8, r8 */
         case 8: put(i, 0xB0u + bdst); put(i, rnd()); break;
-        case 9: put(i, 0xD0); put(i, 0xC0u | (unsigned)k5[pick(5)] << 3 | bdst); break;   /* shift by 1 */
-        case 10: put(i, 0x86); put(i, 0xC0u | (unsigned)bd[pick(6)] << 3 | bdst); break;  /* xchg */
+        case 9: put(i, 0xD0); put(i, 0xC0u | (u32)k5[pick(5)] << 3 | bdst); break;        /* shift by 1 */
+        case 10: put(i, 0x86); put(i, 0xC0u | (u32)bd[pick(6)] << 3 | bdst); break;       /* xchg */
         case 11: put(i, 0x0F); put(i, 0x90u + pick(16)); put(i, 0xC0u | bdst); break;     /* setcc */
-        case 12: put(i, 0x0F); put(i, 0xB6u + 8u * pick(2)); put(i, 0xC0u | (unsigned)d << 3 | bsrc); break;
+        case 12: put(i, 0x0F); put(i, 0xB6u + 8u * pick(2)); put(i, 0xC0u | (u32)d << 3 | bsrc); break;
         case 13: put(i, pick(8) << 3 | 2); memop(i, bdst, hard); break;               /* alu r8, [m] */
         case 14: put(i, pick(8) << 3); memop(i, bsrc, hard); break;                   /* alu [m], r8 */
         case 15: put(i, 0x84); memop(i, bsrc, hard); break;                           /* test [m], r8 */
@@ -333,104 +333,104 @@ static void gen(insn *i, int allow_fault)
         break;
     }
     case 37: case 38: {                                                               /* 16-bit */
-        static const uint8_t k5[5] = { 0, 1, 4, 5, 7 };
+        static const u8 k5[5] = { 0, 1, 4, 5, 7 };
         switch (pick(13)) {
-        case 0: put(i, 0x66); put(i, pick(8) << 3 | 1); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;
-        case 1: put(i, 0x66); put(i, 0x81); put(i, 0xC0u | pick(8) << 3 | (unsigned)d); put(i, rnd()); put(i, rnd()); break;
-        case 2: put(i, 0x66); put(i, 0x83); put(i, 0xC0u | pick(8) << 3 | (unsigned)d); put(i, rimm()); break;
-        case 3: put(i, 0x66); put(i, (pick(2) ? 0x40u : 0x48u) + (unsigned)d); break;
-        case 4: put(i, 0x66); put(i, 0xF7); put(i, 0xC0u | (2u + pick(2)) << 3 | (unsigned)d); break;
-        case 5: put(i, 0x66); put(i, 0xD1); put(i, 0xC0u | (unsigned)k5[pick(5)] << 3 | (unsigned)d); break;
-        case 6: put(i, 0x0F); put(i, 0xB7u + 8u * pick(2)); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); break;
-        case 7: put(i, 0x66); put(i, 0x0F); put(i, 0xAF); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s);
-                put(i, 0x66); put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d); break;
-        case 8: put(i, 0x66); put(i, 0x89); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;
-        case 9: put(i, 0x66); put(i, 0x87); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;
-        case 10: put(i, 0x66); put(i, 0x0F); put(i, 0x40u + pick(16)); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); break;
-        case 11: put(i, 0x66); put(i, 0x85); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;
+        case 0: put(i, 0x66); put(i, pick(8) << 3 | 1); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;
+        case 1: put(i, 0x66); put(i, 0x81); put(i, 0xC0u | pick(8) << 3 | (u32)d); put(i, rnd()); put(i, rnd()); break;
+        case 2: put(i, 0x66); put(i, 0x83); put(i, 0xC0u | pick(8) << 3 | (u32)d); put(i, rimm()); break;
+        case 3: put(i, 0x66); put(i, (pick(2) ? 0x40u : 0x48u) + (u32)d); break;
+        case 4: put(i, 0x66); put(i, 0xF7); put(i, 0xC0u | (2u + pick(2)) << 3 | (u32)d); break;
+        case 5: put(i, 0x66); put(i, 0xD1); put(i, 0xC0u | (u32)k5[pick(5)] << 3 | (u32)d); break;
+        case 6: put(i, 0x0F); put(i, 0xB7u + 8u * pick(2)); put(i, 0xC0u | (u32)d << 3 | (u32)s); break;
+        case 7: put(i, 0x66); put(i, 0x0F); put(i, 0xAF); put(i, 0xC0u | (u32)d << 3 | (u32)s);
+                put(i, 0x66); put(i, 0x85); put(i, 0xC0u | (u32)d << 3 | (u32)d); break;
+        case 8: put(i, 0x66); put(i, 0x89); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;
+        case 9: put(i, 0x66); put(i, 0x87); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;
+        case 10: put(i, 0x66); put(i, 0x0F); put(i, 0x40u + pick(16)); put(i, 0xC0u | (u32)d << 3 | (u32)s); break;
+        case 11: put(i, 0x66); put(i, 0x85); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;
         default: if (pick(2)) put(i, 0x66);
                  put(i, 0x98u + pick(2)); break;                                      /* cbw cwde cwd cdq */
         }
         break;
     }
     case 39: case 40: case 41: {                                                      /* the rest */
-        static const uint8_t k5[5] = { 0, 1, 4, 5, 7 };
+        static const u8 k5[5] = { 0, 1, 4, 5, 7 };
         int hard = allow_fault && pick(8) == 0;
         switch (pick(24)) {
-        case 15: put(i, 0x0F); put(i, 0xA3u + 8u * pick(4)); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;   /* bt.. r, r */
-        case 16: put(i, 0x0F); put(i, 0xBA); put(i, 0xC0u | (4u + pick(4)) << 3 | (unsigned)d); put(i, rnd()); break; /* bt.. r, imm */
+        case 15: put(i, 0x0F); put(i, 0xA3u + 8u * pick(4)); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;             /* bt.. r, r */
+        case 16: put(i, 0x0F); put(i, 0xBA); put(i, 0xC0u | (4u + pick(4)) << 3 | (u32)d); put(i, rnd()); break; /* bt.. r, imm */
         case 17: put(i, 0x0F); put(i, 0xBA); memop(i, 4u + pick(4), hard); put(i, rnd()); break;                      /* bt.. [m], imm */
         case 22: case 23: {
             /* bt.. [m], r: the register counts bits from the operand, in
              * either direction and as far as 256 MiB */
-            unsigned d8 = pick(120);
+            u32 d8 = pick(120);
             int w16 = pick(8) == 0;
             /* inside the data page (ebx is DATA + 0x100), or at least 1 MiB
              * away, where nothing is mapped. The 16-bit form reaches 4 KiB
              * either way and stays inside the page. */
-            uint32_t far = (1u << 23) + rnd() % ((1u << 31) - (1u << 23));
-            int32_t lo = -(int32_t)((0x100 + d8) * 8), hi = (int32_t)((DATA_SIZE - 0x100 - d8 - 4) * 8);
-            uint32_t off = !w16 && allow_fault && pick(6) == 0 ? (pick(2) ? far : 0u - far)
-                         : (uint32_t)(lo + (int32_t)pick((unsigned)(hi - lo)));
-            put(i, 0xB8u + (unsigned)d); put32(i, off);
+            u32 far = (1u << 23) + rnd() % ((1u << 31) - (1u << 23));
+            s32 lo = -(s32)((0x100 + d8) * 8), hi = (s32)((DATA_SIZE - 0x100 - d8 - 4) * 8);
+            u32 off = !w16 && allow_fault && pick(6) == 0 ? (pick(2) ? far : 0u - far)
+                         : (u32)(lo + (s32)pick((u32)(hi - lo)));
+            put(i, 0xB8u + (u32)d); put32(i, off);
             if (w16) put(i, 0x66);
             put(i, 0x0F); put(i, 0xA3u + 8u * pick(4));
-            put(i, 0x43u | (unsigned)d << 3); put(i, d8);
+            put(i, 0x43u | (u32)d << 3); put(i, d8);
             break;
         }
         case 18: put(i, 0x0F); put(i, 0xBCu + pick(2));                                                               /* bsf / bsr */
-                 if (pick(3)) put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); else memop(i, (unsigned)d, hard);
+                 if (pick(3)) put(i, 0xC0u | (u32)d << 3 | (u32)s); else memop(i, (u32)d, hard);
                  break;
-        case 19: { unsigned o2 = pick(2) ? 0xA4u : 0xACu, cl = pick(2);                                               /* shld / shrd; then */
+        case 19: { u32 o2 = pick(2) ? 0xA4u : 0xACu, cl = pick(2);                                                    /* shld / shrd; then */
             put(i, 0x0F); put(i, o2 + cl);                                                                            /* OF may be undefined */
-            if (pick(3)) put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); else memop(i, (unsigned)s, hard);
+            if (pick(3)) put(i, 0xC0u | (u32)s << 3 | (u32)d); else memop(i, (u32)s, hard);
             if (!cl) put(i, pick(40));
             put(i, 0x85); put(i, 0xC0); break; }
         case 20: put(i, 0xD7); break;                                                 /* xlat */
         case 21: put(i, 0x0F); put(i, 0xAE); memop(i, 3, hard); break;                /* stmxcsr */
         case 0: put(i, 0x9F); put(i, 0x80); put(i, 0xE4); put(i, 0xEF); break;        /* lahf; and ah, ~AF */
         case 1: put(i, 0x9E); break;                                                  /* sahf */
-        case 2: put(i, 0x87); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;  /* xchg r, r */
+        case 2: put(i, 0x87); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;            /* xchg r, r */
         case 3: put(i, 0x91u + pick(2)); break;                                       /* xchg eax, ecx / edx */
-        case 4: put(i, 0x0F); put(i, 0xC8u + (unsigned)d); break;                     /* bswap */
-        case 5: { unsigned k = k5[pick(5)];                                           /* shift by a count; then */
-            put(i, 0xC1); put(i, 0xC0u | k << 3 | (unsigned)d); put(i, pick(40));     /* OF is undefined */
-            put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d); break; }
-        case 6: { unsigned k = k5[pick(5)];                                           /* shift by cl */
-            put(i, 0xD3); put(i, 0xC0u | k << 3 | (unsigned)d);
-            put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d); break; }
-        case 7: put(i, 0xF7); put(i, 0xC0u | (4u + pick(2)) << 3 | (unsigned)s);      /* mul / imul */
+        case 4: put(i, 0x0F); put(i, 0xC8u + (u32)d); break;                          /* bswap */
+        case 5: { u32 k = k5[pick(5)];                                                /* shift by a count; then */
+            put(i, 0xC1); put(i, 0xC0u | k << 3 | (u32)d); put(i, pick(40));          /* OF is undefined */
+            put(i, 0x85); put(i, 0xC0u | (u32)d << 3 | (u32)d); break; }
+        case 6: { u32 k = k5[pick(5)];                                                /* shift by cl */
+            put(i, 0xD3); put(i, 0xC0u | k << 3 | (u32)d);
+            put(i, 0x85); put(i, 0xC0u | (u32)d << 3 | (u32)d); break; }
+        case 7: put(i, 0xF7); put(i, 0xC0u | (4u + pick(2)) << 3 | (u32)s);           /* mul / imul */
                 put(i, 0x85); put(i, 0xC0); break;
         case 8: switch (pick(3)) {
-                case 0: put(i, 0x31); put(i, 0xD2); put(i, 0xF7); put(i, 0xF0u | (unsigned)s); break;     /* div */
-                case 1: put(i, 0x99); put(i, 0xF7); put(i, 0xF8u | (unsigned)s); break;                   /* cdq; idiv */
+                case 0: put(i, 0x31); put(i, 0xD2); put(i, 0xF7); put(i, 0xF0u | (u32)s); break;          /* div */
+                case 1: put(i, 0x99); put(i, 0xF7); put(i, 0xF8u | (u32)s); break;                        /* cdq; idiv */
                 default: put(i, 0xC1); put(i, 0xFA); put(i, 30);                                          /* sar edx, 30: a 64-bit dividend */
-                         put(i, 0xF7); put(i, 0xF8u | (unsigned)s); break;
+                         put(i, 0xF7); put(i, 0xF8u | (u32)s); break;
                 }
                 break;
-        case 9: put(i, 0x6B); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); put(i, rimm());   /* imul r, r, imm */
-                put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d); break;
-        case 10: { unsigned k = k5[pick(5)];                                          /* shift [m] by cl */
+        case 9: put(i, 0x6B); put(i, 0xC0u | (u32)d << 3 | (u32)s); put(i, rimm());             /* imul r, r, imm */
+                put(i, 0x85); put(i, 0xC0u | (u32)d << 3 | (u32)d); break;
+        case 10: { u32 k = k5[pick(5)];                                               /* shift [m] by cl */
             put(i, 0xD3); memop(i, k, hard);
             put(i, 0x85); put(i, 0xC0); break; }
         case 11: put(i, 0x81); memop(i, 7, hard); put32(i, rimm()); break;            /* cmp [m], imm */
         case 12: put(i, 0xF7); memop(i, 0, hard); put32(i, rimm()); break;            /* test [m], imm */
         case 13: put(i, 0xFCu + pick(2)); break;                                      /* cld / std */
-        default: put(i, 0x0F); put(i, 0xAF); memop(i, (unsigned)d, hard);             /* imul r, [m] */
-                 put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d); break;
+        default: put(i, 0x0F); put(i, 0xAF); memop(i, (u32)d, hard);                  /* imul r, [m] */
+                 put(i, 0x85); put(i, 0xC0u | (u32)d << 3 | (u32)d); break;
         }
         break;
     }
     case 30: case 31: {                                                               /* read-modify-write */
         int hard = allow_fault && pick(6) == 0;
         switch (pick(7)) {
-        case 0: put(i, pick(8) << 3 | 1); memop(i, (unsigned)s, hard); break;         /* alu [m], r */
+        case 0: put(i, pick(8) << 3 | 1); memop(i, (u32)s, hard); break;              /* alu [m], r */
         case 1: put(i, pick(8) << 3); memop(i, pick(3), hard); break;                 /* alu [m], al/cl/dl */
-        case 2: put(i, 0x66); put(i, pick(8) << 3 | 1); memop(i, (unsigned)s, hard); break;   /* 16-bit */
+        case 2: put(i, 0x66); put(i, pick(8) << 3 | 1); memop(i, (u32)s, hard); break;        /* 16-bit */
         case 3: put(i, 0x83); memop(i, pick(8), hard); put(i, rimm()); break;         /* alu [m], imm8 */
         case 4: put(i, 0xFEu + pick(2)); memop(i, pick(2), hard); break;              /* inc / dec [m] */
         case 5: put(i, 0xF6u + pick(2)); memop(i, 2u + pick(2), hard); break;         /* not / neg [m] */
-        default: { static const uint8_t k[5] = { 0, 1, 4, 5, 7 };                     /* shift [m], 1 */
+        default: { static const u8 k[5] = { 0, 1, 4, 5, 7 };                          /* shift [m], 1 */
             put(i, 0xD0u + pick(2)); memop(i, k[pick(5)], hard); break; }
         }
         break;
@@ -444,9 +444,9 @@ static void gen(insn *i, int allow_fault)
              * into the data page, 64 bytes or more from its ends; a hard
              * one starts in its last bytes and runs over the end, or
              * starts where nothing is mapped. */
-            static const uint8_t sop[5] = { 0xA4, 0xAA, 0xA6, 0xAC, 0xAE };
-            unsigned k = pick(8), o = sop[k < 5 ? k : k & 1], rep = pick(3);
-            uint32_t a1 = DATA + 64 + pick(DATA_SIZE - 128), a2 = DATA + 64 + pick(DATA_SIZE - 128);
+            static const u8 sop[5] = { 0xA4, 0xAA, 0xA6, 0xAC, 0xAE };
+            u32 k = pick(8), o = sop[k < 5 ? k : k & 1], rep = pick(3);
+            u32 a1 = DATA + 64 + pick(DATA_SIZE - 128), a2 = DATA + 64 + pick(DATA_SIZE - 128);
             if (hard) { if (pick(2)) a2 = DATA + DATA_SIZE - 1 - pick(3); else a1 = pick(2) ? UNMAPPED : DATA + DATA_SIZE - 1 - pick(3); }
             put(i, 0xBE); put32(i, a1);                                               /* mov esi */
             put(i, 0xBF); put32(i, a2);                                               /* mov edi */
@@ -456,77 +456,77 @@ static void gen(insn *i, int allow_fault)
             put(i, o + pick(2));
             break;
         }
-        case 0: put(i, 0x89); memop(i, (unsigned)s, hard); break;                     /* mov [m], r */
-        case 1: put(i, 0x66); put(i, 0x89); memop(i, (unsigned)s, hard); break;
+        case 0: put(i, 0x89); memop(i, (u32)s, hard); break;                          /* mov [m], r */
+        case 1: put(i, 0x66); put(i, 0x89); memop(i, (u32)s, hard); break;
         case 2: put(i, 0x88); memop(i, pick(3), hard); break;
-        case 3: put(i, 0x8B); memop(i, (unsigned)d, hard); break;                     /* mov r, [m] */
-        case 4: put(i, 0x0F); put(i, 0xB6u + pick(2) + 8u * pick(2)); memop(i, (unsigned)d, hard); break;  /* movzx / movsx */
+        case 3: put(i, 0x8B); memop(i, (u32)d, hard); break;                          /* mov r, [m] */
+        case 4: put(i, 0x0F); put(i, 0xB6u + pick(2) + 8u * pick(2)); memop(i, (u32)d, hard); break;       /* movzx / movsx */
         case 5: put(i, 0xC7); memop(i, 0, hard); put32(i, rimm()); break;             /* mov [m], imm */
-        case 6: put(i, 0xFF); memop(i, 6, hard); put(i, 0x58u + (unsigned)d); break;  /* push [m]; pop r */
+        case 6: put(i, 0xFF); memop(i, 6, hard); put(i, 0x58u + (u32)d); break;       /* push [m]; pop r */
         case 7: put(i, 0x0F); put(i, 0x90u + pick(16)); memop(i, 0, hard); break;     /* setcc [m] */
-        case 8: put(i, 0x0F); put(i, 0x40u + pick(16)); memop(i, (unsigned)d, hard); break;   /* cmovcc r, [m] */
-        default: { static const uint8_t ops[6][2] = { { 0xD9, 3 }, { 0xDD, 3 }, { 0xD9, 0 }, { 0xDB, 3 }, { 0xDF, 0 }, { 0xD8, 2 } };
-            unsigned k = pick(6);                     /* fstp m32/m64, fld m32, fistp m32, fild m16, fcom m32 */
+        case 8: put(i, 0x0F); put(i, 0x40u + pick(16)); memop(i, (u32)d, hard); break;        /* cmovcc r, [m] */
+        default: { static const u8 ops[6][2] = { { 0xD9, 3 }, { 0xDD, 3 }, { 0xD9, 0 }, { 0xDB, 3 }, { 0xDF, 0 }, { 0xD8, 2 } };
+            u32 k = pick(6);                          /* fstp m32/m64, fld m32, fistp m32, fild m16, fcom m32 */
             put(i, ops[k][0]); memop(i, ops[k][1], hard); break; }
         }
         break;
     }
     case 0: case 1: case 2:                       /* alu r, r */
-        put(i, pick(8) << 3 | 1); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;
+        put(i, pick(8) << 3 | 1); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;
     case 3: case 4:                               /* alu r, imm8 / imm32 */
-        if (pick(2)) { put(i, 0x83); put(i, 0xC0u | pick(8) << 3 | (unsigned)d); put(i, rimm()); }
-        else { put(i, 0x81); put(i, 0xC0u | pick(8) << 3 | (unsigned)d); put32(i, rimm()); }
+        if (pick(2)) { put(i, 0x83); put(i, 0xC0u | pick(8) << 3 | (u32)d); put(i, rimm()); }
+        else { put(i, 0x81); put(i, 0xC0u | pick(8) << 3 | (u32)d); put32(i, rimm()); }
         break;
-    case 5: put(i, 0x85); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;   /* test */
-    case 6: put(i, (pick(2) ? 0x40u : 0x48u) + (unsigned)d); break;                  /* inc / dec */
-    case 7: put(i, 0xF7); put(i, 0xC0u | (2u + pick(2)) << 3 | (unsigned)d); break;  /* not / neg */
-    case 8: put(i, 0x89); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break;     /* mov r, r */
-    case 9: put(i, 0xB8u + (unsigned)d); put32(i, rimm()); break;                    /* mov r, imm */
+    case 5: put(i, 0x85); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;             /* test */
+    case 6: put(i, (pick(2) ? 0x40u : 0x48u) + (u32)d); break;                       /* inc / dec */
+    case 7: put(i, 0xF7); put(i, 0xC0u | (2u + pick(2)) << 3 | (u32)d); break;       /* not / neg */
+    case 8: put(i, 0x89); put(i, 0xC0u | (u32)s << 3 | (u32)d); break;               /* mov r, r */
+    case 9: put(i, 0xB8u + (u32)d); put32(i, rimm()); break;                         /* mov r, imm */
     case 10:                                                                          /* lea */
-        put(i, 0x8D); put(i, 0x44u | (unsigned)d << 3);
-        put(i, pick(4) << 6 | (unsigned)freg() << 3 | (unsigned)freg()); put(i, rnd());
+        put(i, 0x8D); put(i, 0x44u | (u32)d << 3);
+        put(i, pick(4) << 6 | (u32)freg() << 3 | (u32)freg()); put(i, rnd());
         break;
     case 11: {                                                                        /* shift / rotate by 1 */
-        static const uint8_t k[5] = { 0, 1, 4, 5, 7 };
-        put(i, 0xD1); put(i, 0xC0u | (unsigned)k[pick(5)] << 3 | (unsigned)d);
+        static const u8 k[5] = { 0, 1, 4, 5, 7 };
+        put(i, 0xD1); put(i, 0xC0u | (u32)k[pick(5)] << 3 | (u32)d);
         break;
     }
     case 12: put(i, 0x0F); put(i, 0x90u + pick(16)); put(i, 0xC0u | pick(3)); break; /* setcc al/cl/dl */
-    case 13: put(i, 0x0F); put(i, 0x40u + pick(16)); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s); break;
+    case 13: put(i, 0x0F); put(i, 0x40u + pick(16)); put(i, 0xC0u | (u32)d << 3 | (u32)s); break;
     case 14: case 15: {                                                               /* memory */
-        static const uint8_t ops[6] = { 0x8B, 0x89, 0x03, 0x01, 0x2B, 0x39 };
-        put(i, ops[pick(6)]); put(i, 0x43u | (unsigned)d << 3); put(i, pick(120));
+        static const u8 ops[6] = { 0x8B, 0x89, 0x03, 0x01, 0x2B, 0x39 };
+        put(i, ops[pick(6)]); put(i, 0x43u | (u32)d << 3); put(i, pick(120));
         break;
     }
-    case 16: put(i, 0x9C); put(i, 0x58u + (unsigned)d);                               /* pushf; pop r */
-             put(i, 0x81); put(i, 0xE0u | (unsigned)d); put32(i, ~0x10u);             /* and r, ~AF */
-             put(i, 0x50u + (unsigned)d); put(i, 0x58u + (unsigned)d); break;         /* push r; pop r, so the
+    case 16: put(i, 0x9C); put(i, 0x58u + (u32)d);                                    /* pushf; pop r */
+             put(i, 0x81); put(i, 0xE0u | (u32)d); put32(i, ~0x10u);                  /* and r, ~AF */
+             put(i, 0x50u + (u32)d); put(i, 0x58u + (u32)d); break;                   /* push r; pop r, so the
                                                     stack slot holds the masked value too */
-    case 17: put(i, 0x50u + (unsigned)s); put(i, 0x58u + (unsigned)d); break;          /* push; pop */
+    case 17: put(i, 0x50u + (u32)s); put(i, 0x58u + (u32)d); break;                    /* push; pop */
     case 18: put(i, pick(2) ? 0xF8 : 0xF9); break;                                    /* clc / stc */
     case 19: put(i, 0xF5); break;                                                     /* cmc */
     case 20:
-        if (allow_fault && pick(4) == 0) { put(i, 0x8B); put(i, 0x45u | (unsigned)d << 3); put(i, pick(64)); break; }
-        put(i, 0x0F); put(i, 0xAF); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)s);   /* imul: then */
-        put(i, 0x85); put(i, 0xC0u | (unsigned)d << 3 | (unsigned)d);                 /* test, as */
+        if (allow_fault && pick(4) == 0) { put(i, 0x8B); put(i, 0x45u | (u32)d << 3); put(i, pick(64)); break; }
+        put(i, 0x0F); put(i, 0xAF); put(i, 0xC0u | (u32)d << 3 | (u32)s);             /* imul: then */
+        put(i, 0x85); put(i, 0xC0u | (u32)d << 3 | (u32)d);                           /* test, as */
         break;                                                                        /* SF ZF PF are undefined */
     case 22: case 23: {                                                               /* x87 memory */
-        static const uint8_t ops[8][2] = {
+        static const u8 ops[8][2] = {
             { 0xD9, 0 }, { 0xDD, 0 },                 /* fld m32 / m64 */
             { 0xD8, 0 }, { 0xD8, 1 }, { 0xD8, 4 }, { 0xDC, 6 },   /* fadd fmul fsub m32, fdiv m64 */
             { 0xD9, 3 }, { 0xDD, 2 }                  /* fstp m32, fst m64 */
         };
-        unsigned k = pick(8), base = 3;               /* [ebx+d8] */
+        u32 k = pick(8), base = 3;                    /* [ebx+d8] */
         if (allow_fault && pick(8) == 0) base = 5;    /* [ebp+d8]: faults */
-        put(i, ops[k][0]); put(i, 0x40u | (unsigned)ops[k][1] << 3 | base); put(i, pick(120));
+        put(i, ops[k][0]); put(i, 0x40u | (u32)ops[k][1] << 3 | base); put(i, pick(120));
         break;
     }
     case 24: case 25: {                                                               /* x87 registers */
-        static const uint8_t ops[8] = { 0xC0, 0xC8, 0xE0, 0xF8 };   /* fadd fmul fsub fdivr st, st(i) */
+        static const u8 ops[8] = { 0xC0, 0xC8, 0xE0, 0xF8 };        /* fadd fmul fsub fdivr st, st(i) */
         switch (pick(9)) {
         case 6: put(i, 0xD9); memop(i, 6, allow_fault && pick(4) == 0); break;        /* fnstenv */
         case 7: {                                                    /* fnstenv, fldenv of the same */
-            unsigned d8 = pick(100);
+            u32 d8 = pick(100);
             put(i, 0xD9); put(i, 0x73); put(i, d8);
             put(i, 0xD9); put(i, 0x63); put(i, d8);
             break;
@@ -537,7 +537,7 @@ static void gen(insn *i, int allow_fault)
         case 2: put(i, 0xD9); put(i, 0xC8u + pick(8)); break;       /* fxch */
         case 3: put(i, 0xD9); put(i, 0xC0u + pick(8)); break;       /* fld st(i) */
         case 4: put(i, 0xDD); put(i, 0xD8u + pick(2)); break;       /* fstp st(0) / st(1) */
-        default: { static const uint8_t c[5] = { 0xE8, 0xEE, 0xE0, 0xE1, 0xFA };   /* fld1 fldz fchs fabs fsqrt */
+        default: { static const u8 c[5] = { 0xE8, 0xEE, 0xE0, 0xE1, 0xFA };        /* fld1 fldz fchs fabs fsqrt */
             put(i, 0xD9); put(i, c[pick(5)]); break; }
         }
         break;
@@ -545,19 +545,19 @@ static void gen(insn *i, int allow_fault)
     case 26: put(i, pick(2) ? 0xDB : 0xDF); put(i, 0xF0u + pick(8)); break;           /* fcomi / fcomip */
     case 27: put(i, 0xDF); put(i, 0xE0); break;                                       /* fnstsw ax */
     case 28: put(i, 0xDA); put(i, 0xC0u + pick(4) * 8 + pick(8)); break;              /* fcmovcc */
-    default: put(i, (pick(2) ? 0x11u : 0x19u)); put(i, 0xC0u | (unsigned)s << 3 | (unsigned)d); break; /* adc/sbb */
+    default: put(i, (pick(2) ? 0x11u : 0x19u)); put(i, 0xC0u | (u32)s << 3 | (u32)d); break; /* adc/sbb */
     }
 }
 
 typedef struct {
     b32_exit reason;
-    uint32_t eip, regs[8], flags, fault;
-    uint64_t count;
-    uint8_t data[DATA_SIZE], rdonly[RDONLY_SIZE], smc[128], stack[256], fx[512], cross[64], top[256];
+    u32 eip, regs[8], flags, fault;
+    u64 count;
+    u8 data[DATA_SIZE], rdonly[RDONLY_SIZE], smc[128], stack[256], fx[512], cross[64], top[256];
 } state;
 
-static uint32_t init_regs[8], init_flags;
-static uint8_t init_data[DATA_SIZE], init_fx[512];
+static u32 init_regs[8], init_flags;
+static u8 init_data[DATA_SIZE], init_fx[512];
 
 static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
 {
@@ -595,7 +595,7 @@ static void run(b32_cpu *cpu, b32_mem *mem, int jit, state *out)
     b32_cpu_get_fxstate(cpu, out->fx);
 }
 
-static void dump(const uint8_t *code, int len)
+static void dump(const u8 *code, int len)
 {
     int k;
     for (k = 0; k < len; k++) printf("%02x", code[k]);
@@ -610,7 +610,7 @@ int main(int argc, char **argv)
     b32_mem *mem;
     b32_cpu *cpu;
     static state s1, s2;
-    static uint8_t pristine_fx[512];
+    static u8 pristine_fx[512];
     rng = 0x9E3779B97F4A7C15ull;
     for (a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "-n") && a + 1 < argc) n = atol(argv[++a]);
@@ -640,7 +640,7 @@ int main(int argc, char **argv)
     }
 
     for (p = 0; p < n; p++) {
-        uint8_t code[4096] = { 0xDB, 0xE3 };                     /* fninit */
+        u8 code[4096] = { 0xDB, 0xE3 };                          /* fninit */
         int len = 2, count = 1 + (int)pick(40), k, r;
         for (k = 0; k < count; k++) {
             insn i;
@@ -649,16 +649,16 @@ int main(int argc, char **argv)
                 /* jcc, or one of the loop family, over the next instruction */
                 insn skip;
                 gen(&skip, 0);
-                code[len++] = (uint8_t)(pick(5) ? 0x70u + pick(16) : 0xE0u + pick(4));
-                code[len++] = (uint8_t)skip.n;
+                code[len++] = (u8)(pick(5) ? 0x70u + pick(16) : 0xE0u + pick(4));
+                code[len++] = (u8)skip.n;
                 memcpy(code + len, skip.b, (size_t)skip.n);
                 len += skip.n;
             } else if (pick(8) == 0) {
                 /* calls, returns and jumps through registers and memory:
                  * each goes on at the instruction after it */
                 insn t;
-                unsigned rr = (unsigned)freg(), rp = (unsigned)freg(), d8 = pick(120);
-                uint32_t at = CODE + (uint32_t)len;
+                u32 rr = (u32)freg(), rp = (u32)freg(), d8 = pick(120);
+                u32 at = CODE + (u32)len;
                 t.n = 0;
                 switch (pick(8)) {
                 case 0: put(&t, 0xE8); put32(&t, 0); put(&t, 0x58u + rp); break;                 /* call; pop */
@@ -681,7 +681,7 @@ int main(int argc, char **argv)
                  * ecx alone; then loop / loope / loopne or dec ecx; jnz */
                 static const int lr[4] = { EAX, EDX, ESI, EDI };
                 insn t;
-                unsigned ld = (unsigned)lr[pick(4)], ls = (unsigned)freg();
+                u32 ld = (u32)lr[pick(4)], ls = (u32)freg();
                 t.n = 0;
                 put(&t, 0xB9); put32(&t, 1 + pick(4));
                 switch (pick(4)) {
@@ -690,8 +690,8 @@ int main(int argc, char **argv)
                 case 2: put(&t, 0x01); put(&t, 0x43u | ld << 3); put(&t, pick(120)); break;      /* add [ebx+d8], r */
                 default: put(&t, 0xD1); put(&t, 0xC0u | ld); break;                              /* rol r, 1 */
                 }
-                if (pick(3)) { put(&t, 0xE0u + pick(3)); put(&t, (unsigned)(5 - t.n - 1)); }     /* back to the instruction */
-                else { put(&t, 0x49); put(&t, 0x75); put(&t, (unsigned)(5 - t.n - 1)); }
+                if (pick(3)) { put(&t, 0xE0u + pick(3)); put(&t, (u32)(5 - t.n - 1)); }          /* back to the instruction */
+                else { put(&t, 0x49); put(&t, 0x75); put(&t, (u32)(5 - t.n - 1)); }
                 memcpy(code + len, t.b, (size_t)t.n);
                 len += t.n;
             }
@@ -701,9 +701,9 @@ int main(int argc, char **argv)
         code[len++] = 0xF4;                                       /* hlt */
         if (one) {
             for (len = 0; one[2 * len] && one[2 * len + 1] && len < (int)sizeof code; len++) {
-                unsigned v;
+                u32 v;
                 if (sscanf(one + 2 * len, "%2x", &v) != 1) break;
-                code[len] = (uint8_t)v;
+                code[len] = (u8)v;
             }
         }
         b32_mem_write(mem, CODE, code, (size_t)len);
@@ -713,22 +713,22 @@ int main(int argc, char **argv)
         init_regs[ESP] = STACK + STACK_SIZE - 64;
         init_regs[EBP] = UNMAPPED;
         init_flags = 0x2u | (rnd() & (FLAGS_CMP & ~0x0400u));
-        for (k = 0; k < DATA_SIZE; k++) init_data[k] = (uint8_t)rnd();
+        for (k = 0; k < DATA_SIZE; k++) init_data[k] = (u8)rnd();
         {
             /* floats and doubles the SSE instructions can do something
              * with, next to the random bits; then the xmm registers and
              * an MXCSR with some rounding mode, DAZ and FTZ and (rarely)
              * an unmasked exception */
-            static const float fv[8] = { 0.0f, 1.0f, -2.5f, 3.0e10f, 1.0e-40f, -7.0f, 100.25f, 0.1f };
-            static const double dv[8] = { 0.0, 1.0, -2.5, 3.0e200, 1.0e-310, -7.0, 100.25, 0.1 };
-            uint32_t mx = 0x1F80u | pick(4) << 13 | pick(2) << 6 | pick(2) << 15;
+            static const f32 fv[8] = { 0.0f, 1.0f, -2.5f, 3.0e10f, 1.0e-40f, -7.0f, 100.25f, 0.1f };
+            static const f64 dv[8] = { 0.0, 1.0, -2.5, 3.0e200, 1.0e-310, -7.0, 100.25, 0.1 };
+            u32 mx = 0x1F80u | pick(4) << 13 | pick(2) << 6 | pick(2) << 15;
             if (pick(16) == 0) mx &= ~(0x80u << pick(6));
             for (k = 0; k < 8; k++) {
                 if (pick(2)) memcpy(init_data + 0x100 + 4 * k, &fv[pick(8)], 4);
                 if (pick(2)) memcpy(init_data + 0x140 + 8 * k, &dv[pick(8)], 8);
             }
             memcpy(init_fx, pristine_fx, 512);
-            for (k = 0; k < 128; k++) init_fx[160 + k] = (uint8_t)rnd();
+            for (k = 0; k < 128; k++) init_fx[160 + k] = (u8)rnd();
             for (k = 0; k < 8; k++) {
                 if (pick(2)) memcpy(init_fx + 160 + 16 * k + 4 * pick(4), &fv[pick(8)], 4);
                 if (pick(2)) memcpy(init_fx + 160 + 16 * k + 8 * pick(2), &dv[pick(8)], 8);
@@ -738,7 +738,7 @@ int main(int argc, char **argv)
             for (k = 0; k < 8; k++) {
                 int b;
                 if (pick(4) == 0) continue;
-                for (b = 0; b < 10; b++) init_fx[32 + 16 * k + b] = (uint8_t)rnd();
+                for (b = 0; b < 10; b++) init_fx[32 + 16 * k + b] = (u8)rnd();
             }
         }
 

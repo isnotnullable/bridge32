@@ -12,3 +12,9 @@ Merge from the command line, with the commit times in UTC. Do not use the merge 
 ## Describing machines
 
 Name the machines that figures were measured on by kind, not by part: "a Zen+ desktop (Windows)", "a Linux Xeon", "Windows CI (AMD EPYC)". Leave out exact CPU models, GPUs, memory size, display resolution, driver versions and OS build numbers, in files and in pull request descriptions alike.
+
+## Type names
+
+Use bridge32's short names for fixed-size types, from `include/bridge32/types.h`: `u8`, `u16`, `u32`, `u64` for unsigned integers, `s8` to `s64` for signed ones, `f32` and `f64` for `float` and `double`, and `b32` for a 32-bit truth value (0 false, anything else true; use it for flags and for functions that answer yes or no). The public headers use them too. Plain `int` stays for counts, indices and status values, and `size_t` for sizes of host memory.
+
+Code built for the 32-bit guest (the test DLLs, `tests/bench/dll`, the native comparison programs and `tests/insn`'s reference generator) keeps the `<stdint.h>` names, since it is written as an ordinary Windows or 32-bit program would be.

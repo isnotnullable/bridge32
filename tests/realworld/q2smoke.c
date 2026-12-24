@@ -37,20 +37,20 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-static double now_s(void)
+static f64 now_s(void)
 {
     LARGE_INTEGER f, c;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&c);
-    return (double)c.QuadPart / (double)f.QuadPart;
+    return (f64)c.QuadPart / (f64)f.QuadPart;
 }
 #else
 #include <time.h>
-static double now_s(void)
+static f64 now_s(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+    return (f64)ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 #endif
 
@@ -91,8 +91,8 @@ enum { UC_MSEC = 0, UC_BUTTONS = 1, UC_ANGLES = 2, UC_FORWARD = 8, UC_SIDE = 10,
 
 static b32_process *P;
 static b32_mem *M;
-static uint32_t ge;            /* game_export_t */
-static uint32_t nullsurf;      /* csurface_t for traces */
+static u32 ge;                 /* game_export_t */
+static u32 nullsurf;           /* csurface_t for traces */
 static int verbose, failed, nprints, nconfig, nwrites, nmulticast, nunicast, ncommands;
 static const char *game_error;
 
@@ -100,33 +100,33 @@ static const char *game_error;
 static char *models[MAX_NAMES], *sounds[MAX_NAMES], *images[MAX_NAMES];
 static int nmodels, nsounds, nimages;
 
-typedef struct { uint32_t addr; int tag; } tagged;
+typedef struct { u32 addr; int tag; } tagged;
 static tagged *tags;
 static int ntags, captags;
 
-typedef struct { char *name; uint32_t addr; } cvar_entry;
+typedef struct { char *name; u32 addr; } cvar_entry;
 static cvar_entry cvars[256];
 static int ncvars;
 
 #define MAX_TOKENS 16
-static uint32_t tok_addr[MAX_TOKENS], args_addr;
+static u32 tok_addr[MAX_TOKENS], args_addr;
 static int ntok;
 
-static uint32_t rd32(uint32_t a) { uint32_t v = 0; b32_mem_read(M, a, &v, 4); return v; }
-static void wr32(uint32_t a, uint32_t v) { b32_mem_write(M, a, &v, 4); }
-static float rdf(uint32_t a) { float v = 0; b32_mem_read(M, a, &v, 4); return v; }
-static void wrf(uint32_t a, float v) { b32_mem_write(M, a, &v, 4); }
-static int16_t rd16(uint32_t a) { int16_t v = 0; b32_mem_read(M, a, &v, 2); return v; }
-static void wr16(uint32_t a, int16_t v) { b32_mem_write(M, a, &v, 2); }
-static void rdvec(uint32_t a, float v[3]) { if (a) b32_mem_read(M, a, v, 12); else v[0] = v[1] = v[2] = 0; }
-static void wrvec(uint32_t a, const float v[3]) { b32_mem_write(M, a, v, 12); }
+static u32 rd32(u32 a) { u32 v = 0; b32_mem_read(M, a, &v, 4); return v; }
+static void wr32(u32 a, u32 v) { b32_mem_write(M, a, &v, 4); }
+static f32 rdf(u32 a) { f32 v = 0; b32_mem_read(M, a, &v, 4); return v; }
+static void wrf(u32 a, f32 v) { b32_mem_write(M, a, &v, 4); }
+static s16 rd16(u32 a) { s16 v = 0; b32_mem_read(M, a, &v, 2); return v; }
+static void wr16(u32 a, s16 v) { b32_mem_write(M, a, &v, 2); }
+static void rdvec(u32 a, f32 v[3]) { if (a) b32_mem_read(M, a, v, 12); else v[0] = v[1] = v[2] = 0; }
+static void wrvec(u32 a, const f32 v[3]) { b32_mem_write(M, a, v, 12); }
 
-static uint32_t edicts(void) { return rd32(ge + GE_EDICTS); }
-static uint32_t edict_size(void) { return rd32(ge + GE_EDICT_SIZE); }
-static uint32_t edict(int n) { return edicts() + (uint32_t)n * edict_size(); }
+static u32 edicts(void) { return rd32(ge + GE_EDICTS); }
+static u32 edict_size(void) { return rd32(ge + GE_EDICT_SIZE); }
+static u32 edict(int n) { return edicts() + (u32)n * edict_size(); }
 static int num_edicts(void) { return (int)rd32(ge + GE_NUM_EDICTS); }
 
-static b32_val V(uint32_t u) { b32_val v; memset(&v, 0, sizeof v); v.u = u; return v; }
+static b32_val V(u32 u) { b32_val v; memset(&v, 0, sizeof v); v.u = u; return v; }
 
 static void report(const char *kind, const char *text)
 {
@@ -163,7 +163,7 @@ static void gi_ignore(b32_process *p, void *u, const b32_val *a, b32_val *r) { (
 static void gi_configstring(b32_process *p, void *u, const b32_val *a, b32_val *r)
 { (void)p; (void)u; (void)a; (void)r; nconfig++; }
 
-static int name_index(char **table, int *n, uint32_t s)
+static int name_index(char **table, int *n, u32 s)
 {
     const char *name = s ? b32_process_str(P, s) : NULL;
     int i;
@@ -181,9 +181,9 @@ static void gi_soundindex(b32_process *p, void *u, const b32_val *a, b32_val *r)
 static void gi_imageindex(b32_process *p, void *u, const b32_val *a, b32_val *r)
 { (void)p; (void)u; r->i = name_index(images, &nimages, a[0].p); }
 
-static void link_bounds(uint32_t e)
+static void link_bounds(u32 e)
 {
-    float org[3], mn[3], mx[3], v[3];
+    f32 org[3], mn[3], mx[3], v[3];
     int i;
     rdvec(e + ED_ORIGIN, org);
     rdvec(e + ED_MINS, mn);
@@ -198,13 +198,13 @@ static void link_bounds(uint32_t e)
 
 static void gi_setmodel(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
-    uint32_t e = a[0].p;
+    u32 e = a[0].p;
     const char *name = a[1].p ? b32_process_str(p, a[1].p) : "";
     (void)u; (void)r;
-    wr32(e + ED_MODELINDEX, (uint32_t)name_index(models, &nmodels, a[1].p));
+    wr32(e + ED_MODELINDEX, (u32)name_index(models, &nmodels, a[1].p));
     if (name && name[0] == '*') {
         /* a brush model: no BSP here, so a 64-unit block */
-        float mn[3] = { -32, -32, 0 }, mx[3] = { 32, 32, 64 };
+        f32 mn[3] = { -32, -32, 0 }, mx[3] = { 32, 32, 64 };
         wrvec(e + ED_MINS, mn);
         wrvec(e + ED_MAXS, mx);
         link_bounds(e);
@@ -214,11 +214,11 @@ static void gi_setmodel(b32_process *p, void *u, const b32_val *a, b32_val *r)
 /* the floor: everything below z = 0 is solid */
 static void gi_trace(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
-    float start[3], mins[3], end[3], endpos[3], normal[3] = { 0, 0, 1 };
-    float sb, eb, frac = 1;
-    uint8_t *t = (uint8_t *)r->h;
-    int32_t one = 1, solid = 1;
-    uint32_t ent = edicts();
+    f32 start[3], mins[3], end[3], endpos[3], normal[3] = { 0, 0, 1 };
+    f32 sb, eb, frac = 1;
+    u8 *t = (u8 *)r->h;
+    s32 one = 1, solid = 1;
+    u32 ent = edicts();
     int i;
     (void)p; (void)u;
     rdvec(a[0].p, start);
@@ -250,7 +250,7 @@ static void gi_trace(b32_process *p, void *u, const b32_val *a, b32_val *r)
 
 static void gi_pointcontents(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
-    float v[3];
+    f32 v[3];
     (void)p; (void)u;
     rdvec(a[0].p, v);
     r->i = v[2] < 0 ? 1 : 0;
@@ -260,7 +260,7 @@ static void gi_true(b32_process *p, void *u, const b32_val *a, b32_val *r) { (vo
 
 static void gi_linkentity(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
-    uint32_t e = a[0].p;
+    u32 e = a[0].p;
     (void)p; (void)u; (void)r;
     link_bounds(e);
     wr32(e + ED_LINKCOUNT, rd32(e + ED_LINKCOUNT) + 1);
@@ -268,13 +268,13 @@ static void gi_linkentity(b32_process *p, void *u, const b32_val *a, b32_val *r)
 
 static void gi_boxedicts(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
-    float mn[3], mx[3], emn[3], emx[3];
+    f32 mn[3], mx[3], emn[3], emx[3];
     int i, k, n = 0, max = a[3].i, area = a[4].i;
     (void)p; (void)u;
     rdvec(a[0].p, mn);
     rdvec(a[1].p, mx);
     for (i = 1; i < num_edicts() && n < max; i++) {
-        uint32_t e = edict(i);
+        u32 e = edict(i);
         int solid = (int)rd32(e + ED_SOLID);
         if (!rd32(e + ED_INUSE)) continue;
         if (area == AREA_TRIGGERS ? solid != SOLID_TRIGGER : solid != SOLID_BBOX && solid != SOLID_BSP) continue;
@@ -282,7 +282,7 @@ static void gi_boxedicts(b32_process *p, void *u, const b32_val *a, b32_val *r)
         rdvec(e + ED_ABSMAX, emx);
         for (k = 0; k < 3; k++) if (emn[k] > mx[k] || emx[k] < mn[k]) break;
         if (k < 3) continue;
-        wr32(a[2].p + 4u * (uint32_t)n++, e);
+        wr32(a[2].p + 4u * (u32)n++, e);
     }
     r->i = n;
 }
@@ -290,14 +290,14 @@ static void gi_boxedicts(b32_process *p, void *u, const b32_val *a, b32_val *r)
 /* player movement on the floor: no physics, just walking */
 static void gi_pmove(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
-    uint32_t pm = a[0].p, cmd = pm + PM_CMD;
-    float ang[3], mins[3] = { -16, -16, -24 }, maxs[3] = { 16, 16, 32 };
-    float fwd = rd16(cmd + UC_FORWARD), side = rd16(cmd + UC_SIDE);
-    float msec = (float)(uint8_t)(rd32(cmd) & 0xff);
-    float yaw, vx, vy, len;
+    u32 pm = a[0].p, cmd = pm + PM_CMD;
+    f32 ang[3], mins[3] = { -16, -16, -24 }, maxs[3] = { 16, 16, 32 };
+    f32 fwd = rd16(cmd + UC_FORWARD), side = rd16(cmd + UC_SIDE);
+    f32 msec = (f32)(u8)(rd32(cmd) & 0xff);
+    f32 yaw, vx, vy, len;
     int i;
     (void)p; (void)u; (void)r;
-    for (i = 0; i < 3; i++) ang[i] = (float)(rd16(cmd + UC_ANGLES + 2u * i) + rd16(pm + PM_DELTA + 2u * i)) * (360.0f / 65536);
+    for (i = 0; i < 3; i++) ang[i] = (f32)(rd16(cmd + UC_ANGLES + 2u * i) + rd16(pm + PM_DELTA + 2u * i)) * (360.0f / 65536);
     wrvec(pm + PM_VIEWANGLES, ang);
     if (rd32(pm + PM_TYPE) == 0) {
         yaw = ang[1] * 3.14159265f / 180;
@@ -305,11 +305,11 @@ static void gi_pmove(b32_process *p, void *u, const b32_val *a, b32_val *r)
         vy = fwd * sinf(yaw) - side * cosf(yaw);
         len = sqrtf(vx * vx + vy * vy);
         if (len > 300) { vx *= 300 / len; vy *= 300 / len; }
-        wr16(pm + PM_ORIGIN + 0, (int16_t)(rd16(pm + PM_ORIGIN + 0) + (int)(vx * msec / 1000 * 8)));
-        wr16(pm + PM_ORIGIN + 2, (int16_t)(rd16(pm + PM_ORIGIN + 2) + (int)(vy * msec / 1000 * 8)));
+        wr16(pm + PM_ORIGIN + 0, (s16)(rd16(pm + PM_ORIGIN + 0) + (int)(vx * msec / 1000 * 8)));
+        wr16(pm + PM_ORIGIN + 2, (s16)(rd16(pm + PM_ORIGIN + 2) + (int)(vy * msec / 1000 * 8)));
         wr16(pm + PM_ORIGIN + 4, 24 * 8);
-        wr16(pm + PM_VELOCITY + 0, (int16_t)(vx * 8));
-        wr16(pm + PM_VELOCITY + 2, (int16_t)(vy * 8));
+        wr16(pm + PM_VELOCITY + 0, (s16)(vx * 8));
+        wr16(pm + PM_VELOCITY + 2, (s16)(vy * 8));
         wr16(pm + PM_VELOCITY + 4, 0);
         b32_mem_write(M, pm + PM_FLAGS, "\x04", 1);   /* on the ground */
     }
@@ -331,7 +331,7 @@ static void gi_write(b32_process *p, void *u, const b32_val *a, b32_val *r)
 
 static void gi_tagmalloc(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
-    uint32_t m = b32_process_calloc(p, a[0].u ? a[0].u : 1);
+    u32 m = b32_process_calloc(p, a[0].u ? a[0].u : 1);
     (void)u;
     if (!m) { r->p = 0; return; }
     if (ntags == captags) {
@@ -366,27 +366,27 @@ static void gi_freetags(b32_process *p, void *u, const b32_val *a, b32_val *r)
             i++;
 }
 
-static void cvar_store(uint32_t cv, const char *value)
+static void cvar_store(u32 cv, const char *value)
 {
     b32_process_free(P, rd32(cv + CV_STRING));
     wr32(cv + CV_STRING, b32_process_strdup(P, value));
-    wrf(cv + CV_VALUE, (float)atof(value));
+    wrf(cv + CV_VALUE, (f32)atof(value));
     wr32(cv + CV_MODIFIED, 1);
 }
-static uint32_t cvar_find(const char *name)
+static u32 cvar_find(const char *name)
 {
     int i;
     for (i = 0; i < ncvars; i++) if (!strcmp(cvars[i].name, name)) return cvars[i].addr;
     return 0;
 }
-static uint32_t cvar_get(const char *name, const char *value, int flags)
+static u32 cvar_get(const char *name, const char *value, int flags)
 {
-    uint32_t cv = cvar_find(name);
-    if (cv) { wr32(cv + CV_FLAGS, rd32(cv + CV_FLAGS) | (uint32_t)flags); return cv; }
+    u32 cv = cvar_find(name);
+    if (cv) { wr32(cv + CV_FLAGS, rd32(cv + CV_FLAGS) | (u32)flags); return cv; }
     if (ncvars == 256 || !value) return 0;
     cv = b32_process_calloc(P, CV_SIZE);
     wr32(cv + CV_NAME, b32_process_strdup(P, name));
-    wr32(cv + CV_FLAGS, (uint32_t)flags);
+    wr32(cv + CV_FLAGS, (u32)flags);
     if (ncvars) wr32(cv + CV_NEXT, cvars[ncvars - 1].addr);
     cvar_store(cv, value);
     cvars[ncvars].name = (char *)malloc(strlen(name) + 1);
@@ -394,7 +394,7 @@ static uint32_t cvar_get(const char *name, const char *value, int flags)
     cvars[ncvars++].addr = cv;
     return cv;
 }
-static float cvar_value(const char *name) { uint32_t cv = cvar_find(name); return cv ? rdf(cv + CV_VALUE) : 0; }
+static f32 cvar_value(const char *name) { u32 cv = cvar_find(name); return cv ? rdf(cv + CV_VALUE) : 0; }
 
 static void gi_cvar(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
@@ -406,7 +406,7 @@ static void gi_cvar(b32_process *p, void *u, const b32_val *a, b32_val *r)
 static void gi_cvar_set(b32_process *p, void *u, const b32_val *a, b32_val *r)
 {
     char name[256];
-    uint32_t cv;
+    u32 cv;
     (void)u;
     snprintf(name, sizeof name, "%s", b32_process_str(p, a[0].p));
     cv = cvar_get(name, "", 0);
@@ -462,18 +462,18 @@ static int gcall(int slot, const char *sig, const b32_val *a, b32_val *r, const 
 {
     b32_exit_info info;
     b32_val dummy;
-    uint32_t fn = rd32(ge + (uint32_t)slot);
+    u32 fn = rd32(ge + (u32)slot);
     if (failed) return 0;
     if (b32_process_call_sig(P, fn, B32_CC_CDECL, sig, a, r ? r : &dummy, &info) != B32_EXIT_NONE) {
         if (!game_error)
-            printf("  %s stopped: exit %d at %08x: %s\n", what, (int)info.reason, (unsigned)info.eip, b32_process_error_text(P));
+            printf("  %s stopped: exit %d at %08x: %s\n", what, (int)info.reason, (u32)info.eip, b32_process_error_text(P));
         failed = 1;
         return 0;
     }
     return 1;
 }
 
-static void client_command(uint32_t ent, const char *line)
+static void client_command(u32 ent, const char *line)
 {
     b32_val a[1];
     report("client command", line);
@@ -493,7 +493,7 @@ static void server_command(const char *line)
     ncommands++;
 }
 
-static int connect_client(uint32_t ent, uint32_t userinfo)
+static int connect_client(u32 ent, u32 userinfo)
 {
     b32_val a[2], r;
     a[0] = V(ent);
@@ -535,7 +535,7 @@ static void summary(void)
     cls_count cls[128];
     int ncls = 0, i, k, inuse = 0;
     for (i = 0; i < num_edicts(); i++) {
-        uint32_t e = edict(i), cn;
+        u32 e = edict(i), cn;
         const char *name;
         if (!rd32(e + ED_INUSE)) continue;
         inuse++;
@@ -568,10 +568,10 @@ int main(int argc, char **argv)
     FILE *fp;
     long len;
     void *img;
-    uint32_t gi, gfn, ent, userinfo, cmd;
+    u32 gi, gfn, ent, userinfo, cmd;
     b32_val a[4], r;
     b32_cpu_stats st;
-    double t0;
+    f64 t0;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     for (i = 1; i < argc; i++) {
@@ -637,11 +637,11 @@ int main(int argc, char **argv)
             { "v(fi)", gi_ignore },            /* DebugGraph */
         };
         int n = (int)(sizeof imp / sizeof imp[0]);
-        gi = b32_process_calloc(P, 4u * (uint32_t)n);
+        gi = b32_process_calloc(P, 4u * (u32)n);
         for (i = 0; i < n; i++) {
-            uint32_t cb = b32_process_make_callback(P, B32_CC_CDECL, imp[i].sig, imp[i].fn, NULL);
+            u32 cb = b32_process_make_callback(P, B32_CC_CDECL, imp[i].sig, imp[i].fn, NULL);
             if (!cb) { printf("cannot make callback %d\n", i); return 1; }
-            wr32(gi + 4u * (uint32_t)i, cb);
+            wr32(gi + 4u * (u32)i, cb);
         }
     }
     nullsurf = b32_process_calloc(P, 32);
@@ -653,7 +653,7 @@ int main(int argc, char **argv)
     cvar_get("skill", "1", 0);
     cvar_get("game", "", 0);
     for (i = 0; i < nsets; i += 2) {
-        uint32_t cv = cvar_get(sets[i], sets[i + 1], 0);
+        u32 cv = cvar_get(sets[i], sets[i + 1], 0);
         if (cv) cvar_store(cv, sets[i + 1]);
     }
 
@@ -689,12 +689,12 @@ int main(int argc, char **argv)
 
     cmd = b32_process_calloc(P, UC_SIZE);
     for (f = 0; f < frames && !failed; f++) {
-        uint8_t uc[UC_SIZE];
-        int16_t yaw = (int16_t)((f % 120 < 60 ? f % 60 : 60 - f % 60) * 182), fwd = (int16_t)(f % 80 < 40 ? 200 : -200);
-        int16_t side = (int16_t)(f % 50 < 10 ? 150 : 0), pitch = (int16_t)(f > 150 ? 1200 : 0);
+        u8 uc[UC_SIZE];
+        s16 yaw = (s16)((f % 120 < 60 ? f % 60 : 60 - f % 60) * 182), fwd = (s16)(f % 80 < 40 ? 200 : -200);
+        s16 side = (s16)(f % 50 < 10 ? 150 : 0), pitch = (s16)(f > 150 ? 1200 : 0);
         memset(uc, 0, sizeof uc);
         uc[UC_MSEC] = 100;
-        uc[UC_BUTTONS] = (uint8_t)(f >= 8 && f % 6 < 2);   /* attack */
+        uc[UC_BUTTONS] = (u8)(f >= 8 && f % 6 < 2);        /* attack */
         memcpy(uc + UC_ANGLES, &pitch, 2);
         memcpy(uc + UC_ANGLES + 2, &yaw, 2);
         memcpy(uc + UC_FORWARD, &fwd, 2);
@@ -728,7 +728,7 @@ int main(int argc, char **argv)
         case 100:
             if (cvar_value("deathmatch") == 0 && cvar_value("coop") == 0) {
                 /* save and reload, the order a server uses */
-                uint32_t gname = b32_process_strdup(P, "q2smoke-game.ssv"), lname = b32_process_strdup(P, "q2smoke-level.sav");
+                u32 gname = b32_process_strdup(P, "q2smoke-game.ssv"), lname = b32_process_strdup(P, "q2smoke-level.sav");
                 a[0] = V(lname);
                 gcall(GE_WRITELEVEL, "v(p)", a, NULL, "WriteLevel");
                 a[0] = V(gname); a[1] = V(0);
@@ -751,7 +751,7 @@ int main(int argc, char **argv)
     }
 
     if (!failed) {
-        uint32_t client = rd32(ent + ED_CLIENT);
+        u32 client = rd32(ent + ED_CLIENT);
         int health = client ? rd16(client + CL_HEALTH) : 0;
         printf("  after %d frames:\n", frames);
         summary();
@@ -764,7 +764,7 @@ int main(int argc, char **argv)
     b32_cpu_get_stats(b32_process_cpu(P), &st);
     printf("  %d messages, %d config strings, %d models, %d sounds, %d images, %d message writes, %d multicasts, %d unicasts, %d commands\n",
            nprints, nconfig, nmodels, nsounds, nimages, nwrites, nmulticast, nunicast, ncommands);
-    printf("  %.0f ms, %.0f M guest instructions\n", (now_s() - t0) * 1e3, (double)st.instructions / 1e6);
+    printf("  %.0f ms, %.0f M guest instructions\n", (now_s() - t0) * 1e3, (f64)st.instructions / 1e6);
     b32_process_destroy(P);
     {
         /* the save files stay out of the root */

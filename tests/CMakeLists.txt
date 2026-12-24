@@ -78,7 +78,7 @@ endif()
 # hosts with GCC or Clang only: it uses inline assembly).
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   add_executable(b32_f80test f80/f80test.c ${PROJECT_SOURCE_DIR}/src/cpu/f80.c)
-  target_include_directories(b32_f80test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_include_directories(b32_f80test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include)
   target_link_libraries(b32_f80test PRIVATE m)
   target_compile_options(b32_f80test PRIVATE ${B32_WARN})
   add_test(NAME f80_vs_x87 COMMAND b32_f80test -n 50000)

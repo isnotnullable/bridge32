@@ -29,27 +29,27 @@
 
 typedef struct {
     char name[64];
-    uint8_t insn[16];
+    u8 insn[16];
     int len;
-    uint32_t in_regs[8], in_flags;
-    uint8_t in_data[SPEC_DATA_WIN], in_stack[SPEC_STACK_WIN];
-    uint32_t out_regs[8], out_flags, out_eip;
-    uint8_t out_data[SPEC_DATA_WIN], out_stack[SPEC_STACK_WIN];
-    uint32_t flagmask, regmask;
+    u32 in_regs[8], in_flags;
+    u8 in_data[SPEC_DATA_WIN], in_stack[SPEC_STACK_WIN];
+    u32 out_regs[8], out_flags, out_eip;
+    u8 out_data[SPEC_DATA_WIN], out_stack[SPEC_STACK_WIN];
+    u32 flagmask, regmask;
     char fault[8];
     int fp, have_fx_out;
-    uint8_t fx_in[SPEC_FX_SIZE], fx_out[SPEC_FX_SIZE];
-    uint16_t fswmask;
+    u8 fx_in[SPEC_FX_SIZE], fx_out[SPEC_FX_SIZE];
+    u16 fswmask;
     int fpcmp;
 } vec;
 
-static int unhex(const char *s, uint8_t *out, size_t n)
+static int unhex(const char *s, u8 *out, size_t n)
 {
     size_t i;
     for (i = 0; i < n; i++) {
-        unsigned v;
+        u32 v;
         if (sscanf(s + 2 * i, "%2x", &v) != 1) return 0;
-        out[i] = (uint8_t)v;
+        out[i] = (u8)v;
     }
     return 1;
 }
@@ -82,26 +82,26 @@ static int parse(char *line, vec *v)
     v->len = (int)(strlen(f[1]) / 2);
     if (v->len < 1 || v->len > 15 || !unhex(f[1], v->insn, (size_t)v->len)) return -1;
     p = f[2];
-    for (i = 0; i < 8; i++) v->in_regs[i] = (uint32_t)strtoul(p, &p, 16);
-    v->in_flags = (uint32_t)strtoul(p, &p, 16);
+    for (i = 0; i < 8; i++) v->in_regs[i] = (u32)strtoul(p, &p, 16);
+    v->in_flags = (u32)strtoul(p, &p, 16);
     if (!unhex(f[3], v->in_data, SPEC_DATA_WIN) || !unhex(f[4], v->in_stack, SPEC_STACK_WIN)) return -1;
     p = f[5];
-    for (i = 0; i < 8; i++) v->out_regs[i] = (uint32_t)strtoul(p, &p, 16);
-    v->out_flags = (uint32_t)strtoul(p, &p, 16);
-    v->out_eip = (uint32_t)strtoul(p, &p, 16);
+    for (i = 0; i < 8; i++) v->out_regs[i] = (u32)strtoul(p, &p, 16);
+    v->out_flags = (u32)strtoul(p, &p, 16);
+    v->out_eip = (u32)strtoul(p, &p, 16);
     if (f[6][0] == '=') memcpy(v->out_data, v->in_data, SPEC_DATA_WIN);
     else if (!unhex(f[6], v->out_data, SPEC_DATA_WIN)) return -1;
     if (f[7][0] == '=') memcpy(v->out_stack, v->in_stack, SPEC_STACK_WIN);
     else if (!unhex(f[7], v->out_stack, SPEC_STACK_WIN)) return -1;
-    v->flagmask = (uint32_t)strtoul(f[8], NULL, 16);
-    v->regmask = (uint32_t)strtoul(f[9], NULL, 16);
+    v->flagmask = (u32)strtoul(f[8], NULL, 16);
+    v->regmask = (u32)strtoul(f[9], NULL, 16);
     snprintf(v->fault, sizeof v->fault, "%s", f[10]);
     if (n == 15) {
         v->fp = 1;
         if (!unhex(f[11], v->fx_in, SPEC_FX_SIZE)) return -1;
         v->have_fx_out = f[12][0] != '?';
         if (v->have_fx_out && !unhex(f[12], v->fx_out, SPEC_FX_SIZE)) return -1;
-        v->fswmask = (uint16_t)strtoul(f[13], NULL, 16);
+        v->fswmask = (u16)strtoul(f[13], NULL, 16);
         v->fpcmp = atoi(f[14]);
     } else {
         spec_fx_default(v->fx_in);
@@ -109,24 +109,24 @@ static int parse(char *line, vec *v)
     return 1;
 }
 
-static unsigned le16(const uint8_t *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
+static u32 le16(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8; }
 
 /* An x87 register as a double (precision beyond 53 bits is dropped). */
-static double x80_to_double(const uint8_t *p)
+static f64 x80_to_double(const u8 *p)
 {
-    uint64_t m = 0;
-    unsigned se = le16(p + 8), e = se & 0x7FFF;
+    u64 m = 0;
+    u32 se = le16(p + 8), e = se & 0x7FFF;
     int i;
-    double d;
+    f64 d;
     for (i = 7; i >= 0; i--) m = m << 8 | p[i];
     if (e == 0x7FFF) return (m << 1) ? NAN : (se & 0x8000 ? -INFINITY : INFINITY);
-    d = ldexp((double)m, (int)e - 16383 - 63 + (e == 0));
+    d = ldexp((f64)m, (int)e - 16383 - 63 + (e == 0));
     return se & 0x8000 ? -d : d;
 }
 
-static int close_enough(const uint8_t *a, const uint8_t *b)
+static int close_enough(const u8 *a, const u8 *b)
 {
-    double x = x80_to_double(a), y = x80_to_double(b);
+    f64 x = x80_to_double(a), y = x80_to_double(b);
     if (memcmp(a, b, 10) == 0) return 1;
     if (x != x || y != y) return 0;
     if (x == y) return 1;
@@ -135,35 +135,35 @@ static int close_enough(const uint8_t *a, const uint8_t *b)
 
 /* XMM registers as single-precision lanes, each equal or within a relative
  * 2^-11 (rcpps and rsqrtps are approximations that differ between CPUs). */
-static int xmm_close(const uint8_t *a, const uint8_t *b)
+static int xmm_close(const u8 *a, const u8 *b)
 {
     int i;
     for (i = 0; i < 128; i += 4) {
-        float x, y;
+        f32 x, y;
         if (memcmp(a + i, b + i, 4) == 0) continue;
         memcpy(&x, a + i, 4);
         memcpy(&y, b + i, 4);
         if (x != x || y != y || isinf(x) || isinf(y)) return 0;
-        if ((x < 0) != (y < 0) || fabs((double)x - (double)y) > fabs((double)y) * ldexp(1.0, -11)) return 0;
+        if ((x < 0) != (y < 0) || fabs((f64)x - (f64)y) > fabs((f64)y) * ldexp(1.0, -11)) return 0;
     }
     return 1;
 }
 
 /* Compares the x87/SSE state. Returns 1 on match. */
-static int compare_fx(const vec *v, const uint8_t *got, int report)
+static int compare_fx(const vec *v, const u8 *got, int report)
 {
-    const uint8_t *want = v->fx_out;
+    const u8 *want = v->fx_out;
     int ok = 1, i;
-    unsigned top, tags;
+    u32 top, tags;
     if (!v->have_fx_out) return 1;
     if (report) {
-        const uint8_t *in = v->fx_in;
-        unsigned itop = (le16(in + 2) >> 11) & 7;
+        const u8 *in = v->fx_in;
+        u32 itop = (le16(in + 2) >> 11) & 7;
         printf("    fx in: fcw %04x fsw %04x tags %02x mxcsr %04x\n", le16(in), le16(in + 2), in[4], le16(in + 24));
         for (i = 0; i < 8; i++) {
-            const uint8_t *r = in + 32 + 16 * i;
+            const u8 *r = in + 32 + 16 * i;
             int k;
-            if (!((in[4] >> ((itop + (unsigned)i) & 7)) & 1)) continue;
+            if (!((in[4] >> ((itop + (u32)i) & 7)) & 1)) continue;
             printf("      st%d ", i);
             for (k = 9; k >= 0; k--) printf("%02x%s", r[k], k == 8 ? ":" : "");
             printf("\n");
@@ -190,9 +190,9 @@ static int compare_fx(const vec *v, const uint8_t *got, int report)
     top = (le16(want + 2) >> 11) & 7;
     tags = want[4];
     for (i = 0; i < 8; i++) {
-        const uint8_t *w = want + 32 + 16 * i, *g = got + 32 + 16 * i;
+        const u8 *w = want + 32 + 16 * i, *g = got + 32 + 16 * i;
         int same;
-        if (!((tags >> ((top + (unsigned)i) & 7)) & 1)) continue;     /* empty: contents don't matter */
+        if (!((tags >> ((top + (u32)i) & 7)) & 1)) continue;          /* empty: contents don't matter */
         same = (v->fpcmp & SPEC_FP_TOL) && i < 2 ? close_enough(w, g) : memcmp(w, g, 10) == 0;
         if (!same) {
             int k;
@@ -211,7 +211,7 @@ static int compare_fx(const vec *v, const uint8_t *got, int report)
         if (report) {
             int r, k;
             for (r = 0; r < 8; r++) {
-                const uint8_t *w = want + 160 + 16 * r, *g = got + 160 + 16 * r, *x = v->fx_in + 160 + 16 * r;
+                const u8 *w = want + 160 + 16 * r, *g = got + 160 + 16 * r, *x = v->fx_in + 160 + 16 * r;
                 if (!memcmp(w, g, 16)) continue;
                 printf("    xmm%d: in ", r);
                 for (k = 15; k >= 0; k--) printf("%02x%s", x[k], k % 4 == 0 && k ? "_" : "");
@@ -248,8 +248,8 @@ static int run_vec(emu *e, const vec *v, int report)
 {
     b32_cpu *c = e->cpu;
     b32_exit_info info;
-    uint8_t code[48], data[SPEC_DATA_WIN], stack[SPEC_STACK_WIN];
-    uint32_t got_regs[8], got_flags, got_eip, sp;
+    u8 code[48], data[SPEC_DATA_WIN], stack[SPEC_STACK_WIN];
+    u32 got_regs[8], got_flags, got_eip, sp;
     const char *got_fault;
     int ok = 1, i;
 
@@ -263,7 +263,7 @@ static int run_vec(emu *e, const vec *v, int report)
     b32_cpu_set_eflags(c, v->in_flags);
     b32_cpu_set_eip(c, SPEC_INSN_ADDR);
     {
-        uint8_t fx[512];
+        u8 fx[512];
         memset(fx, 0, sizeof fx);
         memcpy(fx, v->fx_in, SPEC_FX_SIZE);
         b32_cpu_set_fxstate(c, fx);
@@ -275,14 +275,14 @@ static int run_vec(emu *e, const vec *v, int report)
     for (i = 0; i < 8; i++) got_regs[i] = b32_cpu_get_reg(c, (b32_reg)i);
     got_flags = b32_cpu_get_eflags(c);
     got_eip = b32_cpu_get_eip(c);
-    if (e->run && info.reason == B32_EXIT_HLT && got_eip == SPEC_INSN_ADDR + (uint32_t)v->len)
+    if (e->run && info.reason == B32_EXIT_HLT && got_eip == SPEC_INSN_ADDR + (u32)v->len)
         info.reason = B32_EXIT_BUDGET;   /* reached the hlt after the instruction */
     got_fault = exit_fault(info.reason);
     b32_mem_read(e->mem, SPEC_DATA_LO, data, SPEC_DATA_WIN);
     b32_mem_read(e->mem, SPEC_STACK_LO, stack, SPEC_STACK_WIN);
 
     if (v->fp) {
-        uint8_t fx[512];
+        u8 fx[512];
         b32_cpu_get_fxstate(c, fx);
         if (!compare_fx(v, fx, report)) ok = 0;
     }
@@ -294,19 +294,19 @@ static int run_vec(emu *e, const vec *v, int report)
         if (!((v->regmask >> i) & 1)) continue;
         if (got_regs[i] != v->out_regs[i]) {
             ok = 0;
-            if (report) printf("    %s: want %08x got %08x\n", regname[i], (unsigned)v->out_regs[i], (unsigned)got_regs[i]);
+            if (report) printf("    %s: want %08x got %08x\n", regname[i], (u32)v->out_regs[i], (u32)got_regs[i]);
         }
     }
     if (got_eip != v->out_eip) {
         ok = 0;
-        if (report) printf("    eip: want %08x got %08x\n", (unsigned)v->out_eip, (unsigned)got_eip);
+        if (report) printf("    eip: want %08x got %08x\n", (u32)v->out_eip, (u32)got_eip);
     }
     {
-        uint32_t m = v->flagmask | B32_FLAG_DF;
+        u32 m = v->flagmask | B32_FLAG_DF;
         if ((got_flags & m) != (v->out_flags & m)) {
             ok = 0;
             if (report) printf("    eflags (mask %03x): want %08x got %08x\n",
-                               (unsigned)m, (unsigned)(v->out_flags & m), (unsigned)(got_flags & m));
+                               (u32)m, (u32)(v->out_flags & m), (u32)(got_flags & m));
         }
     }
     if (memcmp(data, v->out_data, SPEC_DATA_WIN) != 0) {
@@ -322,11 +322,11 @@ static int run_vec(emu *e, const vec *v, int report)
      * them while delivering the trap, so only the live part is compared. */
     sp = v->out_regs[4];
     for (i = 0; i < (int)SPEC_STACK_WIN; i++) {
-        uint32_t a = SPEC_STACK_LO + (uint32_t)i;
+        u32 a = SPEC_STACK_LO + (u32)i;
         if (a < sp) continue;
         if (stack[i] != v->out_stack[i]) {
             ok = 0;
-            if (report) printf("    stack %08x: want %02x got %02x\n", (unsigned)a, v->out_stack[i], stack[i]);
+            if (report) printf("    stack %08x: want %02x got %02x\n", (u32)a, v->out_stack[i], stack[i]);
         }
     }
     return ok;
@@ -338,8 +338,8 @@ static void print_case(const vec *v)
     printf("  FAIL %s  bytes", v->name);
     for (i = 0; i < v->len; i++) printf(" %02x", v->insn[i]);
     printf("\n    in:");
-    for (i = 0; i < 8; i++) printf(" %s=%08x", regname[i], (unsigned)v->in_regs[i]);
-    printf(" eflags=%08x\n", (unsigned)v->in_flags);
+    for (i = 0; i < 8; i++) printf(" %s=%08x", regname[i], (u32)v->in_regs[i]);
+    printf(" eflags=%08x\n", (u32)v->in_flags);
 }
 
 int main(int argc, char **argv)

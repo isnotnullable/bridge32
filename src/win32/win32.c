@@ -569,7 +569,7 @@ b32_status b32_win32_handle_close(b32_process *p, u32 h)
     return B32_OK;
 }
 
-u32 b32_win32_event_new(b32_process *p, int manual_reset, int initially_set)
+u32 b32_win32_event_new(b32_process *p, b32 manual_reset, b32 initially_set)
 {
     u32 h;
     w32_handle *e;

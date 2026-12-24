@@ -77,12 +77,12 @@ static void teardown(ctx *x)
 /* Runs one export; 0 when all its checks passed. */
 static int run(ctx *x, const char *name)
 {
-    uint32_t r = 0, fn = b32_module_export(x->m, name);
+    u32 r = 0, fn = b32_module_export(x->m, name);
     b32_exit e;
     if (!fn) { printf("    no export %s\n", name); return -1; }
     e = b32_process_call(x->p, fn, B32_CC_CDECL, NULL, 0, &r, NULL);
     if (e != B32_EXIT_NONE) { printf("    %s: exit %d: %s\n", name, (int)e, b32_process_error_text(x->p)); return -1; }
-    if (r && strcmp(name, "net_htons") != 0) printf("    %s: check at netdll.c:%u failed\n", name, (unsigned)r);
+    if (r && strcmp(name, "net_htons") != 0) printf("    %s: check at netdll.c:%u failed\n", name, (u32)r);
     return (int)r;
 }
 
@@ -142,7 +142,7 @@ int main(int argc, char **argv)
         { "override", t_override }, { "needs_win32", t_needs_win32 },
     };
     int failed = 0;
-    unsigned i;
+    u32 i;
     setvbuf(stdout, NULL, _IONBF, 0);
     dll_dir = argc > 1 ? argv[1] : getenv("BRIDGE32_TEST_DLL_DIR");
     if (!dll_dir || !*dll_dir) { printf("no test DLL directory: skipped\n"); return 77; }
@@ -153,6 +153,6 @@ int main(int argc, char **argv)
         if (b32t_failed) { failed++; printf("FAIL %s\n", tests[i].name); }
         else printf("ok   %s\n", tests[i].name);
     }
-    printf("%u tests, %d failed, %ld checks\n", (unsigned)(sizeof tests / sizeof tests[0]), failed, b32t_checks);
+    printf("%u tests, %d failed, %ld checks\n", (u32)(sizeof tests / sizeof tests[0]), failed, b32t_checks);
     return failed ? 1 : 0;
 }

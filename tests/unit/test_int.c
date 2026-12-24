@@ -50,10 +50,10 @@ static void fact(void)
 static void strings(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    uint8_t src[4096], buf[5000];
-    unsigned k;
+    u8 src[4096], buf[5000];
+    u32 k;
     CHECK(env_init(&e));
-    for (k = 0; k < sizeof src; k++) src[k] = (uint8_t)(k * 7 + 3);
+    for (k = 0; k < sizeof src; k++) src[k] = (u8)(k * 7 + 3);
     b32_mem_write(e.m, 0x500000, src, sizeof src);
     b32_mem_write(e.m, 0x700000, "Q", 1);
     r = RUN(&e, prog_strings, &i);
@@ -79,13 +79,13 @@ static void strings(void)
 static void fs_segment(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    uint32_t teb[4] = { 0xAAAA0000u, 0xBBBB1111u, 0, 0x7000 };
+    u32 teb[4] = { 0xAAAA0000u, 0xBBBB1111u, 0, 0x7000 };
     CHECK(env_init(&e));
     b32_mem_map(e.m, 0x7000, 0x1000, B32_PROT_RW);
     teb[3] = 0; /* fs:0x0C */
     b32_mem_write(e.m, 0x7000, teb, sizeof teb);
     {
-        uint32_t self = 0x7000;
+        u32 self = 0x7000;
         b32_mem_write(e.m, 0x7018, &self, 4);
     }
     env_load(&e, prog_fs_seg, sizeof prog_fs_seg);
@@ -105,7 +105,7 @@ static void addr16(void)
     CHECK(env_init(&e));
     b32_mem_map(e.m, 0x1000, 0x10000, B32_PROT_RW);
     {
-        uint32_t v = 0x12345678, w = 0x9ABCDEF0;
+        u32 v = 0x12345678, w = 0x9ABCDEF0;
         b32_mem_write(e.m, 0x2340, &v, 4);
         b32_mem_write(e.m, 0x3000 + 0x40 - 2, &w, 4);
     }

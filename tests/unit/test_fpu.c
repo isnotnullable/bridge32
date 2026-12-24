@@ -16,19 +16,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void put_double(env *e, uint32_t a, double d)
+static void put_double(env *e, u32 a, f64 d)
 {
     b32_mem_write(e->m, a, &d, 8);
 }
 
-static double get_double(env *e, uint32_t a)
+static f64 get_double(env *e, u32 a)
 {
-    double d = 0;
+    f64 d = 0;
     b32_mem_read(e->m, a, &d, 8);
     return d;
 }
 
-static unsigned rd16(env *e, uint32_t a) { return env_rd32(e, a) & 0xFFFF; }
+static u32 rd16(env *e, u32 a) { return env_rd32(e, a) & 0xFFFF; }
 
 static void arith(void)
 {
@@ -47,8 +47,8 @@ static void arith(void)
 static void save_restore(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    uint8_t fx[512];
-    static const uint8_t one[10] = { 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFF, 0x3F };
+    u8 fx[512];
+    static const u8 one[10] = { 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFF, 0x3F };
     CHECK(env_init(&e));
     r = RUN(&e, prog_fpu_env, &i);
     CHECK_EQ(r, B32_EXIT_INT);
@@ -68,7 +68,7 @@ static void save_restore(void)
     CHECK(memcmp(fx + 32, one, 10) == 0);
     /* the host view matches what the guest stored */
     {
-        uint8_t host[512];
+        u8 host[512];
         b32_cpu_get_fxstate(e.c, host);
         CHECK(memcmp(host, fx, 8) == 0);
         CHECK(memcmp(host + 32, one, 10) == 0);
@@ -79,8 +79,8 @@ static void save_restore(void)
 static void deferred_fault(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    uint8_t fx[512];
-    const uint16_t cw = 0x037B;
+    u8 fx[512];
+    const u16 cw = 0x037B;
     CHECK(env_init(&e));
     b32_mem_write(e.m, 0x500000, &cw, 2);
     r = RUN(&e, prog_fpu_fault, &i);
@@ -96,8 +96,8 @@ static void deferred_fault(void)
 static void stack_overflow(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    uint8_t v[10];
-    static const uint8_t indefinite[10] = { 0, 0, 0, 0, 0, 0, 0, 0xC0, 0xFF, 0xFF };
+    u8 v[10];
+    static const u8 indefinite[10] = { 0, 0, 0, 0, 0, 0, 0, 0xC0, 0xFF, 0xFF };
     CHECK(env_init(&e));
     r = RUN(&e, prog_fpu_overflow, &i);
     CHECK_EQ(r, B32_EXIT_INT);
@@ -107,9 +107,9 @@ static void stack_overflow(void)
     env_free(&e);
 }
 
-static void put_floats(env *e, uint32_t a, float x0, float x1, float x2, float x3)
+static void put_floats(env *e, u32 a, f32 x0, f32 x1, f32 x2, f32 x3)
 {
-    float v[4];
+    f32 v[4];
     v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3;
     b32_mem_write(e->m, a, v, sizeof v);
 }
@@ -117,9 +117,9 @@ static void put_floats(env *e, uint32_t a, float x0, float x1, float x2, float x
 static void simd_basic(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    float f[4];
-    uint32_t d[4] = { 1, 2, 3, 4 };
-    uint16_t w[8] = { 1, 2, 3, 0xFFFF, 10, 20, 30, 1 }, o[4];
+    f32 f[4];
+    u32 d[4] = { 1, 2, 3, 4 };
+    u16 w[8] = { 1, 2, 3, 0xFFFF, 10, 20, 30, 1 }, o[4];
     CHECK(env_init(&e));
     put_floats(&e, 0x500000, 1, 2, 3, 4);
     put_floats(&e, 0x500010, 10, 20, 30, 40);
@@ -135,7 +135,7 @@ static void simd_basic(void)
     b32_mem_read(e.m, 0x500130, o, sizeof o);
     CHECK(o[0] == 11 && o[1] == 22 && o[2] == 33 && o[3] == 0);   /* 0xFFFF + 1 wraps */
     {
-        uint8_t fx[512];
+        u8 fx[512];
         b32_cpu_get_fxstate(e.c, fx);
         CHECK_EQ(fx[4], 0);                       /* emms emptied the x87 stack */
     }
@@ -145,8 +145,8 @@ static void simd_basic(void)
 static void simd_fault(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    const uint32_t mx = 0x1D80;
-    uint8_t fx[512];
+    const u32 mx = 0x1D80;
+    u8 fx[512];
     CHECK(env_init(&e));
     b32_mem_write(e.m, 0x500000, &mx, 4);
     put_floats(&e, 0x500010, 1, 0, 0, 0);
@@ -166,16 +166,16 @@ static void simd_fault(void)
 /* rcpss through each vendor model: the guest computes rcpss of 3.0 */
 static void fp_models(void)
 {
-    static const uint8_t code[] = {
+    static const u8 code[] = {
         0xF3, 0x0F, 0x10, 0x05, 0x00, 0x00, 0x50, 0x00,   /* movss xmm0, [0x500000] */
         0xF3, 0x0F, 0x53, 0xC0,                           /* rcpss xmm0, xmm0       */
         0xF3, 0x0F, 0x52, 0xC8,                           /* rsqrtss xmm1, xmm0     */
         0xCC
     };
     env e; b32_exit_info i;
-    const float three = 3.0f;
-    uint8_t fx[512];
-    uint32_t r[2][2];
+    const f32 three = 3.0f;
+    u8 fx[512];
+    u32 r[2][2];
     int m;
     CHECK(env_init(&e));
     CHECK_EQ(b32_cpu_get_fp_model(e.c), B32_FPMODEL_HOST);
@@ -212,7 +212,7 @@ static void pointers_env(const char *v)
 }
 static void pointers(void)
 {
-    static const uint8_t prog[] = {
+    static const u8 prog[] = {
         0xD9, 0x05, 0x00, 0x00, 0x50, 0x00,     /* fld dword [0x500000] */
         0xD9, 0x35, 0x40, 0x00, 0x50, 0x00,     /* fnstenv [0x500040]: masks everything */
         0xD9, 0x2D, 0x20, 0x00, 0x50, 0x00,     /* fldcw [0x500020]: invalid unmasked */
@@ -220,13 +220,13 @@ static void pointers(void)
         0xD9, 0x35, 0x60, 0x00, 0x50, 0x00,     /* fnstenv [0x500060] */
         0xCC
     };
-    static const uint16_t cw = 0x037E;
+    static const u16 cw = 0x037E;
     int mode, pass;
     for (mode = 0; mode < 2; mode++) {
         pointers_env(mode ? NULL : "exact");
         for (pass = 0; pass < 2; pass++) {
             env e; b32_exit_info i; b32_exit r;
-            uint32_t a[3], b[3];
+            u32 a[3], b[3];
             if (!env_init(&e)) { CHECK(0); break; }
             b32_cpu_set_jit(e.c, pass);
             b32_mem_write(e.m, 0x500020, &cw, 2);

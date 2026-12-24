@@ -13,7 +13,7 @@
 #ifndef B32_F80_H
 #define B32_F80_H
 
-#include "../b32_types.h"
+#include "bridge32/types.h"
 
 typedef struct { u64 m; u16 se; } b32_f80;
 

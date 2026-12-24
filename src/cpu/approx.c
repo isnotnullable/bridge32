@@ -73,7 +73,7 @@ void b32_cpu_set_fp_model(b32_cpu *cpu, b32_fp_model model)
 
 b32_fp_model b32_cpu_get_fp_model(const b32_cpu *cpu) { return (b32_fp_model)cpu->fp_model; }
 
-int b32_cpu_set_soft_fp(b32_cpu *cpu, int soft)
+b32 b32_cpu_set_soft_fp(b32_cpu *cpu, b32 soft)
 {
     if (cpu->soft_fp != (u8)(soft != 0)) cpu->flush_req = 1;        /* the JIT built it in */
     cpu->soft_fp = (u8)(soft != 0);

@@ -40,22 +40,22 @@ static void *read_file(const char *path, size_t *n)
     return b;
 }
 
-static int32_t call(b32_process *p, b32_module *m, const char *name, const char *sig, const b32_val *a)
+static s32 call(b32_process *p, b32_module *m, const char *name, const char *sig, const b32_val *a)
 {
     b32_val r;
     b32_exit_info info;
-    uint32_t fn = b32_module_export(m, name);
+    u32 fn = b32_module_export(m, name);
     r.i = 0;
     if (!fn) { printf("%s: not exported\n", name); failures++; return 0; }
     if (b32_process_call_sig(p, fn, B32_CDECL, sig, a, &r, &info) != B32_EXIT_NONE) {
-        printf("%s: stopped (exit %d at %08x): %s\n", name, (int)info.reason, (unsigned)info.eip, b32_process_last_error(p));
+        printf("%s: stopped (exit %d at %08x): %s\n", name, (int)info.reason, (u32)info.eip, b32_process_last_error(p));
         failures++;
         return 0;
     }
     return r.i;
 }
 
-static void expect(const char *what, int32_t got, int32_t want)
+static void expect(const char *what, s32 got, s32 want)
 {
     printf("%-28s %d%s\n", what, (int)got, got == want ? "" : "  WRONG");
     if (got != want) { printf("    expected %d\n", (int)want); failures++; }
@@ -70,8 +70,8 @@ int main(int argc, char **argv)
     b32_val a[2];
     void *img;
     size_t size;
-    uint32_t log;
-    int32_t got[4];
+    u32 log;
+    s32 got[4];
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 2 || !*argv[1]) { printf("no exception test DLL given: skipped\n"); return 77; }

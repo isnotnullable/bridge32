@@ -112,20 +112,20 @@ static const char *const scripts[] = {
 typedef struct {
     b32_process *p;
     b32_module *m;
-    uint32_t L, f_newstate, f_openlibs, f_loadstring, f_pcallk, f_tolstring, f_settop, f_close;
+    u32 L, f_newstate, f_openlibs, f_loadstring, f_pcallk, f_tolstring, f_settop, f_close;
     int failed;
 } emu;
 
-static b32_val V(uint32_t u) { b32_val v; memset(&v, 0, sizeof v); v.u = u; return v; }
+static b32_val V(u32 u) { b32_val v; memset(&v, 0, sizeof v); v.u = u; return v; }
 
-static uint32_t call(emu *e, uint32_t fn, const char *sig, const b32_val *args)
+static u32 call(emu *e, u32 fn, const char *sig, const b32_val *args)
 {
     b32_val r;
     b32_exit_info info;
     r.u = 0;
     if (e->failed) return 0;
     if (b32_process_call_sig(e->p, fn, B32_CDECL, sig, args, &r, &info) != B32_EXIT_NONE) {
-        printf("guest call stopped: exit %d at %08x: %s\n", (int)info.reason, (unsigned)info.eip, b32_process_last_error(e->p));
+        printf("guest call stopped: exit %d at %08x: %s\n", (int)info.reason, (u32)info.eip, b32_process_last_error(e->p));
         e->failed = 1;
         return 0;
     }
@@ -135,7 +135,7 @@ static uint32_t call(emu *e, uint32_t fn, const char *sig, const b32_val *args)
 static char *e_run(emu *e, const char *src)
 {
     b32_val a[6];
-    uint32_t s = b32_process_strdup(e->p, src), lenp = b32_process_malloc(e->p, 4), str, len = 0;
+    u32 s = b32_process_strdup(e->p, src), lenp = b32_process_malloc(e->p, 4), str, len = 0;
     int rc;
     char *out;
     a[0] = V(e->L); a[1] = V(s);
@@ -144,7 +144,7 @@ static char *e_run(emu *e, const char *src)
         a[0] = V(e->L); a[1] = V(0); a[2] = V(1); a[3] = V(0); a[4] = V(0); a[5] = V(0);
         rc = (int)call(e, e->f_pcallk, "i(piiiip)", a);
     }
-    a[0] = V(e->L); a[1] = V((uint32_t)-1); a[2] = V(lenp);
+    a[0] = V(e->L); a[1] = V((u32)-1); a[2] = V(lenp);
     str = call(e, e->f_tolstring, "p(pip)", a);
     b32_mem_read(b32_process_mem(e->p), lenp, &len, 4);
     if (!str) len = 0;
@@ -200,9 +200,9 @@ static void *read_file(const char *path, size_t *n)
     return b;
 }
 
-static uint32_t need(emu *e, const char *name)
+static u32 need(emu *e, const char *name)
 {
-    uint32_t a = b32_module_export(e->m, name);
+    u32 a = b32_module_export(e->m, name);
     if (!a) { printf("the DLL does not export %s\n", name); e->failed = 1; }
     return a;
 }
@@ -253,21 +253,21 @@ int main(int argc, char **argv)
 #endif
         for (i = 0; i < NSCRIPTS; i++) {
             char *got = e_run(&e, scripts[i]);
-            if (verbose || e.failed) printf("script %u (emulated):\n%s\n", (unsigned)i, got);
+            if (verbose || e.failed) printf("script %u (emulated):\n%s\n", (u32)i, got);
             if (e.failed) { rc = 1; free(got); break; }
 #ifdef B32_HAVE_NATIVE_LUA
             {
                 char *want = n_run(L, scripts[i]);
                 if (strcmp(got, want)) {
-                    printf("script %u differs\n--- emulated:\n%s\n--- native:\n%s\n", (unsigned)i, got, want);
+                    printf("script %u differs\n--- emulated:\n%s\n--- native:\n%s\n", (u32)i, got, want);
                     rc = 1;
                 } else {
-                    printf("script %u: same (%u bytes)\n", (unsigned)i, (unsigned)strlen(got));
+                    printf("script %u: same (%u bytes)\n", (u32)i, (u32)strlen(got));
                 }
                 free(want);
             }
 #else
-            printf("script %u: %s\n", (unsigned)i, strncmp(got, "rc 0\n", 5) ? "FAILED" : "ran");
+            printf("script %u: %s\n", (u32)i, strncmp(got, "rc 0\n", 5) ? "FAILED" : "ran");
             if (strncmp(got, "rc 0\n", 5)) { printf("%s\n", got); rc = 1; }
 #endif
             free(got);
