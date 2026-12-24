@@ -49,9 +49,6 @@ typedef int hsock;
 #endif
 
 #include "bridge32/winsock.h"
-/* bridge32's short type names (u32, s32, b32, ...): typedefs only, no
- * internal API */
-#include "../../src/b32_types.h"
 
 #include <stddef.h>
 #include <stdlib.h>

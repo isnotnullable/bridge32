@@ -8,11 +8,18 @@ Every commit is dated in UTC. The merges made with GitHub's merge button (PRs #2
 
 ## Unreleased
 
-### Writes confined to one folder, and never to program files (branch `claude/project-thread-smkk1k`)
+### PR #54: Short type names in the public headers and tests (branch `claude/project-thread-zywbfs`)
 
 | Commit | Time (UTC) | Author | Summary |
 |---|---|---|---|
-| (this) | 2026-12-22 | isnotnullable (Opus 5.5) | `b32_win32_config` gains `write_dir` (writes, creates, renames and deletes only under one folder of `root`; reads still reach all of it) and `protect_programs` (no writing `.exe`, `.dll`, `.so`, `.dylib`, scripts and the like); both zero by default, so existing embedders are unchanged; unit test `win32.write_dir`; README's example uses them; CHANGES, with PR #52's hashes |
+| (this) | 2026-12-24 | isnotnullable (Opus 5.5) | The short names (`u8`..`u64`, `s8`..`s64`, `f32`, `f64`, `b32`) move to the public `bridge32/types.h`, which `bridge32.h` includes, and the public headers use them; yes/no parameters, returns and fields become `b32` (`b32_cpu_set_soft_fp`, `b32_cpu_set_jit`, `b32_process_is_threaded`, `find_dll`, `b32_exit_info.write` and `exec`, `b32_win32_config.read_only` and `protect_programs`, `b32_win32_event_new`); `BRIDGE32_NO_SHORT_TYPES` leaves the typedefs out for a host with its own; the host-side tests use the names too; README's examples, CONTRIBUTING (type names); the ABI is unchanged; CHANGES, with PR #53's hashes |
+
+### PR #53: Writes confined to one folder, and never to program files (branch `claude/project-thread-smkk1k`)
+
+| Commit | Time (UTC) | Author | Summary |
+|---|---|---|---|
+| 06d07a6 | 2026-12-22 04:13 | isnotnullable (Opus 5.5) | Merge PR #53 into main |
+| 97233e6 | 2026-12-22 04:06 | isnotnullable (Opus 5.5) | `b32_win32_config` gains `write_dir` (writes, creates, renames and deletes only under one folder of `root`; reads still reach all of it) and `protect_programs` (no writing `.exe`, `.dll`, `.so`, `.dylib`, scripts and the like); both zero by default, so existing embedders are unchanged; unit test `win32.write_dir`; README's example uses them; CHANGES, with PR #52's hashes |
 
 ### PR #52: Commit dates in UTC: CI check; hashes after the rewrite (branch `claude/project-thread-afo72a`)
 

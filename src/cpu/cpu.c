@@ -234,7 +234,7 @@ b32_cpu *b32_cpu_create_sibling(b32_cpu *of)
     return c;
 }
 
-int b32_cpu_set_jit(b32_cpu *c, int enable)
+b32 b32_cpu_set_jit(b32_cpu *c, b32 enable)
 {
     c->jit_off = (u8)!enable;
     if (enable && !c->jit && !b32_jit_create(c)) return 0;

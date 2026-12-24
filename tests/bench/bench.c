@@ -32,20 +32,20 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-static double now_s(void)
+static f64 now_s(void)
 {
     LARGE_INTEGER f, c;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&c);
-    return (double)c.QuadPart / (double)f.QuadPart;
+    return (f64)c.QuadPart / (f64)f.QuadPart;
 }
 #else
 #include <time.h>
-static double now_s(void)
+static f64 now_s(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+    return (f64)ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 #endif
 
@@ -114,26 +114,26 @@ static b32_module *load(b32_process *p, const char *path)
     return m;
 }
 
-static uint32_t need(b32_module *m, const char *name)
+static u32 need(b32_module *m, const char *name)
 {
-    uint32_t a = b32_module_export(m, name);
+    u32 a = b32_module_export(m, name);
     if (!a) { printf("missing export %s\n", name); exit(1); }
     return a;
 }
 
-static b32_val gcall(b32_process *p, uint32_t fn, const char *sig, const b32_val *a)
+static b32_val gcall(b32_process *p, u32 fn, const char *sig, const b32_val *a)
 {
     b32_val r;
     b32_exit_info info;
     memset(&r, 0, sizeof r);
     if (b32_process_call_sig(p, fn, B32_CDECL, sig, a, &r, &info) != B32_EXIT_NONE) {
-        printf("guest call stopped at %08x: %s\n", (unsigned)info.eip, b32_process_last_error(p));
+        printf("guest call stopped at %08x: %s\n", (u32)info.eip, b32_process_last_error(p));
         exit(1);
     }
     return r;
 }
 
-static uint64_t guest_insns(b32_process *p)
+static u64 guest_insns(b32_process *p)
 {
     b32_cpu_stats s;
     b32_cpu_get_stats(b32_process_cpu(p), &s);
@@ -142,9 +142,9 @@ static uint64_t guest_insns(b32_process *p)
 
 /* ---- reporting ---------------------------------------------------------------------- */
 
-typedef struct { double native_s, emu_s; uint64_t insns; } timing;
+typedef struct { f64 native_s, emu_s; u64 insns; } timing;
 
-static void report(const char *name, const char *unit, double units, timing t, int same)
+static void report(const char *name, const char *unit, f64 units, timing t, int same)
 {
     printf("%-30s native %9.3f ms   emulated %9.3f ms   x%6.1f   %7.1f M guest insn/s   %s",
            name, t.native_s * 1e3, t.emu_s * 1e3, t.emu_s / t.native_s,
@@ -154,21 +154,21 @@ static void report(const char *name, const char *unit, double units, timing t, i
     if (!same) failures++;
 }
 
-#define BEST(var, expr) do { int rep_; double t0_, d_; var = 1e30; \
+#define BEST(var, expr) do { int rep_; f64 t0_, d_; var = 1e30; \
     for (rep_ = 0; rep_ < reps; rep_++) { t0_ = now_s(); expr; d_ = now_s() - t0_; if (d_ < var) var = d_; } } while (0)
 
 /* ---- the kernels ------------------------------------------------------------------- */
 
-static float trace_impl(const float *start, const float *end)
+static f32 trace_impl(const f32 *start, const f32 *end)
 {
     /* the floor is z = 0 */
     if (end[2] >= 0.0f || start[2] <= end[2]) return 1.0f;
     return start[2] / (start[2] - end[2]);
 }
-static float BK_CALL native_trace(const float *start, const float *end) { return trace_impl(start, end); }
+static f32 BK_CALL native_trace(const f32 *start, const f32 *end) { return trace_impl(start, end); }
 static void guest_trace(b32_process *p, void *user, const b32_val *a, b32_val *r)
 {
-    float s[3], e[3];
+    f32 s[3], e[3];
     (void)user;
     b32_mem_read(b32_process_mem(p), a[0].p, s, sizeof s);
     b32_mem_read(b32_process_mem(p), a[1].p, e, sizeof e);
@@ -187,11 +187,11 @@ static void init_ents(bk_entity *e, int n)
     int i;
     memset(e, 0, sizeof *e * (size_t)n);
     for (i = 0; i < n; i++) {
-        e[i].origin[0] = (float)((i * 397) % 2048) - 1024.0f;
-        e[i].origin[1] = (float)((i * 811) % 2048) - 1024.0f;
-        e[i].origin[2] = (float)(i % 5) * 40.0f + 24.0f;
-        e[i].velocity[0] = (float)(i % 7) * 30.0f;
-        e[i].velocity[1] = (float)(i % 3) * -40.0f;
+        e[i].origin[0] = (f32)((i * 397) % 2048) - 1024.0f;
+        e[i].origin[1] = (f32)((i * 811) % 2048) - 1024.0f;
+        e[i].origin[2] = (f32)(i % 5) * 40.0f + 24.0f;
+        e[i].velocity[0] = (f32)(i % 7) * 30.0f;
+        e[i].velocity[1] = (f32)(i % 3) * -40.0f;
         e[i].health = i % 9 ? 100 : 0;
     }
 }
@@ -199,17 +199,17 @@ static void init_ents(bk_entity *e, int n)
 static void bench_kernels(const char *dll)
 {
     b32_module *m = load(P, dll);
-    uint32_t f_int = need(m, "bk_int"), f_empty = need(m, "bk_empty"), f_cb = need(m, "bk_callbacks");
-    uint32_t f_x87 = need(m, "bk_frame_x87"), f_sse = need(m, "bk_frame_sse");
-    uint32_t cb = b32_process_host_callback(P, B32_CDECL, "i(ii)", guest_cb, NULL);
-    uint32_t tr = b32_process_host_callback(P, B32_CDECL, "f(pp)", guest_trace, NULL);
+    u32 f_int = need(m, "bk_int"), f_empty = need(m, "bk_empty"), f_cb = need(m, "bk_callbacks");
+    u32 f_x87 = need(m, "bk_frame_x87"), f_sse = need(m, "bk_frame_sse");
+    u32 cb = b32_process_host_callback(P, B32_CDECL, "i(ii)", guest_cb, NULL);
+    u32 tr = b32_process_host_callback(P, B32_CDECL, "f(pp)", guest_trace, NULL);
     b32_val a[4];
     timing t;
-    uint64_t i0;
-    unsigned rounds = quick ? 20 : 200, rn = 0, re = 0;
+    u64 i0;
+    u32 rounds = quick ? 20 : 200, rn = 0, re = 0;
     int calls = quick ? 20000 : 200000, i, sum_n = 0, sum_e = 0;
     static const int counts[] = { 16, 64, 256 };
-    unsigned ci;
+    u32 ci;
 
     /* integer */
     if (want("integer (crc, sort, hash)")) {
@@ -217,7 +217,7 @@ static void bench_kernels(const char *dll)
         a[0].u = rounds;
         i0 = guest_insns(P);
         BEST(t.emu_s, re = gcall(P, f_int, "u(u)", a).u);
-        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        t.insns = (guest_insns(P) - i0) / (u32)reps;
         report("integer (crc, sort, hash)", NULL, 0, t, rn == re);
     }
 
@@ -226,7 +226,7 @@ static void bench_kernels(const char *dll)
         BEST(t.native_s, for (i = 0, sum_n = 0; i < calls; i++) sum_n += bk_empty(i));
         i0 = guest_insns(P);
         BEST(t.emu_s, for (i = 0, sum_e = 0; i < calls; i++) { a[0].i = i; sum_e += gcall(P, f_empty, "i(i)", a).i; });
-        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        t.insns = (guest_insns(P) - i0) / (u32)reps;
         report("host-to-guest calls", "call", calls, t, sum_n == sum_e);
     }
 
@@ -236,7 +236,7 @@ static void bench_kernels(const char *dll)
         a[0].u = cb; a[1].i = calls;
         i0 = guest_insns(P);
         BEST(t.emu_s, sum_e = gcall(P, f_cb, "i(pi)", a).i);
-        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        t.insns = (guest_insns(P) - i0) / (u32)reps;
         report("guest-to-host calls", "call", calls, t, sum_n == sum_e);
     }
 
@@ -244,11 +244,11 @@ static void bench_kernels(const char *dll)
     for (ci = 0; ci < sizeof counts / sizeof counts[0]; ci++) {
         int n = counts[ci], frames = quick ? 10 : 100, v;
         bk_entity *ents = (bk_entity *)malloc(sizeof *ents * (size_t)n);
-        uint32_t g = b32_process_malloc(P, (uint32_t)(sizeof *ents * (size_t)n));
+        u32 g = b32_process_malloc(P, (u32)(sizeof *ents * (size_t)n));
         for (v = 0; v < 2; v++) {
             char name[64];
-            float rn_f = 0, re_f = 0;
-            uint32_t fn = v ? f_sse : f_x87;
+            f32 rn_f = 0, re_f = 0;
+            u32 fn = v ? f_sse : f_x87;
             snprintf(name, sizeof name, "game frame, %d ents, %s", n, v ? "SSE" : "x87");
             if (!want(name)) continue;
             BEST(t.native_s, { init_ents(ents, n); rn_f = (v ? bk_frame_sse : bk_frame_x87)(ents, n, frames, native_trace); });
@@ -259,7 +259,7 @@ static void bench_kernels(const char *dll)
                 a[0].u = g; a[1].i = n; a[2].i = frames; a[3].u = tr;
                 re_f = gcall(P, fn, "f(piip)", a).f;
             });
-            t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+            t.insns = (guest_insns(P) - i0) / (u32)reps;
             /* x87 code keeps more precision than the host's SSE */
             report(name, "frame", frames, t, fabs(rn_f - re_f) <= 1e-3 * fabs(rn_f) + 1e-3);
         }
@@ -273,20 +273,20 @@ static void bench_kernels(const char *dll)
 static void bench_zlib(const char *dll)
 {
     b32_module *m = load(P, dll);
-    uint32_t f_c = need(m, "compress2"), f_u = need(m, "uncompress"), n = quick ? (1u << 18) : (1u << 21);
-    uint8_t *in = (uint8_t *)malloc(n), *out = (uint8_t *)malloc(n + n / 8 + 1024), *back = (uint8_t *)malloc(n);
-    uint32_t gin = b32_process_malloc(P, n), gout = b32_process_malloc(P, n + n / 8 + 1024), gback = b32_process_malloc(P, n);
-    uint32_t glen = b32_process_malloc(P, 4), i, seed = 1, clen_e = 0;
+    u32 f_c = need(m, "compress2"), f_u = need(m, "uncompress"), n = quick ? (1u << 18) : (1u << 21);
+    u8 *in = (u8 *)malloc(n), *out = (u8 *)malloc(n + n / 8 + 1024), *back = (u8 *)malloc(n);
+    u32 gin = b32_process_malloc(P, n), gout = b32_process_malloc(P, n + n / 8 + 1024), gback = b32_process_malloc(P, n);
+    u32 glen = b32_process_malloc(P, 4), i, seed = 1, clen_e = 0;
     static const char *const words[] = { "the ", "entity ", "origin ", "velocity ", "trace ", "frame ", "server ", "client " };
     b32_val a[5];
     timing t;
-    uint64_t i0;
+    u64 i0;
     for (i = 0; i < n;) {
         const char *w;
         seed = seed * 1103515245u + 12345u;
         w = words[(seed >> 16) & 7];
-        while (*w && i < n) in[i++] = (uint8_t)*w++;
-        if ((seed >> 8) % 11 == 0 && i < n) in[i++] = (uint8_t)('0' + (seed >> 20) % 10);
+        while (*w && i < n) in[i++] = (u8)*w++;
+        if ((seed >> 8) % 11 == 0 && i < n) in[i++] = (u8)('0' + (seed >> 20) % 10);
     }
     b32_mem_write(b32_process_mem(P), gin, in, n);
 #ifdef B32_HAVE_NATIVE_ZLIB
@@ -295,12 +295,12 @@ static void bench_zlib(const char *dll)
         BEST(t.native_s, { cl = n + n / 8 + 1024; compress2(out, &cl, in, n, 6); });
         i0 = guest_insns(P);
         BEST(t.emu_s, {
-            uint32_t l = n + n / 8 + 1024;
+            u32 l = n + n / 8 + 1024;
             b32_mem_write(b32_process_mem(P), glen, &l, 4);
             a[0].u = gout; a[1].u = glen; a[2].u = gin; a[3].u = n; a[4].i = 6;
             gcall(P, f_c, "i(pppui)", a);
         });
-        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        t.insns = (guest_insns(P) - i0) / (u32)reps;
         b32_mem_read(b32_process_mem(P), glen, &clen_e, 4);
         report("zlib compress (level 6)", "MB", n / 1048576.0, t, clen_e == cl);
         BEST(t.native_s, { bl = n; uncompress(back, &bl, out, cl); });
@@ -310,7 +310,7 @@ static void bench_zlib(const char *dll)
             a[0].u = gback; a[1].u = glen; a[2].u = gout; a[3].u = clen_e;
             gcall(P, f_u, "i(pppu)", a);
         });
-        t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+        t.insns = (guest_insns(P) - i0) / (u32)reps;
         b32_mem_read(b32_process_mem(P), gback, back, n);
         report("zlib uncompress", "MB", n / 1048576.0, t, bl == n && !memcmp(back, in, n));
     }
@@ -348,13 +348,13 @@ static const char *lua_file_script(const char *path)
 static void bench_lua(const char *dll)
 {
     b32_module *m = load(P, dll);
-    uint32_t f_new = need(m, "luaL_newstate"), f_libs = need(m, "luaL_openlibs"), f_load = need(m, "luaL_loadstring");
-    uint32_t f_pcall = need(m, "lua_pcallk"), f_tostr = need(m, "lua_tolstring"), f_settop = need(m, "lua_settop");
+    u32 f_new = need(m, "luaL_newstate"), f_libs = need(m, "luaL_openlibs"), f_load = need(m, "luaL_loadstring");
+    u32 f_pcall = need(m, "lua_pcallk"), f_tostr = need(m, "lua_tolstring"), f_settop = need(m, "lua_settop");
     char src[8300], got[128] = "", want[128] = "";
-    uint32_t L, gsrc;
+    u32 L, gsrc;
     b32_val a[6];
     timing t;
-    uint64_t i0;
+    u64 i0;
     if (lua_file) snprintf(src, sizeof src, "%s", lua_file_script(lua_file));
     else snprintf(src, sizeof src, "local N = %d\n%s", quick ? 20 : 25, lua_script);
     L = gcall(P, f_new, "p()", NULL).u;
@@ -378,7 +378,7 @@ static void bench_lua(const char *dll)
 #endif
     i0 = guest_insns(P);
     BEST(t.emu_s, {
-        uint32_t s;
+        u32 s;
         a[0].u = L; a[1].u = gsrc;
         gcall(P, f_load, "i(pp)", a);
         a[0].u = L; a[1].i = 0; a[2].i = 1; a[3].i = 0; a[4].u = 0; a[5].u = 0;
@@ -389,7 +389,7 @@ static void bench_lua(const char *dll)
         a[0].u = L; a[1].i = 0;
         gcall(P, f_settop, "v(pi)", a);
     });
-    t.insns = (guest_insns(P) - i0) / (unsigned)reps;
+    t.insns = (guest_insns(P) - i0) / (u32)reps;
 #ifdef B32_HAVE_NATIVE_LUA
     report("Lua (fib, strings, sort, math)", NULL, 0, t, !strcmp(got, want));
 #else

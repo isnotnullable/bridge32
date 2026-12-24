@@ -45,12 +45,12 @@ static b32_process *make(rec *r, int win32)
     return p;
 }
 
-static b32_val U(uint32_t v) { b32_val x; memset(&x, 0, sizeof x); x.u = v; return x; }
+static b32_val U(u32 v) { b32_val x; memset(&x, 0, sizeof x); x.u = v; return x; }
 
-static uint32_t k32(b32_process *p, const char *name, const char *sig, const b32_val *a)
+static u32 k32(b32_process *p, const char *name, const char *sig, const b32_val *a)
 {
     b32_val r;
-    uint32_t fn = b32_proc_lookup(p, "kernel32.dll", name, 0);
+    u32 fn = b32_proc_lookup(p, "kernel32.dll", name, 0);
     memset(&r, 0, sizeof r);
     CHECK(fn != 0);
     if (!fn) return 0;
@@ -95,7 +95,7 @@ static void t_last_error(void)
 
 /* ---- faults, checked access and exits from a host function -------------- */
 
-typedef struct { uint32_t addr; int write; int mode; b32_status st; uint32_t got; } fault_ctx;
+typedef struct { u32 addr; int write; int mode; b32_status st; u32 got; } fault_ctx;
 
 static void host_access(b32_process *p, void *user, const b32_val *args, b32_val *ret)
 {
@@ -118,8 +118,8 @@ static void t_faults(void)
     fault_ctx f;
     b32_exit_info info;
     b32_val ret;
-    uint32_t cb, data, ro;
-    uint8_t bytes[6];
+    u32 cb, data, ro;
+    u8 bytes[6];
     memset(&r, 0, sizeof r);
     p = make(&r, 0);
     if (!p) return;
@@ -196,7 +196,7 @@ static void t_handles(void)
     b32_process *p;
     b32_val a[2];
     int s1 = 1, s2 = 2;
-    uint32_t h1, h2, ev;
+    u32 h1, h2, ev;
     memset(&r, 0, sizeof r);
     closing = &r;
 

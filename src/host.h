@@ -9,7 +9,7 @@
 #define B32_HOST_H
 
 #include <stddef.h>
-#include "b32_types.h"
+#include "bridge32/types.h"
 
 #if defined(_WIN32)
 /* an SRWLOCK and a CONDITION_VARIABLE are one pointer each, zero when new */

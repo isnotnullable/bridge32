@@ -12,7 +12,7 @@
 #define BRIDGE32_H
 
 #include <stddef.h>
-#include <stdint.h>
+#include "types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,26 +79,26 @@ B32_API void     b32_mem_destroy(b32_mem *mem);
 
 /* Commits [addr, addr+size) with the given protection. addr and size must be
  * page-aligned. Page 0 can never be mapped. New pages are zero-filled. */
-B32_API b32_status b32_mem_map(b32_mem *mem, uint32_t addr, uint32_t size, int prot);
-B32_API b32_status b32_mem_unmap(b32_mem *mem, uint32_t addr, uint32_t size);
-B32_API b32_status b32_mem_protect(b32_mem *mem, uint32_t addr, uint32_t size, int prot);
+B32_API b32_status b32_mem_map(b32_mem *mem, u32 addr, u32 size, int prot);
+B32_API b32_status b32_mem_unmap(b32_mem *mem, u32 addr, u32 size);
+B32_API b32_status b32_mem_protect(b32_mem *mem, u32 addr, u32 size, int prot);
 
 /* Returns the protection of the page holding addr, or -1 when unmapped. */
-B32_API int b32_mem_query(const b32_mem *mem, uint32_t addr);
+B32_API int b32_mem_query(const b32_mem *mem, u32 addr);
 
 /* Finds a free, page-aligned range of the given size at or above `hint`.
  * Returns 0 when nothing fits. Does not map it. */
-B32_API uint32_t b32_mem_find_free(const b32_mem *mem, uint32_t hint, uint32_t size);
+B32_API u32 b32_mem_find_free(const b32_mem *mem, u32 hint, u32 size);
 
 /* Host-side copies that ignore guest protection but require the pages to be
  * mapped. They invalidate any translated code they overwrite. */
-B32_API b32_status b32_mem_read(const b32_mem *mem, uint32_t addr, void *dst, size_t size);
-B32_API b32_status b32_mem_write(b32_mem *mem, uint32_t addr, const void *src, size_t size);
+B32_API b32_status b32_mem_read(const b32_mem *mem, u32 addr, void *dst, size_t size);
+B32_API b32_status b32_mem_write(b32_mem *mem, u32 addr, const void *src, size_t size);
 
 /* Host pointer for a guest range when the whole range is mapped, else NULL.
  * The pointer stays valid until the range is unmapped. Writing through it
  * does not invalidate translated code: call b32_mem_write for code. */
-B32_API void *b32_mem_host_ptr(const b32_mem *mem, uint32_t addr, size_t size);
+B32_API void *b32_mem_host_ptr(const b32_mem *mem, u32 addr, size_t size);
 
 /* ------------------------------------------------------------------------ */
 /* CPU                                                                      */
@@ -154,15 +154,15 @@ typedef enum b32_exit {
 
 typedef struct b32_exit_info {
     b32_exit reason;
-    uint32_t eip;          /* eip of the instruction that caused the exit; for
+    u32 eip;               /* eip of the instruction that caused the exit; for
                               INT, the eip after the int instruction            */
-    uint32_t fault_addr;   /* PAGE_FAULT: the guest address                    */
-    int      write;        /* PAGE_FAULT: 1 when the access was a write        */
-    int      exec;         /* PAGE_FAULT: 1 when fetching instructions         */
-    uint8_t  vector;       /* INT: the interrupt number                        */
-    uint64_t executed;     /* instructions retired during this run call        */
-    int      hle_index;    /* UNIMPLEMENTED / HOST: the HLE function, else -1  */
-    uint32_t reserved[8];  /* zero; room for later fields                      */
+    u32 fault_addr;        /* PAGE_FAULT: the guest address                    */
+    b32 write;             /* PAGE_FAULT: 1 when the access was a write        */
+    b32 exec;              /* PAGE_FAULT: 1 when fetching instructions         */
+    u8  vector;            /* INT: the interrupt number                        */
+    u64 executed;          /* instructions retired during this run call        */
+    int hle_index;         /* UNIMPLEMENTED / HOST: the HLE function, else -1  */
+    u32 reserved[8];       /* zero; room for later fields                      */
 } b32_exit_info;
 
 B32_API b32_cpu *b32_cpu_create(b32_mem *mem);
@@ -172,30 +172,30 @@ B32_API b32_mem *b32_cpu_mem(b32_cpu *cpu);
 /* Resets registers: all zero, eflags 0x202, flat segments with base 0. */
 B32_API void b32_cpu_reset(b32_cpu *cpu);
 
-B32_API uint32_t b32_cpu_get_reg(const b32_cpu *cpu, b32_reg r);
-B32_API void     b32_cpu_set_reg(b32_cpu *cpu, b32_reg r, uint32_t v);
-B32_API uint32_t b32_cpu_get_eip(const b32_cpu *cpu);
-B32_API void     b32_cpu_set_eip(b32_cpu *cpu, uint32_t eip);
-B32_API uint32_t b32_cpu_get_eflags(const b32_cpu *cpu);
-B32_API void     b32_cpu_set_eflags(b32_cpu *cpu, uint32_t eflags);
+B32_API u32  b32_cpu_get_reg(const b32_cpu *cpu, b32_reg r);
+B32_API void b32_cpu_set_reg(b32_cpu *cpu, b32_reg r, u32 v);
+B32_API u32  b32_cpu_get_eip(const b32_cpu *cpu);
+B32_API void b32_cpu_set_eip(b32_cpu *cpu, u32 eip);
+B32_API u32  b32_cpu_get_eflags(const b32_cpu *cpu);
+B32_API void b32_cpu_set_eflags(b32_cpu *cpu, u32 eflags);
 
 /* Segment bases. Only FS and GS bases are meaningful for user code (FS points
  * at the guest TEB on Windows); the others stay 0. */
-B32_API void     b32_cpu_set_seg_base(b32_cpu *cpu, b32_seg s, uint32_t base);
-B32_API uint32_t b32_cpu_get_seg_base(const b32_cpu *cpu, b32_seg s);
-B32_API void     b32_cpu_set_seg_sel(b32_cpu *cpu, b32_seg s, uint16_t sel);
-B32_API uint16_t b32_cpu_get_seg_sel(const b32_cpu *cpu, b32_seg s);
+B32_API void b32_cpu_set_seg_base(b32_cpu *cpu, b32_seg s, u32 base);
+B32_API u32  b32_cpu_get_seg_base(const b32_cpu *cpu, b32_seg s);
+B32_API void b32_cpu_set_seg_sel(b32_cpu *cpu, b32_seg s, u16 sel);
+B32_API u16  b32_cpu_get_seg_sel(const b32_cpu *cpu, b32_seg s);
 
 /* When eip reaches `addr` before executing it, run returns B32_EXIT_SENTINEL.
  * 0 disables it. Used by host-to-guest calls for the return address. */
-B32_API void b32_cpu_set_sentinel(b32_cpu *cpu, uint32_t addr);
+B32_API void b32_cpu_set_sentinel(b32_cpu *cpu, u32 addr);
 
 /* x87 and SSE state in the 512-byte FXSAVE layout (Intel SDM vol. 2,
  * FXSAVE): control and status words, the abridged tag byte, ST0-ST7 and
  * XMM0-XMM7, MXCSR. Setting fails with B32_ERR_INVAL on reserved MXCSR
  * bits. */
-B32_API void       b32_cpu_get_fxstate(const b32_cpu *cpu, uint8_t out[512]);
-B32_API b32_status b32_cpu_set_fxstate(b32_cpu *cpu, const uint8_t in[512]);
+B32_API void       b32_cpu_get_fxstate(const b32_cpu *cpu, u8 out[512]);
+B32_API b32_status b32_cpu_set_fxstate(b32_cpu *cpu, const u8 in[512]);
 
 /* Whose results to give where Intel and AMD CPUs differ. Today that is the
  * rcpps/rcpss/rsqrtps/rsqrtss approximations. HOST (the default) uses the
@@ -218,14 +218,14 @@ B32_API b32_fp_model b32_cpu_get_fp_model(const b32_cpu *cpu);
  * the same results and flags much faster. soft = 1 forces the portable
  * software float core everywhere (for testing it, or for results that must
  * not depend on the host). Returns 1 when the host paths exist. */
-B32_API int b32_cpu_set_soft_fp(b32_cpu *cpu, int soft);
+B32_API b32 b32_cpu_set_soft_fp(b32_cpu *cpu, b32 soft);
 
 /* On x86-64 hosts (Windows, Linux, macOS) guest code is translated to host
  * code by a JIT; elsewhere it is interpreted. enable = 0 makes this CPU use
  * the interpreter only (for testing, or to compare). Returns 1 when the JIT
  * is in use after the call. The JIT is on by default where it exists,
  * unless the environment variable BRIDGE32_JIT is set to 0. */
-B32_API int b32_cpu_set_jit(b32_cpu *cpu, int enable);
+B32_API b32 b32_cpu_set_jit(b32_cpu *cpu, b32 enable);
 
 /* Runs until an exit. `budget` caps the instructions executed (0 means no
  * cap). Translated code checks the cap now and then (at backward and
@@ -234,7 +234,7 @@ B32_API int b32_cpu_set_jit(b32_cpu *cpu, int enable);
  * The interpreter stops at the first block boundary past the cap, and
  * b32_cpu_step is exact. Faults leave eip at the faulting
  * instruction with no architectural state changed by it. */
-B32_API b32_exit b32_cpu_run(b32_cpu *cpu, uint64_t budget, b32_exit_info *info);
+B32_API b32_exit b32_cpu_run(b32_cpu *cpu, u64 budget, b32_exit_info *info);
 
 /* Executes exactly one instruction (used by tests and debuggers). */
 B32_API b32_exit b32_cpu_step(b32_cpu *cpu, b32_exit_info *info);
@@ -248,12 +248,12 @@ B32_API void b32_cpu_flush_code(b32_cpu *cpu);
 
 /* Statistics, for profiling. */
 typedef struct b32_cpu_stats {
-    uint64_t instructions;  /* retired since creation                */
-    uint64_t blocks_built;  /* blocks decoded                        */
-    uint64_t block_hits;    /* block lookups that found a block      */
-    uint64_t flushes;       /* translation cache flushes             */
-    uint64_t blocks_jitted; /* blocks translated to host code        */
-    uint64_t reserved[4];   /* zero; room for later counters         */
+    u64 instructions;       /* retired since creation                */
+    u64 blocks_built;       /* blocks decoded                        */
+    u64 block_hits;         /* block lookups that found a block      */
+    u64 flushes;            /* translation cache flushes             */
+    u64 blocks_jitted;      /* blocks translated to host code        */
+    u64 reserved[4];        /* zero; room for later counters         */
 } b32_cpu_stats;
 
 B32_API void b32_cpu_get_stats(const b32_cpu *cpu, b32_cpu_stats *out);
@@ -282,10 +282,10 @@ B32_API int b32_cpu_add_hle(b32_cpu *cpu, b32_raw_fn fn, void *user);
  * starts with 0F 3F, an opcode no x86 CPU defines, followed by the index.
  * Returns the number of bytes written to out (at most B32_HLE_THUNK_SIZE). */
 #define B32_HLE_THUNK_SIZE 9
-B32_API unsigned b32_hle_thunk(uint8_t *out, int index, uint16_t pop_bytes);
+B32_API u32 b32_hle_thunk(u8 *out, int index, u16 pop_bytes);
 
 /* Inside an HLE callback: argument i of the guest call (0 if unreadable). */
-B32_API uint32_t b32_hle_arg(b32_cpu *cpu, unsigned i);
+B32_API u32 b32_hle_arg(b32_cpu *cpu, u32 i);
 
 /* Inside an HLE callback: end the current b32_cpu_run once this call
  * returns, with the given reason (normally B32_EXIT_HOST). */
@@ -303,7 +303,7 @@ typedef enum b32_log_level {
 } b32_log_level;
 
 typedef struct b32_process_config {
-    uint32_t stack_size;    /* guest stack size; 0 means 1 MiB */
+    u32  stack_size;    /* guest stack size; 0 means 1 MiB */
     /* Receives loader and import messages. NULL discards them, errors
      * included; b32_process_error_text still has the latest failure. */
     void (*log)(void *user, b32_log_level level, const char *msg);
@@ -311,10 +311,10 @@ typedef struct b32_process_config {
      * provided through b32_process_add_import. Return 1 and set *data and
      * *size to load it from those bytes, or 0 to leave it unresolved. The
      * bytes are passed back to release_dll (if set) once loaded. */
-    int  (*find_dll)(void *user, const char *name, const void **data, size_t *size);
+    b32  (*find_dll)(void *user, const char *name, const void **data, size_t *size);
     void (*release_dll)(void *user, const void *data);
     void *user;
-    uint32_t reserved[8];   /* zero; room for later settings */
+    u32  reserved[8];   /* zero; room for later settings */
 } b32_process_config;
 
 /* Creates a process: reserves guest memory, creates the CPU, and sets up a
@@ -360,9 +360,9 @@ B32_API b32_status b32_process_on_destroy(b32_process *p, b32_destroy_fn fn, voi
  * becomes a stub that logs its name and ends the run with
  * B32_EXIT_UNIMPLEMENTED when the guest calls it. */
 B32_API b32_status b32_process_add_import(b32_process *p, const char *dll, const char *name,
-                                          b32_raw_fn fn, void *user, uint16_t pop_bytes);
-B32_API b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, uint16_t ordinal,
-                                                  b32_raw_fn fn, void *user, uint16_t pop_bytes);
+                                          b32_raw_fn fn, void *user, u16 pop_bytes);
+B32_API b32_status b32_process_add_import_ordinal(b32_process *p, const char *dll, u16 ordinal,
+                                                  b32_raw_fn fn, void *user, u16 pop_bytes);
 
 /* Loads a PE32 x86 DLL from memory: maps its sections (at its preferred
  * base when free, otherwise relocated), resolves imports (including
@@ -372,19 +372,19 @@ B32_API b32_status b32_process_add_import_ordinal(b32_process *p, const char *dl
  * name other images import it by; NULL uses the name in its export table. */
 enum { B32_LOAD_NO_INIT = 1 };
 B32_API b32_status b32_process_load(b32_process *p, const char *name, const void *data, size_t size,
-                                    unsigned flags, b32_module **out);
+                                    u32 flags, b32_module **out);
 /* Runs TLS callbacks and DllMain for a module loaded with B32_LOAD_NO_INIT. */
 B32_API b32_status b32_module_init(b32_module *m);
 
 B32_API b32_module *b32_process_find_module(b32_process *p, const char *name);
 B32_API const char *b32_module_name(const b32_module *m);
-B32_API uint32_t    b32_module_base(const b32_module *m);
-B32_API uint32_t    b32_module_size(const b32_module *m);
-B32_API uint32_t    b32_module_entry(const b32_module *m);   /* 0 if none */
+B32_API u32 b32_module_base(const b32_module *m);
+B32_API u32 b32_module_size(const b32_module *m);
+B32_API u32 b32_module_entry(const b32_module *m);           /* 0 if none */
 
 /* Guest address of an export, following forwarders, or 0. */
-B32_API uint32_t b32_module_export(b32_module *m, const char *name);
-B32_API uint32_t b32_module_export_ordinal(b32_module *m, uint16_t ordinal);
+B32_API u32 b32_module_export(b32_module *m, const char *name);
+B32_API u32 b32_module_export_ordinal(b32_module *m, u16 ordinal);
 
 /* Calls guest code from the host with 32-bit integer arguments. Arguments
  * are pushed right to left and the return address is the process sentinel.
@@ -397,9 +397,9 @@ typedef enum b32_callconv {
     B32_CC_THISCALL = 2, /* first argument in ecx, callee removes the rest  */
     B32_CC_FASTCALL = 3  /* first two small integer arguments in ecx, edx   */
 } b32_callconv;
-B32_API b32_exit b32_process_call(b32_process *p, uint32_t fn, b32_callconv cc,
-                                  const uint32_t *args, unsigned nargs,
-                                  uint32_t *ret, b32_exit_info *info);
+B32_API b32_exit b32_process_call(b32_process *p, u32 fn, b32_callconv cc,
+                                  const u32 *args, u32 nargs,
+                                  u32 *ret, b32_exit_info *info);
 
 /* ------------------------------------------------------------------------ */
 /* Threads                                                                  */
@@ -442,7 +442,7 @@ B32_API b32_status b32_process_thread_attach(b32_process *p);
 B32_API void       b32_process_thread_detach(b32_process *p);
 
 /* 1 once the process has had a second thread. */
-B32_API int b32_process_is_threaded(const b32_process *p);
+B32_API b32 b32_process_is_threaded(const b32_process *p);
 
 /* For a host function the guest called that waits for something (a lock of
  * the host's, I/O, another thread): between begin and end the other guest
@@ -475,15 +475,15 @@ B32_API void b32_process_blocking_end(b32_process *p);
 
 /* One argument or result. Integers narrower than 32 bits use i or u. */
 typedef union b32_val {
-    int32_t  i;
-    uint32_t u;
-    int64_t  l;
-    uint64_t ul;
-    float    f;
-    double   d;
-    uint32_t p;   /* guest address */
-    void    *h;   /* struct by value: host bytes (host-to-guest arguments)
-                     or a host buffer of the struct's size (results) */
+    s32   i;
+    u32   u;
+    s64   l;
+    u64   ul;
+    f32   f;
+    f64   d;
+    u32   p;   /* guest address */
+    void *h;   /* struct by value: host bytes (host-to-guest arguments)
+                  or a host buffer of the struct's size (results) */
 } b32_val;
 
 /* A host function the guest calls through a signature. args holds one
@@ -500,7 +500,7 @@ typedef void (*b32_host_fn)(b32_process *p, void *user, const b32_val *args, b32
 B32_API b32_status b32_process_add_import_sig(b32_process *p, const char *dll, const char *name,
                                               b32_callconv cc, const char *signature,
                                               b32_host_fn fn, void *user);
-B32_API b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, uint16_t ordinal,
+B32_API b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char *dll, u16 ordinal,
                                                       b32_callconv cc, const char *signature,
                                                       b32_host_fn fn, void *user);
 
@@ -509,7 +509,7 @@ B32_API b32_status b32_process_add_import_ordinal_sig(b32_process *p, const char
  * Returns 0 for a bad signature or when the thunk area is full. Callbacks
  * are never freed: they share a 256 KiB area with the import thunks, 16
  * bytes each, so make them once (at start-up), not per call. */
-B32_API uint32_t b32_process_make_callback(b32_process *p, b32_callconv cc, const char *signature,
+B32_API u32 b32_process_make_callback(b32_process *p, b32_callconv cc, const char *signature,
                                            b32_host_fn fn, void *user);
 
 /* Calls a guest function (an export, or a function pointer the guest
@@ -517,19 +517,19 @@ B32_API uint32_t b32_process_make_callback(b32_process *p, b32_callconv cc, cons
  * at its bytes; for a struct result set ret->h to a buffer of its size
  * first. A variadic function is called with the actual argument types
  * spelled out. Everything else is as b32_process_call. */
-B32_API b32_exit b32_process_call_sig(b32_process *p, uint32_t fn, b32_callconv cc, const char *signature,
+B32_API b32_exit b32_process_call_sig(b32_process *p, u32 fn, b32_callconv cc, const char *signature,
                                       const b32_val *args, b32_val *ret, b32_exit_info *info);
 
 /* Formats a guest printf-style format string with guest arguments starting
  * at va (a variadic host function's args[nargs].p, or a guest va_list),
  * with the rules of 32-bit msvcrt.dll. Writes at most size-1 bytes and a
  * terminator; returns the full length, or -1 when fmt is unreadable. */
-B32_API int b32_process_format(b32_process *p, char *out, size_t size, uint32_t fmt, uint32_t va);
+B32_API int b32_process_format(b32_process *p, char *out, size_t size, u32 fmt, u32 va);
 
 /* x87 register stack access for HLE functions that take or return values
  * there (as MSVC's _CIsin family does): push a double, or pop st(0). */
-B32_API void   b32_cpu_fpu_push(b32_cpu *cpu, double v);
-B32_API double b32_cpu_fpu_pop(b32_cpu *cpu);
+B32_API void b32_cpu_fpu_push(b32_cpu *cpu, f64 v);
+B32_API f64  b32_cpu_fpu_pop(b32_cpu *cpu);
 
 /* ------------------------------------------------------------------------ */
 /* Inside host functions: guest state the way Windows functions see it      */
@@ -544,29 +544,29 @@ B32_API void b32_process_request_exit(b32_process *p, b32_exit reason);
 
 /* The calling guest thread's last-error value (TEB.LastErrorValue): what
  * GetLastError and WSAGetLastError return and SetLastError sets. */
-B32_API void     b32_process_set_last_error(b32_process *p, uint32_t code);
-B32_API uint32_t b32_process_get_last_error(b32_process *p);
+B32_API void b32_process_set_last_error(b32_process *p, u32 code);
+B32_API u32  b32_process_get_last_error(b32_process *p);
 
 /* Makes the guest fault as if the calling instruction had touched addr: a
  * page fault the guest's SEH handlers see, as when a real Windows
  * function is handed a bad pointer. Return from the host function right
  * after; its result is ignored. Only the first fault of a call counts. */
-B32_API void b32_process_raise_fault(b32_process *p, uint32_t addr, int write);
+B32_API void b32_process_raise_fault(b32_process *p, u32 addr, b32 write);
 
 /* Copies with the access check the real function would make: the pages
  * must be mapped and readable (or writable). On failure they raise the
  * fault (b32_process_raise_fault) and return B32_ERR_FAULT, so a host
  * function only has to return. Writes invalidate translated code they
  * overwrite. size 0 checks nothing and succeeds. */
-B32_API b32_status b32_process_read(b32_process *p, uint32_t addr, void *dst, size_t size);
-B32_API b32_status b32_process_write(b32_process *p, uint32_t addr, const void *src, size_t size);
+B32_API b32_status b32_process_read(b32_process *p, u32 addr, void *dst, size_t size);
+B32_API b32_status b32_process_write(b32_process *p, u32 addr, const void *src, size_t size);
 /* The same for one little-endian value; reads give 0 after a fault. */
-B32_API uint8_t    b32_process_read_u8(b32_process *p, uint32_t addr);
-B32_API uint16_t   b32_process_read_u16(b32_process *p, uint32_t addr);
-B32_API uint32_t   b32_process_read_u32(b32_process *p, uint32_t addr);
-B32_API b32_status b32_process_write_u8(b32_process *p, uint32_t addr, uint8_t v);
-B32_API b32_status b32_process_write_u16(b32_process *p, uint32_t addr, uint16_t v);
-B32_API b32_status b32_process_write_u32(b32_process *p, uint32_t addr, uint32_t v);
+B32_API u8         b32_process_read_u8(b32_process *p, u32 addr);
+B32_API u16        b32_process_read_u16(b32_process *p, u32 addr);
+B32_API u32        b32_process_read_u32(b32_process *p, u32 addr);
+B32_API b32_status b32_process_write_u8(b32_process *p, u32 addr, u8 v);
+B32_API b32_status b32_process_write_u16(b32_process *p, u32 addr, u16 v);
+B32_API b32_status b32_process_write_u32(b32_process *p, u32 addr, u32 v);
 
 /* ------------------------------------------------------------------------ */
 /* Guest heap                                                               */
@@ -576,16 +576,16 @@ B32_API b32_status b32_process_write_u32(b32_process *p, uint32_t addr, uint32_t
  * 16-byte aligned; the bookkeeping lives on the host, so guest overruns
  * cannot corrupt it. The CRT's malloc and kernel32's HeapAlloc use the
  * same heap. All return 0 on failure. */
-B32_API uint32_t b32_process_malloc(b32_process *p, uint32_t size);
-B32_API uint32_t b32_process_calloc(b32_process *p, uint32_t size);   /* zeroed */
-B32_API uint32_t b32_process_realloc(b32_process *p, uint32_t addr, uint32_t size);
-B32_API void     b32_process_free(b32_process *p, uint32_t addr);
+B32_API u32  b32_process_malloc(b32_process *p, u32 size);
+B32_API u32  b32_process_calloc(b32_process *p, u32 size);             /* zeroed */
+B32_API u32  b32_process_realloc(b32_process *p, u32 addr, u32 size);
+B32_API void b32_process_free(b32_process *p, u32 addr);
 /* Copies a host string into a new guest block. */
-B32_API uint32_t b32_process_strdup(b32_process *p, const char *s);
+B32_API u32 b32_process_strdup(b32_process *p, const char *s);
 /* Host view of a guest string: NULL unless it is mapped up to and
  * including its terminator, and NULL for address 0. Valid until that
  * memory is unmapped. */
-B32_API const char *b32_process_str(b32_process *p, uint32_t addr);
+B32_API const char *b32_process_str(b32_process *p, u32 addr);
 
 /* ------------------------------------------------------------------------ */
 /* Names from before 1.0                                                    */

@@ -42,7 +42,7 @@ static void page_fault_restart(void)
  * pushes before it left them, and the run goes on from there. */
 static void push_run_fault(void)
 {
-    static const uint8_t code[] = {
+    static const u8 code[] = {
         0xBC, 0x08, 0x10, 0x90, 0x00,       /* mov esp, 0x901008 */
         0xB8, 0x01, 0x00, 0x00, 0x00, 0xBB, 0x02, 0x00, 0x00, 0x00,   /* mov eax, 1; mov ebx, 2 */
         0xB9, 0x03, 0x00, 0x00, 0x00, 0xBA, 0x04, 0x00, 0x00, 0x00,   /* mov ecx, 3; mov edx, 4 */
@@ -50,7 +50,7 @@ static void push_run_fault(void)
         0x5E, 0x5F, 0x5D, 0xCC              /* pop esi, edi, ebp; int3 */
     };
     env e; b32_exit_info i; b32_exit r;
-    uint32_t v[2] = { 0, 0 };
+    u32 v[2] = { 0, 0 };
     CHECK(env_init(&e));
     CHECK_EQ(b32_mem_map(e.m, 0x901000, 0x1000, B32_PROT_RW), B32_OK);
     r = RUN(&e, code, &i);
@@ -74,7 +74,7 @@ static void push_run_fault(void)
 
 static void read_only_write(void)
 {
-    static const uint8_t code[] = { 0x89, 0x05, 0x00, 0x00, 0x50, 0x00, 0xCC }; /* mov [0x500000], eax */
+    static const u8 code[] = { 0x89, 0x05, 0x00, 0x00, 0x50, 0x00, 0xCC }; /* mov [0x500000], eax */
     env e; b32_exit_info i; b32_exit r;
     CHECK(env_init(&e));
     b32_mem_protect(e.m, 0x500000, 0x1000, B32_PROT_READ);
@@ -87,7 +87,7 @@ static void read_only_write(void)
 static void cross_page_access(void)
 {
     /* mov eax, [0x50FFFE]: two bytes in the last mapped page, two beyond */
-    static const uint8_t code[] = { 0xA1, 0xFE, 0xFF, 0x50, 0x00, 0xCC };
+    static const u8 code[] = { 0xA1, 0xFE, 0xFF, 0x50, 0x00, 0xCC };
     env e; b32_exit_info i; b32_exit r;
     CHECK(env_init(&e));
     r = RUN(&e, code, &i);
@@ -96,7 +96,7 @@ static void cross_page_access(void)
     CHECK_EQ(i.write, 0);
     CHECK_EQ(b32_mem_map(e.m, 0x510000, 0x1000, B32_PROT_RW), B32_OK);
     {
-        uint32_t v = 0xDDCCBBAA;
+        u32 v = 0xDDCCBBAA;
         b32_mem_write(e.m, 0x50FFFE, &v, 4);
     }
     r = b32_cpu_run(e.c, 100, &i);
@@ -107,7 +107,7 @@ static void cross_page_access(void)
 
 static void exec_fault(void)
 {
-    static const uint8_t code[] = { 0xE9, 0xFB, 0xEF, 0x0F, 0x00 };  /* jmp 0x500000 */
+    static const u8 code[] = { 0xE9, 0xFB, 0xEF, 0x0F, 0x00 };       /* jmp 0x500000 */
     env e; b32_exit_info i; b32_exit r;
     CHECK(env_init(&e));
     r = RUN(&e, code, &i);
@@ -123,7 +123,7 @@ static void block_ends_at_unmapped_page(void)
     /* nops up to the end of the code mapping: they run, then the fetch of
      * the next page faults with eip there */
     env e; b32_exit_info i; b32_exit r;
-    uint8_t nops[16];
+    u8 nops[16];
     CHECK(env_init(&e));
     memset(nops, 0x90, sizeof nops);
     b32_mem_write(e.m, PROG_ORG + 0x2000 - 16, nops, 16);
@@ -151,8 +151,8 @@ static void self_modifying_code(void)
 static void host_write_invalidates(void)
 {
     env e; b32_exit_info i; b32_exit r;
-    static const uint8_t a[] = { 0xB8, 0x01, 0, 0, 0, 0xCC };    /* mov eax, 1 */
-    static const uint8_t b[] = { 0xB8, 0x02, 0, 0, 0, 0xCC };    /* mov eax, 2 */
+    static const u8 a[] = { 0xB8, 0x01, 0, 0, 0, 0xCC };         /* mov eax, 1 */
+    static const u8 b[] = { 0xB8, 0x02, 0, 0, 0, 0xCC };         /* mov eax, 2 */
     CHECK(env_init(&e));
     r = RUN(&e, a, &i);
     CHECK_EQ(REG(&e, EAX), 1);
@@ -183,7 +183,7 @@ static void sentinel_call(void)
 {
     /* Host-to-guest call by hand: push args and a sentinel return address. */
     env e; b32_exit_info i; b32_exit r;
-    uint32_t frame[3] = { 0xFFFF0000u, 40, 2 };
+    u32 frame[3] = { 0xFFFF0000u, 40, 2 };
     CHECK(env_init(&e));
     env_load(&e, prog_func5, sizeof prog_func5);
     b32_mem_write(e.m, ENV_ESP - 12, frame, sizeof frame);
@@ -242,13 +242,13 @@ static void step_mode(void)
 #define JT_T4 (JT_RO + 0x1200u)
 #define JT_T2 0x500000u
 
-static void jt_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
-static void jt_rel(uint8_t *code, uint32_t at, uint32_t to) { jt_put32(code + at, to - (at + 4)); }
+static void jt_put32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
+static void jt_rel(u8 *code, u32 at, u32 to) { jt_put32(code + at, to - (at + 4)); }
 
-static size_t jt_program(uint8_t *code, uint32_t n)
+static size_t jt_program(u8 *code, u32 n)
 {
-    static const uint8_t head[] = { 0x89, 0xC8, 0x83, 0xE0, 0x07 };       /* mov eax, ecx; and eax, 7 */
-    uint32_t k;
+    static const u8 head[] = { 0x89, 0xC8, 0x83, 0xE0, 0x07 };            /* mov eax, ecx; and eax, 7 */
+    u32 k;
     memset(code, 0xCC, 0x400);
     code[0] = 0x31; code[1] = 0xDB;                                       /* xor ebx, ebx */
     code[2] = 0xB9; jt_put32(code + 3, n);                                /* mov ecx, n */
@@ -268,22 +268,22 @@ static size_t jt_program(uint8_t *code, uint32_t n)
     code[0x80] = 0x43;                                                    /* the other target of [T4]: inc ebx */
     code[0x81] = 0xE9; jt_rel(code, 0x82, 0x70);
     for (k = 0; k < 8; k++) {
-        uint8_t *a = code + 0x100 + 16 * k, *b = code + 0x200 + 16 * k, *c = code + 0x300 + 16 * k;
-        a[0] = 0x8D; a[1] = 0x5C; a[2] = 0x5B; a[3] = (uint8_t)(k + 1);   /* lea ebx, [ebx + ebx*2 + k + 1] */
+        u8 *a = code + 0x100 + 16 * k, *b = code + 0x200 + 16 * k, *c = code + 0x300 + 16 * k;
+        a[0] = 0x8D; a[1] = 0x5C; a[2] = 0x5B; a[3] = (u8)(k + 1);        /* lea ebx, [ebx + ebx*2 + k + 1] */
         a[4] = 0x83; a[5] = 0xD3; a[6] = 0x00;                            /* adc ebx, 0: the cmp's carry */
         a[7] = 0xE9; jt_rel(code, 0x100 + 16 * k + 8, 0x20);
-        b[0] = 0x8D; b[1] = 0x5C; b[2] = 0x9B; b[3] = (uint8_t)k;         /* lea ebx, [ebx + ebx*4 + k] */
+        b[0] = 0x8D; b[1] = 0x5C; b[2] = 0x9B; b[3] = (u8)k;              /* lea ebx, [ebx + ebx*4 + k] */
         b[4] = 0xE9; jt_rel(code, 0x200 + 16 * k + 5, 0x40);
-        c[0] = 0x8D; c[1] = 0x5C; c[2] = 0x1B; c[3] = (uint8_t)(k + 3);   /* lea ebx, [ebx + ebx + k + 3] */
+        c[0] = 0x8D; c[1] = 0x5C; c[2] = 0x1B; c[3] = (u8)(k + 3);        /* lea ebx, [ebx + ebx + k + 3] */
         c[4] = 0xE9; jt_rel(code, 0x300 + 16 * k + 5, 0x60);
     }
     return 0x400;
 }
 
-static void jt_tables(env *e, const uint8_t *p1, const uint8_t *p2, const uint8_t *p3, int alt, int reprotect)
+static void jt_tables(env *e, const u8 *p1, const u8 *p2, const u8 *p3, int alt, int reprotect)
 {
-    uint8_t t[32];
-    uint32_t k;
+    u8 t[32];
+    u32 k;
     if (reprotect) CHECK_EQ(b32_mem_protect(e->m, JT_RO, 0x2000, B32_PROT_RW), B32_OK);
     for (k = 0; k < 8; k++) jt_put32(t + 4 * k, PROG_ORG + 0x100 + 16 * p1[k]);
     b32_mem_write(e->m, JT_T1, t, 32);
@@ -296,11 +296,11 @@ static void jt_tables(env *e, const uint8_t *p1, const uint8_t *p2, const uint8_
     if (reprotect) CHECK_EQ(b32_mem_protect(e->m, JT_RO, 0x2000, B32_PROT_READ), B32_OK);
 }
 
-static uint32_t jt_model(uint32_t n, const uint8_t *p1, const uint8_t *p2, const uint8_t *p3, int alt)
+static u32 jt_model(u32 n, const u8 *p1, const u8 *p2, const u8 *p3, int alt)
 {
-    uint32_t ebx = 0, ecx;
+    u32 ebx = 0, ecx;
     for (ecx = n; ecx; ecx--) {
-        uint32_t i = ecx & 7;
+        u32 i = ecx & 7;
         ebx = ebx * 3 + p1[i] + 1u + (i < 3);
         ebx = ebx * 5 + p2[i];
         ebx = ebx * 2 + p3[i] + 3u;
@@ -311,13 +311,13 @@ static uint32_t jt_model(uint32_t n, const uint8_t *p1, const uint8_t *p2, const
 
 static void jump_tables(void)
 {
-    static const uint8_t perm[3][8] = { { 0, 1, 2, 3, 4, 5, 6, 7 }, { 5, 2, 7, 0, 3, 6, 1, 4 }, { 7, 7, 1, 0, 2, 2, 6, 3 } };
-    static const uint8_t far[] = { 0xB8, 0x00, 0x00, 0x10, 0x00,                 /* mov eax, 0x100000 */
+    static const u8 perm[3][8] = { { 0, 1, 2, 3, 4, 5, 6, 7 }, { 5, 2, 7, 0, 3, 6, 1, 4 }, { 7, 7, 1, 0, 2, 2, 6, 3 } };
+    static const u8 far[] = { 0xB8, 0x00, 0x00, 0x10, 0x00,                      /* mov eax, 0x100000 */
                                    0xFF, 0x24, 0x85, 0x00, 0x10, 0x80, 0x00,     /* jmp [0x801000 + eax*4] */
                                    0xCC };
-    uint8_t code[0x400];
-    const uint32_t n = 3000;
-    uint64_t count[2] = { 0, 0 };
+    u8 code[0x400];
+    const u32 n = 3000;
+    u64 count[2] = { 0, 0 };
     int pass, round;
     for (pass = 0; pass < 2; pass++) {
         env e; b32_exit_info i; b32_exit r;
@@ -328,7 +328,7 @@ static void jump_tables(void)
         jt_program(code, n);
         env_load(&e, code, sizeof code);
         for (round = 0; round < 6; round++) {
-            const uint8_t *p1 = perm[round % 3], *p2 = perm[(round + 1) % 3], *p3 = perm[(round + 2) % 3];
+            const u8 *p1 = perm[round % 3], *p2 = perm[(round + 1) % 3], *p3 = perm[(round + 2) % 3];
             int alt = round & 1;
             /* the tables change under translated code: by a host write
              * alone, and with the protection lifted meanwhile */
@@ -338,7 +338,7 @@ static void jump_tables(void)
             if (round == 2 || round == 5) {
                 /* in slices, so that the poll falls on the jumps too */
                 int guard = 0;
-                do r = b32_cpu_run(e.c, 77 + (uint64_t)round, &i); while (r == B32_EXIT_BUDGET && ++guard < 100000);
+                do r = b32_cpu_run(e.c, 77 + (u64)round, &i); while (r == B32_EXIT_BUDGET && ++guard < 100000);
             } else {
                 r = b32_cpu_run(e.c, 0, &i);
                 if (round == 0) count[pass] = i.executed;
@@ -360,13 +360,13 @@ static void jump_tables(void)
 /* Runs a program in slices of 1 to 40 instructions: after every slice the
  * state must be the one the interpreter has after the same number of
  * single steps. Returns what the program left at 0x500004. */
-static uint32_t run_slices(const uint8_t *code, size_t n_code)
+static u32 run_slices(const u8 *code, size_t n_code)
 {
     env e[2]; b32_exit_info i; b32_exit r = B32_EXIT_BUDGET;
-    uint64_t total = 0, full;
+    u64 total = 0, full;
     int k, bad = 0, slices = 0;
-    uint32_t out;
-    unsigned q;
+    u32 out;
+    u32 q;
     if (!env_init(&e[0])) { CHECK(0); return 0; }
     if (!env_init(&e[1])) { CHECK(0); env_free(&e[0]); return 0; }
     b32_cpu_set_jit(e[1].c, 0);
@@ -380,9 +380,9 @@ static uint32_t run_slices(const uint8_t *code, size_t n_code)
     full = i.executed;
     r = B32_EXIT_BUDGET;
     for (q = 0; r != B32_EXIT_INT && slices < 100000; q++, slices++) {
-        uint8_t fx[2][512];
+        u8 fx[2][512];
         b32_exit_info s;
-        uint64_t n;
+        u64 n;
         int reg;
         r = b32_cpu_run(e[0].c, 1 + q % 40, &i);
         if (r != B32_EXIT_BUDGET && r != B32_EXIT_INT) { bad++; break; }
@@ -419,7 +419,7 @@ static uint32_t run_slices(const uint8_t *code, size_t n_code)
 static void loop_slices(void)
 {
     enum { N = 300 };
-    static const uint8_t code[] = {
+    static const u8 code[] = {
         0xBE, 0x00, 0x00, 0x50, 0x00,               /* 00 mov esi, 0x500000      */
         0xC7, 0x06, N & 0xFF, N >> 8, 0, 0,         /* 05 mov dword [esi], N     */
         0xB9, N & 0xFF, N >> 8, 0, 0,               /* 0B mov ecx, N             */
@@ -481,7 +481,7 @@ static void loop_slices(void)
  * and in slices, against the interpreter's single steps. */
 static void units(void)
 {
-    static const uint8_t code[] = {
+    static const u8 code[] = {
         0xBE, 0x00, 0x00, 0x50, 0x00,               /* 00 mov esi, 0x500000      */
         0xB9, 0x2C, 0x01, 0x00, 0x00,               /* 05 mov ecx, 300           */
         0x31, 0xDB,                                 /* 0A xor ebx, ebx           */

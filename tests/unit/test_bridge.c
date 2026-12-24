@@ -29,7 +29,7 @@
  *              mov eax,-1; ok: pop esi; ret                            i(p)
  * 0x8D fltret: fld dword [esp+4]; fmul dword [esp+4]; ret             f(f)
  */
-static const uint8_t code[] = {
+static const u8 code[] = {
     0xDD, 0x44, 0x24, 0x04, 0xDC, 0x44, 0x24, 0x0C, 0xC3, 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x54, 0x24,
     0x08, 0x83, 0xC0, 0x01, 0x83, 0xD2, 0x00, 0xC2, 0x08, 0x00, 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x4C,
     0x24, 0x08, 0x89, 0x08, 0x8B, 0x4C, 0x24, 0x0C, 0x89, 0x48, 0x04, 0x8B, 0x4C, 0x24, 0x10, 0x89,
@@ -44,7 +44,7 @@ static const uint8_t code[] = {
 enum { F_SUM_DD = 0x00, F_INC64 = 0x09, F_BIG = 0x1A, F_SMALL = 0x33, F_SUM3 = 0x3C,
        F_FAST = 0x49, F_THIS = 0x64, F_CALLER = 0x6D, F_FLTRET = 0x8D };
 
-typedef struct { b32_process *p; uint32_t code; } ctx;
+typedef struct { b32_process *p; u32 code; } ctx;
 
 static int setup(ctx *x)
 {
@@ -58,14 +58,14 @@ static int setup(ctx *x)
     return b32_mem_write(m, x->code, code, sizeof code) == B32_OK;
 }
 
-static b32_val I(int32_t v) { b32_val r; memset(&r, 0, sizeof r); r.i = v; return r; }
-static b32_val D(double v) { b32_val r; memset(&r, 0, sizeof r); r.d = v; return r; }
+static b32_val I(s32 v) { b32_val r; memset(&r, 0, sizeof r); r.i = v; return r; }
+static b32_val D(f64 v) { b32_val r; memset(&r, 0, sizeof r); r.d = v; return r; }
 
 static void t_host_to_guest(void)
 {
     ctx x;
     b32_val a[4], r;
-    uint32_t esp;
+    u32 esp;
     CHECK(setup(&x));
     esp = b32_cpu_get_reg(b32_process_cpu(x.p), B32_ESP);
 
@@ -79,21 +79,21 @@ static void t_host_to_guest(void)
     CHECK_EQ(r.ul, 0x0000000200000000ull);
 
     {
-        int32_t out[3] = { 0, 0, 0 };
+        s32 out[3] = { 0, 0, 0 };
         a[0] = I(7); a[1] = I(-8); a[2] = I(9);
         r.h = out;
         CHECK_EQ(b32_process_call_sig(x.p, x.code + F_BIG, B32_CDECL, "{12}(iii)", a, &r, NULL), B32_EXIT_NONE);
         CHECK(out[0] == 7 && out[1] == -8 && out[2] == 9);
     }
     {
-        int32_t out[2] = { 0, 0 };
+        s32 out[2] = { 0, 0 };
         a[0] = I(0x11); a[1] = I(0x22);
         r.h = out;
         CHECK_EQ(b32_process_call_sig(x.p, x.code + F_SMALL, B32_CDECL, "{8}(ii)", a, &r, NULL), B32_EXIT_NONE);
         CHECK(out[0] == 0x11 && out[1] == 0x22);
     }
     {
-        int32_t in[3] = { 100, 20, 3 };
+        s32 in[3] = { 100, 20, 3 };
         memset(a, 0, sizeof a);
         a[0].h = in;
         CHECK_EQ(b32_process_call_sig(x.p, x.code + F_SUM3, B32_CDECL, "i({12})", a, &r, NULL), B32_EXIT_NONE);
@@ -111,7 +111,7 @@ static void t_host_to_guest(void)
     CHECK(r.f == 2.25f);
     /* the result was popped: the x87 stack is empty again */
     {
-        uint8_t fx[512];
+        u8 fx[512];
         b32_cpu_get_fxstate(b32_process_cpu(x.p), fx);
         CHECK_EQ(fx[4], 0);   /* abridged tag byte: all empty */
     }
@@ -143,12 +143,12 @@ static void cb_mixed(b32_process *p, void *user, const b32_val *args, b32_val *r
     (void)p;
     r->calls++;
     memcpy(r->got, args, 5 * sizeof *args);
-    ret->d = args[0].d * 2 + args[1].f + args[2].i + (double)args[3].l;
+    ret->d = args[0].d * 2 + args[1].f + args[2].i + (f64)args[3].l;
 }
 
 static void cb_big(b32_process *p, void *user, const b32_val *args, b32_val *ret)
 {
-    int32_t v[4], in[3] = { 0, 0, 0 };
+    s32 v[4], in[3] = { 0, 0, 0 };
     (void)user;
     b32_mem_read(b32_process_mem(p), args[0].p, in, 12);   /* struct argument: its guest copy */
     v[0] = in[0]; v[1] = in[1]; v[2] = in[2]; v[3] = args[1].i;
@@ -168,14 +168,14 @@ static void t_guest_to_host(void)
     ctx x;
     rec r;
     b32_val a[6], res;
-    uint32_t cb;
+    u32 cb;
     CHECK(setup(&x));
     memset(&r, 0, sizeof r);
 
     /* fastcall callback called by guest code that checks esp afterwards */
     cb = b32_process_host_callback(x.p, B32_FASTCALL, "i(iiii)", cb_fast, &r);
     CHECK(cb != 0);
-    a[0] = I((int32_t)cb);
+    a[0] = I((s32)cb);
     CHECK_EQ(b32_process_call_sig(x.p, x.code + F_CALLER, B32_CDECL, "i(p)", a, &res, NULL), B32_EXIT_NONE);
     CHECK_EQ(res.i, 4321);
     CHECK_EQ(r.calls, 1);
@@ -193,7 +193,7 @@ static void t_guest_to_host(void)
     /* struct argument and a 16-byte struct result through the hidden pointer */
     cb = b32_process_host_callback(x.p, B32_CDECL, "{16}({12}i)", cb_big, &r);
     {
-        int32_t in[3] = { 1, 2, 3 }, out[4] = { 0, 0, 0, 0 };
+        s32 in[3] = { 1, 2, 3 }, out[4] = { 0, 0, 0, 0 };
         memset(a, 0, sizeof a);
         a[0].h = in; a[1].i = 4;
         res.h = out;
@@ -204,7 +204,7 @@ static void t_guest_to_host(void)
     /* a variadic host function formats guest arguments */
     cb = b32_process_host_callback(x.p, B32_CDECL, "i(p.)", cb_printf, NULL);
     {
-        uint32_t fmt = b32_process_strdup(x.p, "%d-%s-%.2f-%I64d"), s = b32_process_strdup(x.p, "hi");
+        u32 fmt = b32_process_strdup(x.p, "%d-%s-%.2f-%I64d"), s = b32_process_strdup(x.p, "hi");
         memset(a, 0, sizeof a);
         a[0].p = fmt; a[1].i = 42; a[2].p = s; a[3].d = 2.5; a[4].l = -5000000000ll;
         CHECK_EQ(b32_process_call_sig(x.p, cb, B32_CDECL, "i(pipdl)", a, &res, NULL), B32_EXIT_NONE);
@@ -232,7 +232,7 @@ static void t_guest_to_host(void)
  *            push 11; call [esp+16]; add esp,4; fadd qword [esp];
  *            add esp,8; fldz; fcomp st1 (sets C0); ret                                           d(p)
  */
-static const uint8_t park_code[] = {
+static const u8 park_code[] = {
     0xD9, 0xE8, 0xD9, 0xE8, 0xDE, 0xC1, 0xDD, 0xD8, 0xD9, 0xEE, 0xD9, 0xE8, 0xDE, 0xD9, 0x6A, 0x07,
     0xFF, 0x54, 0x24, 0x08, 0x83, 0xC4, 0x04, 0x6A, 0x09, 0xFF, 0x54, 0x24, 0x08, 0x83, 0xC4, 0x04,
     0xDE, 0xC1, 0x83, 0xEC, 0x08, 0xDD, 0x1C, 0x24, 0x6A, 0x0B, 0xFF, 0x54, 0x24, 0x10, 0x83, 0xC4,
@@ -245,7 +245,7 @@ typedef struct { ctx *x; int calls, bad; } park_rec;
 static void cb_park(b32_process *p, void *user, const b32_val *args, b32_val *ret)
 {
     park_rec *r = (park_rec *)user;
-    uint8_t fx[512];
+    u8 fx[512];
     r->calls++;
     if (args[0].i == 7) {
         /* register stack empty: a guest call from here, then the state */
@@ -261,7 +261,7 @@ static void cb_park(b32_process *p, void *user, const b32_val *args, b32_val *re
         b32_cpu_get_fxstate(b32_process_cpu(p), fx);
         if (fx[4] != 0) r->bad++;                  /* every register empty */
         if (fx[3] & 0x01) r->bad++;                /* and C0 as the guest left it */
-        ret->f = (float)res.d;
+        ret->f = (f32)res.d;
     } else if (args[0].i == 9) {
         /* one register in use: the first call's result */
         b32_cpu_get_fxstate(b32_process_cpu(p), fx);
@@ -277,7 +277,7 @@ static void t_callback_x87(void)
     ctx x;
     park_rec r;
     b32_val a[2], res;
-    uint32_t cb;
+    u32 cb;
     int i;
     CHECK(setup(&x));
     CHECK_EQ(b32_mem_write(b32_process_mem(x.p), x.code + F_PARK, park_code, sizeof park_code), B32_OK);
@@ -286,7 +286,7 @@ static void t_callback_x87(void)
     CHECK(cb != 0);
     for (i = 0; i < 4; i++) {
         memset(a, 0, sizeof a);
-        a[0] = I((int32_t)cb);
+        a[0] = I((s32)cb);
         res.d = 0;
         CHECK_EQ(b32_process_call_sig(x.p, x.code + F_PARK, B32_CDECL, "d(p)", a, &res, NULL), B32_EXIT_NONE);
         CHECK(res.d == 7.5 + 9.5 + 11.25);
@@ -300,7 +300,7 @@ static void t_heap(void)
 {
     b32_process *p = b32_process_create(NULL);
     b32_mem *m;
-    uint32_t a, b, c, big, d;
+    u32 a, b, c, big, d;
     CHECK(p != NULL);
     m = b32_process_mem(p);
     a = b32_process_malloc(p, 10);
@@ -315,7 +315,7 @@ static void t_heap(void)
     c = b32_process_calloc(p, 12);
     CHECK_EQ(c, a);
     {
-        uint8_t z[12], zero[12];
+        u8 z[12], zero[12];
         memset(zero, 0, sizeof zero);
         b32_mem_read(m, c, z, 12);
         CHECK(!memcmp(z, zero, 12));   /* calloc zeroes a reused block */
@@ -335,12 +335,12 @@ static void t_heap(void)
 
     /* many blocks, freed in a scrambled order, then all reused */
     {
-        uint32_t blk[500];
+        u32 blk[500];
         int i, reused = 0;
-        for (i = 0; i < 500; i++) blk[i] = b32_process_malloc(p, (uint32_t)(i % 37) * 24 + 1);
+        for (i = 0; i < 500; i++) blk[i] = b32_process_malloc(p, (u32)(i % 37) * 24 + 1);
         for (i = 0; i < 500; i++) b32_process_free(p, blk[(i * 7) % 500]);
         for (i = 0; i < 500; i++) {
-            uint32_t q = b32_process_malloc(p, (uint32_t)(i % 37) * 24 + 1), j;
+            u32 q = b32_process_malloc(p, (u32)(i % 37) * 24 + 1), j;
             for (j = 0; j < 500; j++) if (blk[j] == q) { reused++; break; }
         }
         CHECK_EQ(reused, 500);
@@ -352,16 +352,16 @@ static void t_heap(void)
 
 /* ---- formatter ---------------------------------------------------------------- */
 
-typedef struct { b32_process *p; uint32_t va; uint32_t at; } vbuf;
+typedef struct { b32_process *p; u32 va; u32 at; } vbuf;
 
-static void v32(vbuf *v, uint32_t x) { b32_mem_write(b32_process_mem(v->p), v->va + v->at, &x, 4); v->at += 4; }
-static void v64(vbuf *v, uint64_t x) { b32_mem_write(b32_process_mem(v->p), v->va + v->at, &x, 8); v->at += 8; }
-static void vd(vbuf *v, double d) { uint64_t x; memcpy(&x, &d, 8); v64(v, x); }
+static void v32(vbuf *v, u32 x) { b32_mem_write(b32_process_mem(v->p), v->va + v->at, &x, 4); v->at += 4; }
+static void v64(vbuf *v, u64 x) { b32_mem_write(b32_process_mem(v->p), v->va + v->at, &x, 8); v->at += 8; }
+static void vd(vbuf *v, f64 d) { u64 x; memcpy(&x, &d, 8); v64(v, x); }
 
 static int fmt_is(b32_process *p, const char *fmt, vbuf *v, const char *want)
 {
     char out[256];
-    uint32_t f = b32_process_strdup(p, fmt);
+    u32 f = b32_process_strdup(p, fmt);
     int n = b32_format(p, out, sizeof out, f, v->va);
     b32_process_free(p, f);
     v->at = 0;
@@ -376,10 +376,10 @@ static void t_format(void)
 {
     b32_process *p = b32_process_create(NULL);
     vbuf v;
-    uint32_t s, w;
-    static const uint16_t wide[] = { 'w', 'i', 0x263A, 'e', 0 };
-    double inf = HUGE_VAL, qnan, ind;
-    uint64_t bits;
+    u32 s, w;
+    static const u16 wide[] = { 'w', 'i', 0x263A, 'e', 0 };
+    f64 inf = HUGE_VAL, qnan, ind;
+    u64 bits;
     char small[4];
     CHECK(p != NULL);
     v.p = p;
@@ -391,7 +391,7 @@ static void t_format(void)
     bits = 0x7FF8000000000000ull; memcpy(&qnan, &bits, 8);
     bits = 0xFFF8000000000000ull; memcpy(&ind, &bits, 8);
 
-    v32(&v, (uint32_t)-42); v32(&v, (uint32_t)-42); CHECK(fmt_is(p, "[%d|%05d]", &v, "[-42|-0042]"));
+    v32(&v, (u32)-42); v32(&v, (u32)-42); CHECK(fmt_is(p, "[%d|%05d]", &v, "[-42|-0042]"));
     v32(&v, 42); v32(&v, 42); v32(&v, 42); v32(&v, 42); v32(&v, 42);
     CHECK(fmt_is(p, "[%d|%5d|%-5d|%05d|%+d]", &v, "[42|   42|42   |00042|+42]"));
     v32(&v, 255); v32(&v, 255); v32(&v, 8); v32(&v, 0xFFFFFFFFu);
@@ -420,7 +420,7 @@ static void t_format(void)
 
     {
         /* %n stores the count; truncation still returns the full length */
-        uint32_t cnt = b32_process_malloc(p, 4), got = 0, f = b32_process_strdup(p, "abcdef%n");
+        u32 cnt = b32_process_malloc(p, 4), got = 0, f = b32_process_strdup(p, "abcdef%n");
         v32(&v, cnt);
         CHECK_EQ(b32_format(p, small, sizeof small, f, v.va), 6);
         CHECK(!strcmp(small, "abc"));

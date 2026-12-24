@@ -32,7 +32,7 @@ typedef struct b32_win32_config {
      * directory and where its modules appear to be loaded from (for
      * GetModuleFileNameA). NULL means "C:\bridge32". */
     const char *guest_dir;
-    int read_only;              /* refuse every write, create and delete */
+    b32 read_only;              /* refuse every write, create and delete */
     /* When set, writes, creates, renames and deletes are allowed only in
      * this directory under root and below it: a path relative to root, such
      * as "mymod". Reads still reach all of root. NULL: anywhere in root. A
@@ -42,7 +42,7 @@ typedef struct b32_win32_config {
      * files (.exe, .dll, .so, .dylib, .com, .bat, .cmd, .scr, .cpl, .sys,
      * .msi, .ps1, .vbs, .js, .lnk), so a guest can't plant or replace code
      * the host or the user might run. */
-    int protect_programs;
+    b32 protect_programs;
     /* GetCommandLineA and the CRT's argv. NULL means "bridge32.exe". */
     const char *command_line;
     /* Text the guest writes to stdout (stream 1) or stderr (2), and
@@ -53,10 +53,10 @@ typedef struct b32_win32_config {
      * since 1970 (time, GetSystemTimeAsFileTime, ...). ticks_us: a
      * monotonic clock in microseconds (GetTickCount, QueryPerformanceCounter,
      * clock, timeGetTime). NULL uses the host's. */
-    uint64_t (*now_us)(void *user);
-    uint64_t (*ticks_us)(void *user);
+    u64 (*now_us)(void *user);
+    u64 (*ticks_us)(void *user);
     void *user;
-    uint32_t reserved[8];       /* zero; room for later settings */
+    u32 reserved[8];            /* zero; room for later settings */
 } b32_win32_config;
 
 /* Registers built-in implementations of the kernel32 and C runtime
@@ -89,19 +89,19 @@ typedef struct b32_win32_handle_type {
 
 /* A new handle for obj. Returns 0 when the table is full. A wait on it
  * (WaitForSingleObject) returns at once, as for a file. */
-B32_API uint32_t b32_win32_handle_new(b32_process *p, const b32_win32_handle_type *type, void *obj);
+B32_API u32 b32_win32_handle_new(b32_process *p, const b32_win32_handle_type *type, void *obj);
 /* The object behind h when it is a handle of that type, else NULL. */
-B32_API void *b32_win32_handle_get(b32_process *p, uint32_t h, const b32_win32_handle_type *type);
+B32_API void *b32_win32_handle_get(b32_process *p, u32 h, const b32_win32_handle_type *type);
 /* Closes any handle, as CloseHandle does. B32_ERR_NOTFOUND when h is not
  * an open handle. */
-B32_API b32_status b32_win32_handle_close(b32_process *p, uint32_t h);
+B32_API b32_status b32_win32_handle_close(b32_process *p, u32 h);
 
 /* Events the guest can wait on with WaitForSingleObject and
  * WaitForMultipleObjects, as CreateEvent makes (WSACreateEvent is one).
  * Setting one wakes the guest threads waiting for it. */
-B32_API uint32_t   b32_win32_event_new(b32_process *p, int manual_reset, int initially_set);
-B32_API b32_status b32_win32_event_set(b32_process *p, uint32_t h);
-B32_API b32_status b32_win32_event_reset(b32_process *p, uint32_t h);
+B32_API u32        b32_win32_event_new(b32_process *p, b32 manual_reset, b32 initially_set);
+B32_API b32_status b32_win32_event_set(b32_process *p, u32 h);
+B32_API b32_status b32_win32_event_reset(b32_process *p, u32 h);
 
 #ifdef __cplusplus
 }

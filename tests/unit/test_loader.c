@@ -15,10 +15,10 @@
 #define PREF   0x12340000u
 #define ISIZE  0x3000u
 
-static void w16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
-static void w32(uint8_t *p, uint32_t v) { w16(p, v); w16(p + 2, v >> 16); }
-static uint32_t rd32(b32_process *p, uint32_t a) { uint32_t v = 0; b32_mem_read(b32_process_mem(p), a, &v, 4); return v; }
-static uint16_t rd16(b32_process *p, uint32_t a) { uint16_t v = 0; b32_mem_read(b32_process_mem(p), a, &v, 2); return v; }
+static void w16(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
+static void w32(u8 *p, u32 v) { w16(p, v); w16(p + 2, v >> 16); }
+static u32 rd32(b32_process *p, u32 a) { u32 v = 0; b32_mem_read(b32_process_mem(p), a, &v, 4); return v; }
+static u16 rd16(b32_process *p, u32 a) { u16 v = 0; b32_mem_read(b32_process_mem(p), a, &v, 2); return v; }
 
 /* File layout equals image layout: headers at 0, .text (RWX) at 0x1000,
  * .reloc at 0x2000.
@@ -30,20 +30,20 @@ static uint16_t rd16(b32_process *p, uint32_t a) { uint16_t v = 0; b32_mem_read(
  * 0x1820/0x1824 module handle slots, 0x1840/0x1850 name tables
  * 0x1900 HIGH, 0x1902 LOW, 0x1904 HIGHADJ, 0x1908 HIGHLOW data
  * 0x1A00 delay-load descriptors, 0x1C00 strings */
-static void build(uint8_t *img)
+static void build(u8 *img)
 {
-    static const uint8_t f_v2[] = { 0xFF, 0x15, 0, 0, 0, 0, 0x83, 0xC0, 0x01, 0xC3 };
-    static const uint8_t f_v1[] = { 0xA1, 0, 0, 0, 0, 0xFF, 0xD0, 0xC1, 0xE0, 0x04, 0x50,
+    static const u8 f_v2[] = { 0xFF, 0x15, 0, 0, 0, 0, 0x83, 0xC0, 0x01, 0xC3 };
+    static const u8 f_v1[] = { 0xA1, 0, 0, 0, 0, 0xFF, 0xD0, 0xC1, 0xE0, 0x04, 0x50,
                                     0xFF, 0x15, 0, 0, 0, 0, 0x5A, 0x01, 0xD0, 0xC3 };
-    static const uint16_t rel[] = {
+    static const u16 rel[] = {
         0x3002, 0x3011, 0x301D,                 /* code operands */
         0x1900, 0x2902, 0x4904, 0x8000, 0x3908, /* HIGH, LOW, HIGHADJ (+low half), HIGHLOW */
         0x3A24, 0x3A28, 0x3A2C, 0x3A30,         /* v1 descriptor: name, hmod, iat, int */
         0x3850,                                 /* v1 name table entry (by name) */
         0x0000                                  /* padding */
     };
-    uint8_t *opt = img + 0x98, *s;
-    unsigned i;
+    u8 *opt = img + 0x98, *s;
+    u32 i;
     memset(img, 0, ISIZE);
     img[0] = 'M'; img[1] = 'Z';
     w32(img + 0x3C, 0x80);
@@ -109,7 +109,7 @@ static void build(uint8_t *img)
     for (i = 0; i < sizeof rel / 2; i++) w16(img + 0x2008 + 2 * i, rel[i]);
 }
 
-static void ret_const(b32_cpu *c, void *user) { b32_cpu_set_reg(c, B32_EAX, (uint32_t)(uintptr_t)user); }
+static void ret_const(b32_cpu *c, void *user) { b32_cpu_set_reg(c, B32_EAX, (u32)(uintptr_t)user); }
 
 static b32_process *new_proc(int with_imports)
 {
@@ -124,7 +124,7 @@ static b32_process *new_proc(int with_imports)
 
 static void check_image(b32_process *p, b32_module *m)
 {
-    uint32_t base = b32_module_base(m), ret = 0, delta = base - PREF;
+    u32 base = b32_module_base(m), ret = 0, delta = base - PREF;
     CHECK_EQ(b32_module_size(m), ISIZE);
     CHECK_EQ(b32_module_entry(m), 0);
     CHECK_EQ(rd16(p, base + 0x1900), (PREF + 0x18000 + delta) >> 16);
@@ -140,7 +140,7 @@ static void check_image(b32_process *p, b32_module *m)
     CHECK_EQ(ret, 3 * 16 + 7);
 }
 
-static uint8_t image[ISIZE];
+static u8 image[ISIZE];
 
 static void t_preferred_base(void)
 {
@@ -202,7 +202,7 @@ static void t_missing_import(void)
     b32_process *p = new_proc(0);
     b32_module *m = NULL;
     b32_exit_info info;
-    uint32_t ret = 0;
+    u32 ret = 0;
     build(image);
     CHECK_EQ(b32_process_load(p, "synth.dll", image, ISIZE, 0, &m), B32_OK);
     if (m) {

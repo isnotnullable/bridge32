@@ -33,7 +33,7 @@ static int host_start(host_thread *t, LPTHREAD_START_ROUTINE fn, void *arg)
     return *t != NULL;
 }
 static void host_join(host_thread t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
-static void host_sleep_ms(unsigned ms) { Sleep(ms); }
+static void host_sleep_ms(u32 ms) { Sleep(ms); }
 #else
 #  include <pthread.h>
 #  include <time.h>
@@ -42,7 +42,7 @@ typedef pthread_t host_thread;
 #  define HOST_THREAD_RET return NULL
 static int host_start(host_thread *t, void *(*fn)(void *), void *arg) { return pthread_create(t, NULL, fn, arg) == 0; }
 static void host_join(host_thread t) { pthread_join(t, NULL); }
-static void host_sleep_ms(unsigned ms)
+static void host_sleep_ms(u32 ms)
 {
     struct timespec ts;
     ts.tv_sec = ms / 1000;
@@ -97,9 +97,9 @@ static int setup(ctx *x)
     return st == B32_OK;
 }
 
-static int call(ctx *x, const char *name, unsigned nargs, uint32_t a0, uint32_t a1, uint32_t a2)
+static int call(ctx *x, const char *name, u32 nargs, u32 a0, u32 a1, u32 a2)
 {
-    uint32_t args[3], r = 0, fn = b32_module_export(x->m, name);
+    u32 args[3], r = 0, fn = b32_module_export(x->m, name);
     b32_exit e;
     args[0] = a0; args[1] = a1; args[2] = a2;
     if (!fn) { printf("    no export %s\n", name); return -99999; }
@@ -110,7 +110,7 @@ static int call(ctx *x, const char *name, unsigned nargs, uint32_t a0, uint32_t 
 
 static int var(ctx *x, const char *name)
 {
-    int32_t v = -1;
+    s32 v = -1;
     b32_mem_read(b32_process_mem(x->p), b32_module_export(x->m, name), &v, 4);
     return v;
 }
@@ -186,7 +186,7 @@ HOST_THREAD_FN(work_main)
     if (wk->attach > 0) {
         int i, r = -1;
         for (i = 0; i < 4; i++) {
-            r = call(wk->x, "th_work", 2, (uint32_t)wk->iters / 4, (uint32_t)wk->tag, 0);
+            r = call(wk->x, "th_work", 2, (u32)wk->iters / 4, (u32)wk->tag, 0);
             if (r <= 0) break;
         }
         wk->result = r;
@@ -250,7 +250,7 @@ static void blk_set(b32_process *p, void *user, const b32_val *args, b32_val *re
 static void t_blocking(void)
 {
     ctx x;
-    uint32_t wait_fn, set_fn;
+    u32 wait_fn, set_fn;
     if (!setup(&x)) { CHECK(0); return; }
     blk_flag = 0;
     wait_fn = b32_process_host_callback(x.p, B32_CDECL, "i(i)", blk_wait, NULL);

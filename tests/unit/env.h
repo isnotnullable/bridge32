@@ -40,7 +40,7 @@ static inline void env_free(env *e)
     b32_mem_destroy(e->m);
 }
 
-static inline void env_load(env *e, const uint8_t *code, size_t n)
+static inline void env_load(env *e, const u8 *code, size_t n)
 {
     b32_mem_write(e->m, PROG_ORG, code, n);
     b32_cpu_reset(e->c);
@@ -49,7 +49,7 @@ static inline void env_load(env *e, const uint8_t *code, size_t n)
 }
 
 /* Loads and runs a program until it stops (normally at its int3). */
-static inline b32_exit env_run(env *e, const uint8_t *code, size_t n, b32_exit_info *info)
+static inline b32_exit env_run(env *e, const u8 *code, size_t n, b32_exit_info *info)
 {
     env_load(e, code, n);
     return b32_cpu_run(e->c, 10000000, info);
@@ -58,9 +58,9 @@ static inline b32_exit env_run(env *e, const uint8_t *code, size_t n, b32_exit_i
 #define RUN(e, prog, info) env_run(e, prog, sizeof prog, info)
 #define REG(e, r) b32_cpu_get_reg((e)->c, B32_##r)
 
-static inline uint32_t env_rd32(env *e, uint32_t a)
+static inline u32 env_rd32(env *e, u32 a)
 {
-    uint32_t v = 0;
+    u32 v = 0;
     b32_mem_read(e->m, a, &v, 4);
     return v;
 }

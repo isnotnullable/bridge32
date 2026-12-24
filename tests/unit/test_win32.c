@@ -35,8 +35,8 @@ static void on_output(void *user, int stream, const char *text, size_t len)
 }
 
 /* 2023-11-14 22:13:20 UTC */
-static uint64_t fixed_now(void *user) { (void)user; return 1700000000ull * 1000000u; }
-static uint64_t fixed_ticks(void *user) { (void)user; return 123456789ull; }
+static u64 fixed_now(void *user) { (void)user; return 1700000000ull * 1000000u; }
+static u64 fixed_ticks(void *user) { (void)user; return 123456789ull; }
 
 static int setup(ctx *x)
 {
@@ -54,14 +54,14 @@ static int setup(ctx *x)
     return b32_process_add_win32(x->p, &cfg) == B32_OK;
 }
 
-static b32_val U(uint32_t v) { b32_val r; memset(&r, 0, sizeof r); r.u = v; return r; }
-static b32_val D(double v) { b32_val r; memset(&r, 0, sizeof r); r.d = v; return r; }
+static b32_val U(u32 v) { b32_val r; memset(&r, 0, sizeof r); r.u = v; return r; }
+static b32_val D(f64 v) { b32_val r; memset(&r, 0, sizeof r); r.d = v; return r; }
 
 /* calls dll!name with a typed signature; stops the test on a guest fault */
 static b32_val callf(ctx *x, const char *dll, const char *name, b32_callconv cc, const char *sig, const b32_val *a)
 {
     b32_val r;
-    uint32_t fn = b32_proc_lookup(x->p, dll, name, 0);
+    u32 fn = b32_proc_lookup(x->p, dll, name, 0);
     memset(&r, 0, sizeof r);
     CHECK(fn != 0);
     if (!fn) return r;
@@ -71,13 +71,13 @@ static b32_val callf(ctx *x, const char *dll, const char *name, b32_callconv cc,
 #define K(name, sig, a) callf(x, "kernel32.dll", name, B32_STDCALL, sig, a)
 #define M(name, sig, a) callf(x, "msvcrt.dll", name, B32_CDECL, sig, a)
 
-static uint32_t gstr(ctx *x, const char *s) { return b32_process_strdup(x->p, s); }
+static u32 gstr(ctx *x, const char *s) { return b32_process_strdup(x->p, s); }
 
 static void t_files(void)
 {
     ctx x_, *x = &x_;
     b32_val a[4];
-    uint32_t f, buf;
+    u32 f, buf;
     char raw[64];
     CHECK(setup(x));
     a[0] = U(gstr(x, "w32t")); a[1] = U(0);
@@ -155,14 +155,14 @@ static int setup_limited(ctx *x, const char *write_dir)
     return b32_process_add_win32(x->p, &cfg) == B32_OK;
 }
 
-static uint32_t gopen(ctx *x, const char *name, const char *mode)
+static u32 gopen(ctx *x, const char *name, const char *mode)
 {
     b32_val a[2];
     a[0] = U(gstr(x, name)); a[1] = U(gstr(x, mode));
     return M("fopen", "p(pp)", a).u;
 }
 
-static void gclose(ctx *x, uint32_t f)
+static void gclose(ctx *x, u32 f)
 {
     b32_val a[1];
     a[0] = U(f);
@@ -173,7 +173,7 @@ static void t_write_dir(void)
 {
     ctx x_, *x = &x_;
     b32_val a[2];
-    uint32_t f;
+    u32 f;
 
     /* an unlimited process makes the folders and a file outside the mod */
     CHECK(setup(x));
@@ -245,9 +245,9 @@ static void t_strings(void)
 {
     ctx x_, *x = &x_;
     b32_val a[6];
-    uint32_t buf, pi, ps, pd;
-    double d;
-    int32_t i;
+    u32 buf, pi, ps, pd;
+    f64 d;
+    s32 i;
     CHECK(setup(x));
     buf = b32_process_malloc(x->p, 128);
 
@@ -287,7 +287,7 @@ static void t_time(void)
 {
     ctx x_, *x = &x_;
     b32_val a[4];
-    uint32_t buf, tp;
+    u32 buf, tp;
     CHECK(setup(x));
     a[0] = U(0);
     CHECK_EQ(M("time", "u(p)", a).u, 1700000000u);
@@ -312,11 +312,11 @@ static void t_x87_across_fault(void)
     ctx x_, *x = &x_;
     b32_mem *m;
     b32_exit_info info;
-    uint8_t fx[512];
-    uint32_t code = 0x6F000000u, fn, ret = 0;
-    static const uint8_t one[10] = { 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFF, 0x3F };
+    u8 fx[512];
+    u32 code = 0x6F000000u, fn, ret = 0;
+    static const u8 one[10] = { 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFF, 0x3F };
     /* fld1; push 0x10; mov eax, strlen; call eax; add esp, 4; ret */
-    uint8_t prog[] = { 0xD9, 0xE8, 0x68, 0x10, 0, 0, 0, 0xB8, 0, 0, 0, 0, 0xFF, 0xD0, 0x83, 0xC4, 0x04, 0xC3 };
+    u8 prog[] = { 0xD9, 0xE8, 0x68, 0x10, 0, 0, 0, 0xB8, 0, 0, 0, 0, 0xFF, 0xD0, 0x83, 0xC4, 0x04, 0xC3 };
     CHECK(setup(x));
     m = b32_process_mem(x->p);
     fn = b32_proc_lookup(x->p, "msvcrt.dll", "strlen", 0);
@@ -340,14 +340,14 @@ static void t_x87_across_fault(void)
  * the interpreter leaves, the status flags from before the calls included. */
 static void t_x87_fp_leaf(void)
 {
-    uint8_t fx[2][512];
+    u8 fx[2][512];
     int pass;
     /* fld1; fldpi; fdivp; fstp st(0)        (inexact stays set, stack empty)
      * push 0x40000000; push 0; mov eax, sqrt; call eax; add esp, 8
      * fld1
      * push 0x40080000; push 0; mov eax, sqrt; call eax; add esp, 8
      * ret */
-    uint8_t prog[] = {
+    u8 prog[] = {
         0xD9, 0xE8, 0xD9, 0xEB, 0xDE, 0xF9, 0xDD, 0xD8,
         0x68, 0, 0, 0, 0x40, 0x6A, 0, 0xB8, 0, 0, 0, 0, 0xFF, 0xD0, 0x83, 0xC4, 0x08,
         0xD9, 0xE8,
@@ -358,7 +358,7 @@ static void t_x87_fp_leaf(void)
         ctx x_, *x = &x_;
         b32_mem *m;
         b32_exit_info info;
-        uint32_t code = 0x6F000000u, fn, ret = 0;
+        u32 code = 0x6F000000u, fn, ret = 0;
         CHECK(setup(x));
         b32_cpu_set_jit(b32_process_cpu(x->p), pass);
         m = b32_process_mem(x->p);
@@ -385,15 +385,15 @@ static void t_x87_fp_leaf(void)
  * result, and one that faults. The interpreter must agree. */
 static void t_direct_call(void)
 {
-    uint32_t out[2][4];
+    u32 out[2][4];
     int pass;
     for (pass = 0; pass < 2; pass++) {
         ctx x_, *x = &x_;
         b32_mem *m;
         b32_exit_info info;
-        const uint32_t code = 0x6F000000u, data = 0x6F001000u, stk = 0x6F100000u;
-        uint32_t f_strlen, f_strcmp, f_enter, f_memset, ret = 0;
-        uint8_t prog[160], *q = prog;
+        const u32 code = 0x6F000000u, data = 0x6F001000u, stk = 0x6F100000u;
+        u32 f_strlen, f_strcmp, f_enter, f_memset, ret = 0;
+        u8 prog[160], *q = prog;
         CHECK(setup(x));
         b32_cpu_set_jit(b32_process_cpu(x->p), pass);
         m = b32_process_mem(x->p);
@@ -402,8 +402,8 @@ static void t_direct_call(void)
         f_memset = b32_proc_lookup(x->p, "msvcrt.dll", "memset", 0);
         f_enter = b32_proc_lookup(x->p, "kernel32.dll", "EnterCriticalSection", 0);
         CHECK(f_strlen && f_strcmp && f_memset && f_enter);
-#define B1(v) (*q++ = (uint8_t)(v))
-#define D4(v) do { uint32_t v_ = (v); memcpy(q, &v_, 4); q += 4; } while (0)
+#define B1(v) (*q++ = (u8)(v))
+#define D4(v) do { u32 v_ = (v); memcpy(q, &v_, 4); q += 4; } while (0)
 #define CALL(f) do { B1(0xB8); D4(f); B1(0xFF); B1(0xD0); } while (0)        /* mov eax, f; call eax */
 #define OUT(i) do { B1(0xA3); D4(data + 0x100 + 4 * (i)); } while (0)        /* mov [out + 4i], eax */
         B1(0x55); B1(0x89); B1(0xE5);                               /* push ebp; mov ebp, esp */
@@ -423,7 +423,7 @@ static void t_direct_call(void)
         CHECK_EQ(b32_process_call(x->p, code, B32_CDECL, NULL, 0, &ret, &info), B32_EXIT_NONE);
         b32_mem_read(m, data + 0x100, out[pass], 16);
         CHECK_EQ(out[pass][0], 5);
-        CHECK_EQ((int32_t)out[pass][1], -1);                        /* "hello" < "help" */
+        CHECK_EQ((s32)out[pass][1], -1);                            /* "hello" < "help" */
         CHECK_EQ(out[pass][2], f_enter);
         CHECK_EQ(out[pass][3], 0x41414141u);
 
@@ -448,16 +448,16 @@ static void t_direct_call(void)
  * character conversions, as a formatting loop makes them. */
 static void t_leaf_calls(void)
 {
-    uint32_t out[2][8];
+    u32 out[2][8];
     char text[2][3][16];
     int pass;
     for (pass = 0; pass < 2; pass++) {
         ctx x_, *x = &x_;
         b32_mem *m;
         b32_exit_info info;
-        const uint32_t code = 0x6F000000u, data = 0x6F001000u;
-        uint32_t f_itoa, f_towupper, f_isctype, f_mbmax, f_len, f_m2w, f_w2m, ret = 0;
-        uint8_t prog[256], *q = prog;
+        const u32 code = 0x6F000000u, data = 0x6F001000u;
+        u32 f_itoa, f_towupper, f_isctype, f_mbmax, f_len, f_m2w, f_w2m, ret = 0;
+        u8 prog[256], *q = prog;
         CHECK(setup(x));
         b32_cpu_set_jit(b32_process_cpu(x->p), pass);
         m = b32_process_mem(x->p);
@@ -469,27 +469,27 @@ static void t_leaf_calls(void)
         f_m2w = b32_proc_lookup(x->p, "kernel32.dll", "MultiByteToWideChar", 0);
         f_w2m = b32_proc_lookup(x->p, "kernel32.dll", "WideCharToMultiByte", 0);
         CHECK(f_itoa && f_towupper && f_isctype && f_mbmax && f_len && f_m2w && f_w2m);
-#define B1(v) (*q++ = (uint8_t)(v))
-#define D4(v) do { uint32_t v_ = (v); memcpy(q, &v_, 4); q += 4; } while (0)
+#define B1(v) (*q++ = (u8)(v))
+#define D4(v) do { u32 v_ = (v); memcpy(q, &v_, 4); q += 4; } while (0)
 #define CALL(f) do { B1(0xB8); D4(f); B1(0xFF); B1(0xD0); } while (0)        /* mov eax, f; call eax */
 #define OUT(i) do { B1(0xA3); D4(data + 0x100 + 4 * (i)); } while (0)        /* mov [out + 4i], eax */
 #define PUSH(v) do { B1(0x68); D4(v); } while (0)
 #define POP(n) do { B1(0x83); B1(0xC4); B1(n); } while (0)                   /* add esp, n */
-        PUSH(10); PUSH(data + 0x80); PUSH((uint32_t)-12345); CALL(f_itoa); POP(12); OUT(0);
+        PUSH(10); PUSH(data + 0x80); PUSH((u32)-12345); CALL(f_itoa); POP(12); OUT(0);
         PUSH(0x61); CALL(f_towupper); POP(4); OUT(1);
         PUSH(4); PUSH(0x35); CALL(f_isctype); POP(8); OUT(2);               /* _DIGIT */
         CALL(f_mbmax); B1(0x8B); B1(0x00); OUT(3);                          /* mov eax, [eax] */
         PUSH(data); CALL(f_len); OUT(4);                                    /* stdcall from here on */
-        PUSH(16); PUSH(data + 0x40); PUSH((uint32_t)-1); PUSH(data); PUSH(0); PUSH(0); CALL(f_m2w); OUT(5);
-        PUSH(0); PUSH(0); PUSH(16); PUSH(data + 0xC0); PUSH((uint32_t)-1); PUSH(data + 0x40); PUSH(0); PUSH(0);
+        PUSH(16); PUSH(data + 0x40); PUSH((u32)-1); PUSH(data); PUSH(0); PUSH(0); CALL(f_m2w); OUT(5);
+        PUSH(0); PUSH(0); PUSH(16); PUSH(data + 0xC0); PUSH((u32)-1); PUSH(data + 0x40); PUSH(0); PUSH(0);
         CALL(f_w2m); OUT(6);
         B1(0x89); B1(0xE0); B1(0x2B); B1(0x05); D4(data + 0x120); OUT(7);   /* mov eax, esp; sub eax, [esp0] */
         B1(0xC3);
         CHECK_EQ(b32_mem_map(m, code, 0x2000, B32_PROT_RWX), B32_OK);
         /* esp at entry, for the balance at the end */
         {
-            uint8_t pre[8] = { 0x89, 0x25 };                                /* mov [esp0], esp */
-            uint32_t a = data + 0x120;
+            u8 pre[8] = { 0x89, 0x25 };                                     /* mov [esp0], esp */
+            u32 a = data + 0x120;
             memcpy(pre + 2, &a, 4);
             b32_mem_write(m, code, pre, 6);
         }
@@ -539,16 +539,16 @@ static void t_x87_fp_direct(void)
     size_t n, d;
     for (n = 0; n < sizeof names / sizeof names[0]; n++) {
         for (d = 0; d < sizeof depth / sizeof depth[0]; d++) {
-            uint8_t fx[2][512];
-            uint32_t eax[2];
+            u8 fx[2][512];
+            u32 eax[2];
             int pass;
             for (pass = 0; pass < 2; pass++) {
                 ctx x_, *x = &x_;
                 b32_mem *m;
                 b32_exit_info info;
-                const uint32_t code = 0x6F000000u, data = 0x6F001000u;
-                uint32_t fn, ret = 0;
-                uint8_t prog[96], *q = prog;
+                const u32 code = 0x6F000000u, data = 0x6F001000u;
+                u32 fn, ret = 0;
+                u8 prog[96], *q = prog;
                 int k;
                 CHECK(setup(x));
                 b32_cpu_set_jit(b32_process_cpu(x->p), pass);
@@ -619,7 +619,7 @@ static void t_fpcontrol(void)
  *   push 7; push ebx; call edi; ud2
  *   done: eax |= [ebx+68] << 8; pop ...; ret
  */
-static const uint8_t sj_code[] = {
+static const u8 sj_code[] = {
     0x53, 0x56, 0x57, 0x55, 0x8b, 0x74, 0x24, 0x14, 0x8b, 0x7c, 0x24, 0x18, 0x8b, 0x5c, 0x24, 0x1c,
     0xc7, 0x43, 0x44, 0x00, 0x00, 0x00, 0x00, 0x53, 0xff, 0xd6, 0x83, 0xc4, 0x04, 0xff, 0x43, 0x44,
     0x85, 0xc0, 0x75, 0x07, 0x6a, 0x07, 0x53, 0xff, 0xd7, 0x0f, 0x0b, 0x8b, 0x4b, 0x44, 0xc1, 0xe1,
@@ -631,7 +631,7 @@ static void t_setjmp(void)
     ctx x_, *x = &x_;
     b32_mem *m;
     b32_val a[3], r;
-    uint32_t code, esp;
+    u32 code, esp;
     CHECK(setup(x));
     m = b32_process_mem(x->p);
     code = b32_mem_find_free(m, 0x01000000u, 0x1000);
@@ -652,7 +652,7 @@ static void t_memory_modules(void)
 {
     ctx x_, *x = &x_;
     b32_val a[4];
-    uint32_t h, blk, v;
+    u32 h, blk, v;
     CHECK(setup(x));
 
     h = K("GetProcessHeap", "u()", NULL).u;
@@ -857,7 +857,7 @@ static void t_memory_modules(void)
  *   add esp, 4
  *   ret
  */
-static const uint8_t seh_code[] = {
+static const u8 seh_code[] = {
     0x68, 0x28, 0x00, 0x00, 0x30, 0x64, 0xff, 0x35, 0x00, 0x00, 0x00, 0x00, 0x64, 0x89, 0x25, 0x00, 
     0x00, 0x00, 0x00, 0x31, 0xc9, 0x8b, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x89, 0xc8, 0x64, 0x8f, 0x05, 
     0x00, 0x00, 0x00, 0x00, 0x83, 0xc4, 0x04, 0xc3, 0x8b, 0x44, 0x24, 0x0c, 0xc7, 0x80, 0xac, 0x00, 
@@ -900,7 +900,7 @@ static void t_seh(void)
     b32_mem *m;
     b32_val a[3], r;
     b32_exit_info info;
-    uint32_t esp, data, d[5];
+    u32 esp, data, d[5];
     CHECK(setup(x));
     m = b32_process_mem(x->p);
     CHECK_EQ(b32_mem_map(m, SEH_BASE, 0x1000, B32_PROT_RWX), B32_OK);
@@ -959,7 +959,7 @@ static void t_seh_none(void)
     b32_mem *m;
     b32_val r;
     b32_exit_info info;
-    static const uint8_t code[] = { 0xA1, 0x10, 0x00, 0x00, 0x00, 0xC3 };   /* mov eax,[0x10]; ret */
+    static const u8 code[] = { 0xA1, 0x10, 0x00, 0x00, 0x00, 0xC3 };        /* mov eax,[0x10]; ret */
     CHECK(setup(x));
     m = b32_process_mem(x->p);
     CHECK_EQ(b32_mem_map(m, SEH_BASE, 0x1000, B32_PROT_RWX), B32_OK);

@@ -8,7 +8,7 @@
 #ifndef B32TEST_H
 #define B32TEST_H
 
-#include <stdint.h>
+#include "bridge32/types.h"
 #include <stdio.h>
 
 typedef struct { const char *name; void (*fn)(void); } b32t_case;

@@ -23,17 +23,17 @@ static void stopper(b32_cpu *c, void *user)
     b32_cpu_request_exit(c, B32_EXIT_HOST);
 }
 
-static uint32_t put_thunk(env *e, uint32_t at, int idx, uint16_t pop)
+static u32 put_thunk(env *e, u32 at, int idx, u16 pop)
 {
-    uint8_t buf[B32_HLE_THUNK_SIZE];
-    unsigned n = b32_hle_thunk(buf, idx, pop);
+    u8 buf[B32_HLE_THUNK_SIZE];
+    u32 n = b32_hle_thunk(buf, idx, pop);
     b32_mem_write(e->m, at, buf, n);
     return n;
 }
 
 static void t_thunk_bytes(void)
 {
-    uint8_t b[B32_HLE_THUNK_SIZE];
+    u8 b[B32_HLE_THUNK_SIZE];
     CHECK_EQ(b32_hle_thunk(b, 0x01020304, 0), 7);
     CHECK(b[0] == 0x0F && b[1] == 0x3F && b[2] == 4 && b[5] == 1 && b[6] == 0xC3);
     CHECK_EQ(b32_hle_thunk(b, 5, 12), 9);
@@ -47,7 +47,7 @@ static void t_cdecl_and_stdcall(void)
     int calls = 0, i1, i2;
     /* push 30; push 12; call cdecl; add esp,8; mov ebx,eax;
      * push 5; push 6; call stdcall; int3 */
-    static const uint8_t prog[] = {
+    static const u8 prog[] = {
         0x6A, 30, 0x6A, 12, 0xB8, 0x00, 0x00, 0x70, 0x00, 0xFF, 0xD0, 0x83, 0xC4, 0x08, 0x89, 0xC3,
         0x6A, 5, 0x6A, 6, 0xB8, 0x10, 0x00, 0x70, 0x00, 0xFF, 0xD0, 0xCC
     };
@@ -72,7 +72,7 @@ static void t_request_exit(void)
     b32_exit_info info;
     int idx;
     /* call thunk; int3 */
-    static const uint8_t prog[] = { 0xB8, 0x00, 0x00, 0x70, 0x00, 0xFF, 0xD0, 0xCC };
+    static const u8 prog[] = { 0xB8, 0x00, 0x00, 0x70, 0x00, 0xFF, 0xD0, 0xCC };
     CHECK(env_init(&e));
     b32_mem_protect(e.m, THUNKS, 0x1000, B32_PROT_RWX);
     idx = b32_cpu_add_hle(e.c, stopper, NULL);
@@ -92,7 +92,7 @@ static void t_bad_index(void)
 {
     env e;
     b32_exit_info info;
-    static const uint8_t prog[] = { 0x0F, 0x3F, 0x09, 0x00, 0x00, 0x00, 0xCC };
+    static const u8 prog[] = { 0x0F, 0x3F, 0x09, 0x00, 0x00, 0x00, 0xCC };
     CHECK(env_init(&e));
     CHECK_EQ(RUN(&e, prog, &info), B32_EXIT_UD);
     CHECK_EQ(info.eip, PROG_ORG);
@@ -101,13 +101,13 @@ static void t_bad_index(void)
 
 /* ---- nesting through the process API ------------------------------------- */
 
-typedef struct { b32_process *p; uint32_t square; int depth, max_depth, flush; } nest_ctx;
+typedef struct { b32_process *p; u32 square; int depth, max_depth, flush; } nest_ctx;
 
 /* cube(x) = x * square(x), where square runs in the guest */
 static void cube(b32_cpu *c, void *user)
 {
     nest_ctx *n = (nest_ctx *)user;
-    uint32_t x = b32_hle_arg(c, 0), sq = 0, arg = x;
+    u32 x = b32_hle_arg(c, 0), sq = 0, arg = x;
     b32_exit r;
     n->depth++;
     if (n->flush) b32_cpu_flush_code(c);
@@ -122,13 +122,13 @@ static void t_nested_calls(void)
     b32_process *p = b32_process_create(NULL);
     b32_mem *m;
     nest_ctx n;
-    uint32_t code = 0x20000000u, ret = 0, args[1];
-    uint8_t thunk[B32_HLE_THUNK_SIZE];
+    u32 code = 0x20000000u, ret = 0, args[1];
+    u8 thunk[B32_HLE_THUNK_SIZE];
     int idx;
     /* square: mov eax,[esp+4]; imul eax,eax; ret
      * outer:  push dword [esp+4]; call cube_thunk; add esp,4; inc eax; ret */
-    static const uint8_t square[] = { 0x8B, 0x44, 0x24, 0x04, 0x0F, 0xAF, 0xC0, 0xC3 };
-    static const uint8_t outer[] = {
+    static const u8 square[] = { 0x8B, 0x44, 0x24, 0x04, 0x0F, 0xAF, 0xC0, 0xC3 };
+    static const u8 outer[] = {
         0xFF, 0x74, 0x24, 0x04, 0xE8, 0xF7, 0x00, 0x00, 0x00, 0x83, 0xC4, 0x04, 0x40, 0xC3
     };
     CHECK(p != NULL);

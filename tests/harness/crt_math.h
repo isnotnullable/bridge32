@@ -14,20 +14,20 @@
 #define B32_TEST_CRT_MATH_H
 #if defined(__MINGW32__) && defined(__x86_64__)
 #include <math.h>
-extern double (*__imp_sin)(double);
-extern double (*__imp_cos)(double);
-extern double (*__imp_tan)(double);
-extern double (*__imp_asin)(double);
-extern double (*__imp_acos)(double);
-extern double (*__imp_atan)(double);
-extern double (*__imp_sinh)(double);
-extern double (*__imp_cosh)(double);
-extern double (*__imp_tanh)(double);
-extern double (*__imp_exp)(double);
-extern double (*__imp_log)(double);
-extern double (*__imp_log10)(double);
-extern double (*__imp_atan2)(double, double);
-extern double (*__imp_pow)(double, double);
+extern f64 (*__imp_sin)(f64);
+extern f64 (*__imp_cos)(f64);
+extern f64 (*__imp_tan)(f64);
+extern f64 (*__imp_asin)(f64);
+extern f64 (*__imp_acos)(f64);
+extern f64 (*__imp_atan)(f64);
+extern f64 (*__imp_sinh)(f64);
+extern f64 (*__imp_cosh)(f64);
+extern f64 (*__imp_tanh)(f64);
+extern f64 (*__imp_exp)(f64);
+extern f64 (*__imp_log)(f64);
+extern f64 (*__imp_log10)(f64);
+extern f64 (*__imp_atan2)(f64, f64);
+extern f64 (*__imp_pow)(f64, f64);
 #define sin (*__imp_sin)
 #define cos (*__imp_cos)
 #define tan (*__imp_tan)

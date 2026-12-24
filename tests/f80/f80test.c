@@ -15,10 +15,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { uint64_t m; uint16_t se; uint16_t pad[3]; } x80;   /* 16-byte slot */
+typedef struct { u64 m; u16 se; u16 pad[3]; } x80;                  /* 16-byte slot */
 
-static uint64_t rng;
-static uint64_t rnd(void)
+static u64 rng;
+static u64 rnd(void)
 {
     rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
     return rng;
@@ -28,28 +28,28 @@ static uint64_t rnd(void)
 static b32_f80 operand(void)
 {
     b32_f80 v;
-    unsigned k = (unsigned)(rnd() % 100);
+    u32 k = (u32)(rnd() % 100);
     int sign = (int)(rnd() & 1);
-    uint64_t m = rnd() | 0x8000000000000000ull;
-    int32_t e;
+    u64 m = rnd() | 0x8000000000000000ull;
+    s32 e;
     switch (rnd() % 6) {          /* significand shapes */
     case 0: m = 0x8000000000000000ull | (rnd() & 0xFF); break;
     case 1: m = ~0ull << (rnd() % 64); break;
     case 2: m = 0x8000000000000000ull | (rnd() << 40); break;
     default: break;
     }
-    if (k < 60) e = 0x3FFF + (int32_t)(rnd() % 140) - 70;
-    else if (k < 70) e = (int32_t)(rnd() % 0x7FFF);
-    else if (k < 76) e = 1 + (int32_t)(rnd() % 80);
-    else if (k < 82) e = 0x7FFE - (int32_t)(rnd() % 80);
+    if (k < 60) e = 0x3FFF + (s32)(rnd() % 140) - 70;
+    else if (k < 70) e = (s32)(rnd() % 0x7FFF);
+    else if (k < 76) e = 1 + (s32)(rnd() % 80);
+    else if (k < 82) e = 0x7FFE - (s32)(rnd() % 80);
     else if (k < 88) { e = 0; m >>= 1 + rnd() % 63; }           /* denormal */
     else if (k < 91) { e = 0; m = 0; }                           /* zero */
     else if (k < 94) { e = 0x7FFF; m = 0x8000000000000000ull; }  /* infinity */
     else if (k < 98) { e = 0x7FFF; if (!(m << 1)) m |= 1; }      /* NaN */
-    else if (k < 99) { e = 1 + (int32_t)(rnd() % 0x7FFE); m &= ~0x8000000000000000ull; } /* unnormal */
+    else if (k < 99) { e = 1 + (s32)(rnd() % 0x7FFE); m &= ~0x8000000000000000ull; } /* unnormal */
     else { e = 0; m |= 0x8000000000000000ull; }                  /* pseudo-denormal */
     v.m = m;
-    v.se = (uint16_t)((sign << 15) | (e & 0x7FFF));
+    v.se = (u16)((sign << 15) | (e & 0x7FFF));
     return v;
 }
 
@@ -63,10 +63,10 @@ static const char *names[OP_COUNT] = {
 };
 
 /* Runs one operation on the hardware: st0 = a, st1 = b. */
-static void hw(int op, b32_f80 a, b32_f80 b, uint16_t cw, x80 *r, x80 *r2, uint64_t *mem, uint16_t *sw)
+static void hw(int op, b32_f80 a, b32_f80 b, u16 cw, x80 *r, x80 *r2, u64 *mem, u16 *sw)
 {
     x80 xa, xb;
-    uint16_t s = 0;
+    u16 s = 0;
     memset(&xa, 0, sizeof xa); memset(&xb, 0, sizeof xb);
     xa.m = a.m; xa.se = a.se; xb.m = b.m; xb.se = b.se;
     memset(r, 0, sizeof *r); memset(r2, 0, sizeof *r2);
@@ -99,12 +99,12 @@ static void hw(int op, b32_f80 a, b32_f80 b, uint16_t cw, x80 *r, x80 *r2, uint6
     *sw = s;
 }
 
-static int emu(int op, b32_f80 a, b32_f80 b, uint16_t cw, b32_f80 *r, b32_f80 *r2, uint64_t *mem, uint16_t *sw)
+static int emu(int op, b32_f80 a, b32_f80 b, u16 cw, b32_f80 *r, b32_f80 *r2, u64 *mem, u16 *sw)
 {
     f80_env e;
-    unsigned q = 0, cc = 0;
+    u32 q = 0, cc = 0;
     int partial = 0, rel;
-    static const unsigned pcs[4] = { 24, 64, 53, 64 };
+    static const u32 pcs[4] = { 24, 64, 53, 64 };
     e.rc = (cw >> 10) & 3;
     e.pc = pcs[(cw >> 8) & 3];
     e.exc = 0;
@@ -122,7 +122,7 @@ static int emu(int op, b32_f80 a, b32_f80 b, uint16_t cw, b32_f80 *r, b32_f80 *r
         *r = f80_rem(&e, a, b, op == OP_PREM1, &q, &partial);
         if (partial) cc = 0x0400;
         else cc = ((q & 4) ? 0x0100 : 0) | ((q & 2) ? 0x4000 : 0) | ((q & 1) ? 0x0200 : 0);
-        e.exc &= ~(unsigned)F80_C1;
+        e.exc &= ~(u32)F80_C1;
         break;
     case OP_COM: case OP_UCOM:
         rel = f80_compare(&e, a, b, op == OP_UCOM);
@@ -130,14 +130,14 @@ static int emu(int op, b32_f80 a, b32_f80 b, uint16_t cw, b32_f80 *r, b32_f80 *r
         break;
     case OP_ST32: *mem = f80_to_f32(&e, a); break;
     case OP_ST64: *mem = f80_to_f64(&e, a); break;
-    case OP_IST16: *mem = (uint16_t)f80_to_int(&e, a, 16, 0); break;
-    case OP_IST32: *mem = (uint32_t)f80_to_int(&e, a, 32, 0); break;
-    case OP_IST64: *mem = (uint64_t)f80_to_int(&e, a, 64, 0); break;
-    case OP_LD32: *r = f80_from_f32(&e, (uint32_t)*mem); break;
+    case OP_IST16: *mem = (u16)f80_to_int(&e, a, 16, 0); break;
+    case OP_IST32: *mem = (u32)f80_to_int(&e, a, 32, 0); break;
+    case OP_IST64: *mem = (u64)f80_to_int(&e, a, 64, 0); break;
+    case OP_LD32: *r = f80_from_f32(&e, (u32)*mem); break;
     case OP_LD64: *r = f80_from_f64(&e, *mem); break;
     default: f80_extract(&e, a, r2, r); break;
     }
-    *sw = (uint16_t)((e.exc & 0x3F) | ((e.exc & F80_C1) ? 0x0200 : 0) | cc);
+    *sw = (u16)((e.exc & 0x3F) | ((e.exc & F80_C1) ? 0x0200 : 0) | cc);
     return partial;
 }
 
@@ -155,12 +155,12 @@ int main(int argc, char **argv)
         long bad = 0;
         for (i = 0; i < per; i++) {
             b32_f80 a = operand(), b = operand(), er, er2;
-            uint16_t cw = (uint16_t)(0x037F & ~0x0F00) | (uint16_t)((rnd() & 0xF) << 8), hsw, esw, mask;
-            uint64_t hmem, emem;
+            u16 cw = (u16)(0x037F & ~0x0F00) | (u16)((rnd() & 0xF) << 8), hsw, esw, mask;
+            u64 hmem, emem;
             x80 hr, hr2;
             int partial, ok;
             if ((cw & 0x0300) == 0x0100) cw |= 0x0200;   /* reserved precision: skip */
-            if (op == OP_LD32) { hmem = (uint32_t)rnd(); if (rnd() & 1) hmem &= 0x807FFFFFu; }
+            if (op == OP_LD32) { hmem = (u32)rnd(); if (rnd() & 1) hmem &= 0x807FFFFFu; }
             else if (op == OP_LD64) { hmem = rnd(); if (rnd() & 1) hmem &= 0x800FFFFFFFFFFFFFull; }
             else hmem = 0;
             emem = hmem;
@@ -168,10 +168,10 @@ int main(int argc, char **argv)
                 /* keep the exponent difference small enough for a complete
                  * remainder: the partial step's size is implementation-defined */
                 if ((rnd() & 3) && (a.se & 0x7FFF) != 0x7FFF && (b.se & 0x7FFF) != 0x7FFF && (a.se & 0x7FFF) && (b.se & 0x7FFF))
-                    b.se = (uint16_t)((b.se & 0x8000) | ((a.se & 0x7FFF) - (int)(rnd() % 66) + 2));
+                    b.se = (u16)((b.se & 0x8000) | ((a.se & 0x7FFF) - (int)(rnd() % 66) + 2));
             }
             {
-                uint64_t m2 = hmem;
+                u64 m2 = hmem;
                 hw(op, a, b, cw, &hr, &hr2, &m2, &hsw);
                 hmem = (op == OP_LD32 || op == OP_LD64) ? emem : m2;
             }

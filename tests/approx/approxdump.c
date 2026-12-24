@@ -10,8 +10,9 @@
  * of tools/mkapprox.py. -check compares bridge32's model for the host's
  * vendor with the host on every one of the 2^32 inputs. x86 hosts only.
  */
+#include "bridge32/types.h"
+
 #include <emmintrin.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #ifdef _MSC_VER
@@ -21,21 +22,21 @@
 #endif
 
 /* src/cpu/approx.c */
-uint32_t b32_approx(int model, int rsqrt, uint32_t x);
+u32 b32_approx(int model, int rsqrt, u32 x);
 
-static uint32_t rcp(uint32_t x)
+static u32 rcp(u32 x)
 {
     __m128 v = _mm_castsi128_ps(_mm_cvtsi32_si128((int)x));
-    return (uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(_mm_rcp_ss(v)));
+    return (u32)_mm_cvtsi128_si32(_mm_castps_si128(_mm_rcp_ss(v)));
 }
 
-static uint32_t rsq(uint32_t x)
+static u32 rsq(u32 x)
 {
     __m128 v = _mm_castsi128_ps(_mm_cvtsi32_si128((int)x));
-    return (uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(_mm_rsqrt_ss(v)));
+    return (u32)_mm_cvtsi128_si32(_mm_castps_si128(_mm_rsqrt_ss(v)));
 }
 
-static void cpuid(unsigned leaf, unsigned r[4])
+static void cpuid(u32 leaf, u32 r[4])
 {
 #ifdef _MSC_VER
     int t[4];
@@ -49,7 +50,7 @@ static void cpuid(unsigned leaf, unsigned r[4])
 /* 1 Intel, 2 AMD (b32_fp_model values), 0 other */
 static int vendor(void)
 {
-    unsigned r[4] = { 0, 0, 0, 0 };
+    u32 r[4] = { 0, 0, 0, 0 };
     char v[13];
     cpuid(0, r);
     memcpy(v, &r[1], 4);
@@ -63,9 +64,9 @@ static int vendor(void)
 static long check(int model)
 {
     long bad = 0;
-    uint32_t x = 0;
+    u32 x = 0;
     do {
-        uint32_t h = rcp(x), b = b32_approx(model, 0, x);
+        u32 h = rcp(x), b = b32_approx(model, 0, x);
         if (h != b && bad++ < 8) printf("  rcp(%08x): cpu %08x bridge32 %08x\n", x, h, b);
         h = rsq(x); b = b32_approx(model, 1, x);
         if (h != b && bad++ < 8) printf("  rsqrt(%08x): cpu %08x bridge32 %08x\n", x, h, b);
@@ -75,7 +76,7 @@ static long check(int model)
 
 static void cpu_name(char out[49])
 {
-    unsigned r[12] = { 0 }, i;
+    u32 r[12] = { 0 }, i;
     for (i = 0; i < 3; i++) cpuid(0x80000002u + i, &r[4 * i]);
     memcpy(out, r, 48);
     out[48] = 0;
@@ -83,12 +84,12 @@ static void cpu_name(char out[49])
 
 /* The fewest leading significand bits the results for exponent field e
  * depend on. */
-static int depends(uint32_t (*f)(uint32_t), uint32_t e)
+static int depends(u32 (*f)(u32), u32 e)
 {
     int k;
     for (k = 8; k < 23; k++) {
-        uint32_t m, low = (1u << (23 - k)) - 1;
-        int ok = 1;
+        u32 m, low = (1u << (23 - k)) - 1;
+        b32 ok = 1;
         for (m = 0; m < (1u << 23) && ok; m++)
             if (f(e << 23 | m) != f(e << 23 | (m & ~low))) ok = 0;
         if (ok) return k;
@@ -96,9 +97,9 @@ static int depends(uint32_t (*f)(uint32_t), uint32_t e)
     return 23;
 }
 
-static void dump(const char *name, uint32_t (*f)(uint32_t), uint32_t e, int k)
+static void dump(const char *name, u32 (*f)(u32), u32 e, int k)
 {
-    uint32_t i;
+    u32 i;
     printf("%s e=%u k=%d:", name, e, k);
     for (i = 0; i < (1u << k); i++) printf(" %08x", f(e << 23 | i << (23 - k)));
     printf("\n");

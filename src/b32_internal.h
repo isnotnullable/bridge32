@@ -34,7 +34,7 @@
 #endif
 
 #include "bridge32/bridge32.h"
-#include "b32_types.h"
+#include "bridge32/types.h"
 #include "cpu/f80.h"
 
 #include <setjmp.h>

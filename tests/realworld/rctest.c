@@ -34,20 +34,20 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-static double now_s(void)
+static f64 now_s(void)
 {
     LARGE_INTEGER f, c;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&c);
-    return (double)c.QuadPart / (double)f.QuadPart;
+    return (f64)c.QuadPart / (f64)f.QuadPart;
 }
 #else
 #include <time.h>
-static double now_s(void)
+static f64 now_s(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+    return (f64)ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 #endif
 
@@ -93,18 +93,18 @@ static void base_name(const char *path, char *out, size_t cap)
 
 typedef struct { b32_process *p; b32_module *m; int failed; } guest;
 
-static b32_val V(uint32_t u) { b32_val v; memset(&v, 0, sizeof v); v.u = u; return v; }
+static b32_val V(u32 u) { b32_val v; memset(&v, 0, sizeof v); v.u = u; return v; }
 
-static uint32_t gcall(guest *g, const char *fn, const char *sig, const b32_val *a)
+static u32 gcall(guest *g, const char *fn, const char *sig, const b32_val *a)
 {
     b32_val r;
     b32_exit_info info;
-    uint32_t addr = b32_module_export(g->m, fn);
+    u32 addr = b32_module_export(g->m, fn);
     memset(&r, 0, sizeof r);
     if (g->failed) return 0;
     if (!addr) { printf("  missing export %s\n", fn); g->failed = 1; return 0; }
     if (b32_process_call_sig(g->p, addr, B32_CC_CDECL, sig, a, &r, &info) != B32_EXIT_NONE) {
-        printf("  %s stopped: exit %d at %08x: %s\n", fn, (int)info.reason, (unsigned)info.eip, b32_process_error_text(g->p));
+        printf("  %s stopped: exit %d at %08x: %s\n", fn, (int)info.reason, (u32)info.eip, b32_process_error_text(g->p));
         g->failed = 1;
         return 0;
     }
@@ -112,7 +112,7 @@ static uint32_t gcall(guest *g, const char *fn, const char *sig, const b32_val *
 }
 
 /* the native run's timings: lines of "name<TAB>ms<TAB>checksum" */
-typedef struct { char name[96]; double ms; unsigned sum; } native_time;
+typedef struct { char name[96]; f64 ms; u32 sum; } native_time;
 static native_time ntimes[64];
 static int nntimes;
 
@@ -131,7 +131,7 @@ static void read_native_times(void)
         if (!t2) continue;
         snprintf(ntimes[nntimes].name, sizeof ntimes[nntimes].name, "%.95s", line);
         ntimes[nntimes].ms = atof(t1 + 1);
-        ntimes[nntimes].sum = (unsigned)strtoul(t2 + 1, NULL, 16);
+        ntimes[nntimes].sum = (u32)strtoul(t2 + 1, NULL, 16);
         nntimes++;
     }
     fclose(f);
@@ -146,7 +146,7 @@ static int run_dll(const char *arg)
     guest g;
     void *img;
     size_t size, n;
-    uint32_t buf;
+    u32 buf;
     int len, rc = 0, i, nb;
     b32_val a[2];
     char *out;
@@ -173,11 +173,11 @@ static int run_dll(const char *arg)
 
     if (at) {
         void *in = read_file(at + 1, &n);
-        uint32_t gin;
+        u32 gin;
         if (!in) { printf("%s: cannot read %s\n", name, at + 1); b32_process_destroy(g.p); return 1; }
-        gin = b32_process_malloc(g.p, (uint32_t)n);
+        gin = b32_process_malloc(g.p, (u32)n);
         b32_mem_write(b32_process_mem(g.p), gin, in, n);
-        a[0] = V(gin); a[1] = V((uint32_t)n);
+        a[0] = V(gin); a[1] = V((u32)n);
         gcall(&g, "rc_input", "v(pi)", a);
         free(in);
     }
@@ -186,7 +186,7 @@ static int run_dll(const char *arg)
     buf = b32_process_malloc(g.p, OUT_CAP);
     a[0] = V(buf); a[1] = V(OUT_CAP);
     {
-        double t0 = now_s();
+        f64 t0 = now_s();
         len = (int)gcall(&g, "rc_test", "i(pi)", a);
         out = (char *)malloc(OUT_CAP + 1);
         if (len < 0 || len > OUT_CAP) len = 0;
@@ -232,17 +232,17 @@ static int run_dll(const char *arg)
         nb = (int)gcall(&g, "rc_bench_count", "i()", NULL);
         for (i = 0; i < nb && !g.failed; i++) {
             char bname[96];
-            uint32_t s;
-            unsigned sum = 0;
-            double best = 1e30, t0, d, minsn;
+            u32 s;
+            u32 sum = 0;
+            f64 best = 1e30, t0, d, minsn;
             b32_cpu_stats st0, st1;
             int r, k;
-            a[0] = V((uint32_t)i);
+            a[0] = V((u32)i);
             s = gcall(&g, "rc_bench_name", "p(i)", a);
             snprintf(bname, sizeof bname, "%s", s ? b32_process_str(g.p, s) : "?");
             b32_cpu_get_stats(b32_process_cpu(g.p), &st0);
             for (r = 0; r < (quick ? 1 : reps); r++) {
-                a[0] = V((uint32_t)i); a[1] = V((uint32_t)quick);
+                a[0] = V((u32)i); a[1] = V((u32)quick);
                 t0 = now_s();
                 sum = gcall(&g, "rc_bench", "u(ii)", a);
                 d = now_s() - t0;
@@ -250,7 +250,7 @@ static int run_dll(const char *arg)
             }
             if (g.failed) break;
             b32_cpu_get_stats(b32_process_cpu(g.p), &st1);
-            minsn = (double)(st1.instructions - st0.instructions) / (quick ? 1 : reps) / 1e6;
+            minsn = (f64)(st1.instructions - st0.instructions) / (quick ? 1 : reps) / 1e6;
             for (k = 0; k < nntimes; k++) if (!strcmp(ntimes[k].name, bname)) break;
             if (k < nntimes) {
                 int same = ntimes[k].sum == sum;

@@ -256,7 +256,7 @@ b32_module *mod;
 if (b32_process_load(p, "mod.dll", dll_bytes, dll_size, 0, &mod) != B32_OK)
     puts(b32_process_error_text(p));
 
-uint32_t args[2] = { 2, 3 }, ret;
+u32 args[2] = { 2, 3 }, ret;
 if (b32_process_call(p, b32_module_export(mod, "add"), B32_CC_CDECL, args, 2, &ret, NULL) != B32_EXIT_NONE)
     puts(b32_process_error_text(p));
 b32_process_destroy(p);
@@ -273,7 +273,7 @@ static void host_print(b32_process *p, void *user, const b32_val *args, b32_val 
     fputs(text, stdout);
 }
 
-uint32_t print_fn = b32_process_make_callback(p, B32_CC_CDECL, "v(p.)", host_print, NULL);
+u32 print_fn = b32_process_make_callback(p, B32_CC_CDECL, "v(p.)", host_print, NULL);
 
 /* double scale(double x, float k, int n), exported by the DLL */
 b32_val a[3], r;
@@ -300,7 +300,7 @@ A host function that behaves like a Windows one: it reads a guest structure, fau
 /* int connect(SOCKET s, const struct sockaddr *name, int namelen) */
 static void my_connect(b32_process *p, void *user, const b32_val *args, b32_val *ret)
 {
-    uint8_t sa[16];
+    u8 sa[16];
     if (b32_process_read(p, args[1].p, sa, sizeof sa) != B32_OK)
         return;                               /* the guest faults, as on Windows */
     /* ... */
